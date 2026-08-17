@@ -5,7 +5,7 @@ from enums import ImageFidelity
 
 def heavy_ai_allowed(param):
     """
-    SCUNet・インペイント等を実行してよいか。
+    AIノイズ除去・インペイント等を実行してよいか。
     以前は FULL のみ True にしていたため、RAW の埋め込みプレビュー（PREVIEW）の間は
     重い処理が一切走らず、コードを直しても見た目が「変わらない」状態になっていた。
 

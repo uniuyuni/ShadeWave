@@ -16,7 +16,11 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_SAM3_BBOX_CLIP` | 有効 | SAM3 bbox結果を指定bbox外でゼロにする。 |
 | `PLATYPUS_SAM3_ROI_INPUT` | 有効 | SAM3 bbox推論を画像全体ではなくbbox周辺ROIで行う。 |
 | `PLATYPUS_SAM3_ROI_SCALE` | `1.5` | SAM3 bbox用ROIをbboxの縦横何倍に広げるか。 |
-| `SCUNET_APPLESILICON_ROOT` | 未指定 | Apple Silicon版SCUNet helper の外部root。 |
+| `NAGI_DENOISE_BACKEND` | `coreml` | AI-NR（nagi_denoise）のバックエンド。`coreml` / `torch`。coremltools が無い場合は自動で `torch` に落ちる。 |
+| `NAGI_DENOISE_CHECKPOINT_DIR` | `checkpoints/nagi_denoise` | AI-NR の重み（`nagi_v2_l_ft2_final.pt` と `nagi_v2_l_ft2_t768_fp16.mlpackage`）の探索先。 |
+| `NAGI_DENOISE_WEIGHTS` | 未指定 | 上記に無い場合の nagi_denoise 側フォールバック（PyTorch checkpoint の明示パス）。 |
+| `NAGI_DENOISE_COREML_PACKAGE` | 未指定 | 同上（`.mlpackage` の明示パス）。 |
+| `NAGI_DENOISE_OFFLINE` | 未指定 | `1` で Hugging Face からのダウンロードを禁止する（ローカルキャッシュのみ）。 |
 
 ## Quick Select / Edge Refine
 

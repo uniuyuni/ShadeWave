@@ -5,7 +5,7 @@
 ![Shade Wave](docs/screenshot%201.png)
 
 Shade Wave is a macOS-focused RAW/RGB photo editor built with Python and Kivy.
-It combines a linear-light image pipeline, mask-based local editing, color-management-aware export, and optional AI helpers such as SAM3, Depth Pro, SCUNet, and inpainting backends.
+It combines a linear-light image pipeline, mask-based local editing, color-management-aware export, and optional AI helpers such as SAM3, Depth Pro, nagi_denoise, and inpainting backends.
 
 The project is currently optimized for local desktop use on Apple Silicon macOS. It is not a small pip-installable library, and several AI/model features require large external downloads.
 
@@ -148,7 +148,7 @@ Available ICC profiles are loaded from `icc/`, including sRGB, Display P3, Adobe
 
 - RAW development: RAW decode, auto exposure, color temperature/tint, lens modifier integration, chromatic aberration correction.
 - Global tone and color: exposure, contrast, tone, levels, curves, HLS, hue/saturation/luminance curves, color separation, LUT input/look stages.
-- Detail and restoration: AI noise reduction, SCUNet, radiance denoise, dehaze, clarity, texture, microcontrast, unsharp mask.
+- Detail and restoration: AI noise reduction (nagi_denoise / NagiV2), radiance denoise, dehaze, clarity, texture, microcontrast, unsharp mask.
 - Geometry: rotation, crop, perspective/mesh-like geometry correction, distortion correction, subpixel shift, lens blur, mosaic, scratch/frosted glass style effects.
 - Local editing: mask layers, composite masks, free draw masks, quick-select style edge refinement, mask geometry, Photoshop-style draw effects with blend modes (Multiply, Screen, Overlay, Soft Light, and more), headless mask replay during export.
 - AI-assisted masks: SAM3 box/text segmentation, Depth Pro depth masks, face masks through helper backends.
@@ -192,8 +192,7 @@ The high-level flow is:
 | `libraw_enhanced` | RAW decoding and Metal shader resources |
 | `SAM3` | AI segmentation masks |
 | `depth_pro` | Depth estimation for depth masks |
-| `SCUNet` | PyTorch denoise model weights |
-| `SCUNet_CoreML` | Core ML SCUNet model and runtime |
+| `nagi_denoise` | HDR-safe AI noise reduction (NagiV2, PyTorch and Core ML backends) |
 | `radiance_codec` | Float32 image serialization codec |
 | `radiance_denoise` | Native denoise backend |
 | `demosaicnet_torch` | AI demosaic helper |
@@ -257,7 +256,7 @@ The active pixi environment targets `osx-arm64` and Python `>=3.11.13,<3.12`.
 
 Shade Wave is licensed under the GNU General Public License version 3 or later. See `LICENSE`.
 
-The repository includes and integrates third-party code and optional external projects with their own terms, including RawTherapee-derived demosaicing code in `libraw_enhanced`, LibRaw, Lensfun/lensfunpy, Adobe DNG SDK-derived temperature helpers, Colour Science-compatible colour conversion code, SAM3, Depth Pro, SCUNet, radiance_codec, and radiance_denoise. See `THIRD_PARTY_NOTICES.md` before redistributing source, binaries, model weights, or packaged `.app` builds.
+The repository includes and integrates third-party code and optional external projects with their own terms, including RawTherapee-derived demosaicing code in `libraw_enhanced`, LibRaw, Lensfun/lensfunpy, Adobe DNG SDK-derived temperature helpers, Colour Science-compatible colour conversion code, SAM3, Depth Pro, nagi_denoise, radiance_codec, and radiance_denoise. See `THIRD_PARTY_NOTICES.md` before redistributing source, binaries, model weights, or packaged `.app` builds.
 
 ## Links
 

@@ -53,7 +53,7 @@ def _liquify_debug(message, *args):
 
 def _ai_noise_content_key(nr, upstream_hash):
     """NR 入力に効く upstream（loading_wait までのハッシュ）と nr オンオフ。強度は含めない。"""
-    return hash(("scunet_v2", hash(nr), upstream_hash))
+    return hash(("nagi_denoise_v1", hash(nr), upstream_hash))
 
 
 def _ai_noise_blend_raw(raw, base, nr_intensity):
@@ -3092,12 +3092,12 @@ class AINoiseReductonEffect(Effect):
                     self.hash = render_hash
                     return self.diff
 
-            import helpers.scunet_coreml_helper as scunet_helper
+            import helpers.nagi_denoise_helper as nagi_denoise_helper
 
             if AINoiseReductonEffect.__net is None:
-                AINoiseReductonEffect.__net = scunet_helper.setup()
+                AINoiseReductonEffect.__net = nagi_denoise_helper.setup()
 
-            raw_diff = scunet_helper.predict_helper(AINoiseReductonEffect.__net, img)
+            raw_diff = nagi_denoise_helper.predict_helper(AINoiseReductonEffect.__net, img)
             param["ai_noise_reduction_result"] = raw_diff
             param["ai_noise_reduction_content_key"] = content_key
             blended = _ai_noise_blend_raw(raw_diff, img, nr_intensity)

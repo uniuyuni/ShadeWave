@@ -454,17 +454,13 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
         root / "external" / "depth_pro" / "checkpoints",
         "external/depth_pro/checkpoints",
     )
+    # AI ノイズ除去（helpers/nagi_denoise_helper.py）は external/nagi_denoise を
+    # sys.path に足して import する。重み自体は checkpoints/nagi_denoise/ 側。
     _add_tree_files(
         datas,
         root,
-        root / "external" / "SCUNet_CoreML" / "src",
-        "external/SCUNet_CoreML/src",
-    )
-    _add_tree_files(
-        datas,
-        root,
-        root / "external" / "SCUNet_CoreML" / "models",
-        "external/SCUNet_CoreML/models",
+        root / "external" / "nagi_denoise" / "nagi_denoise",
+        "external/nagi_denoise/nagi_denoise",
     )
 
     # 重複除去（同一ファイルの複数指定を防ぐ）
@@ -512,7 +508,7 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
         f"--paths={root / 'external' / 'libraw_enhanced'}",
         f"--paths={root / 'external' / 'SAM3'}",
         f"--paths={root / 'external' / 'depth_pro' / 'src'}",
-        f"--paths={root / 'external' / 'SCUNet_CoreML' / 'src'}",
+        f"--paths={root / 'external' / 'nagi_denoise'}",
         "--noupx",
     ]
 
@@ -552,7 +548,7 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
     args.extend(["--collect-data", "mediapipe"])
     args.extend(["--collect-submodules", "mediapipe.python.solutions"])
     args.extend(["--hidden-import", "radiance_codec"])
-    for package in ("libraw_enhanced", "radiance_denoise", "sam3", "depth_pro", "scunet_coreml", "coremltools"):
+    for package in ("libraw_enhanced", "radiance_denoise", "sam3", "depth_pro", "nagi_denoise", "coremltools"):
         args.extend(["--collect-all", package])
 
     for d in uniq_datas:

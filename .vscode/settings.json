@@ -40,6 +40,6 @@
         "__locale": "cpp"
     },
     "git.ignoreLimitWarning": true,
-    "cmake.sourceDirectory": "/Users/uniuyuni/PythonProjects/platypus/libraw_enhanced",
+    "cmake.sourceDirectory": "~/PythonProjects/platypus/libraw_enhanced",
     "chat.disableAIFeatures": false,
 }

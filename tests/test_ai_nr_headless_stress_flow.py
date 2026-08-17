@@ -51,7 +51,7 @@ class PreviewMask2HeadlessPipeline(Mask2HeadlessPipeline):
 
 
 class QueuedThenCompleteAIManager:
-    """Small deterministic stand-in for AIJobManager without CoreML/SCUNet."""
+    """Small deterministic stand-in for AIJobManager without CoreML/nagi_denoise."""
 
     def __init__(self):
         self._queued_keys = set()

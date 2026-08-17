@@ -313,7 +313,7 @@ class AIJobManagerTest(unittest.TestCase):
         image = np.zeros((2, 2, 3), dtype=np.float32)
 
         with patch("cores.ai_job_manager.worker._load_file_image", return_value=(image, {"ai_noise_reduction": False})):
-            with patch("cores.ai_job_manager.worker.run_ai_noise", side_effect=AssertionError("SCUNet should not run")):
+            with patch("cores.ai_job_manager.worker.run_ai_noise", side_effect=AssertionError("AI-NR should not run")):
                 ai_job_worker_mod.ai_job_worker(input_queue, result_queue, StopEvent(input_queue), {}, apply_process_nice=False)
 
         self.assertEqual(AIJobStatus.RUNNING.value, result_queue.items[0]["status"])
@@ -1057,7 +1057,13 @@ class AIJobManagerTest(unittest.TestCase):
         if hasattr(ai_job_worker_mod.run_ai_noise, "_engine"):
             delattr(ai_job_worker_mod.run_ai_noise, "_engine")
 
-        with patch.dict(sys.modules, {"helpers.scunet_coreml_helper": fake_helper}):
+        # `import helpers.nagi_denoise_helper as x` は helpers パッケージの属性を
+        # 先に見るため、実 helper が既に import 済みでも差し替わるよう両方を patch する。
+        import helpers
+
+        with patch.dict(sys.modules, {"helpers.nagi_denoise_helper": fake_helper}), patch.object(
+            helpers, "nagi_denoise_helper", fake_helper, create=True
+        ):
             with self.assertRaises(ai_job_worker_mod.AIJobCancelled):
                 ai_job_worker_mod.run_ai_noise(
                     np.zeros((1, 1, 3), dtype=np.float32),
@@ -1067,8 +1073,8 @@ class AIJobManagerTest(unittest.TestCase):
         self.assertIsNone(state["progress"])
         self.assertIsNone(state["cancel"])
 
-    def test_scunet_coreml_helper_wraps_tile_predict_with_cancel_check(self):
-        import helpers.scunet_coreml_helper as helper
+    def test_nagi_denoise_helper_wraps_tile_predict_with_cancel_check(self):
+        import helpers.nagi_denoise_helper as helper
 
         calls = {"predict": 0}
 
@@ -1082,7 +1088,7 @@ class AIJobManagerTest(unittest.TestCase):
         helper.set_cancel_callback(lambda: True)
         try:
             with helper._cancelable_engine_predict(engine):
-                with self.assertRaises(helper.SCUNetCancelledError):
+                with self.assertRaises(helper.NagiDenoiseCancelledError):
                     engine.model.predict({"input": "tile"})
             self.assertEqual(original_predict, engine.model.predict)
             self.assertEqual(0, calls["predict"])

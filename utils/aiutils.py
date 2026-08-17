@@ -23,7 +23,7 @@ def empty_cache():
         logging.exception("MPS cache release failed")
     gc.collect()
 
-# log1p による HDR 的レンジ圧縮（SCUNet / DemosaicNet 等で k=8 を共有）
+# log1p による HDR 的レンジ圧縮（DemosaicNet 等で k=8 を共有）
 LOG1P_TONEMAP_K_DEFAULT = 8.0
 
 
@@ -78,7 +78,7 @@ def to_ai_display_rgb(
 
 def log1p_tonemap_forward(x, k=LOG1P_TONEMAP_K_DEFAULT, clip_nonnegative=True):
     """
-    入力を log1p 正規化空間へ写す。clip_nonnegative=True のとき 0 未満をクリップ（SCUNet 前処理用）。
+    入力を log1p 正規化空間へ写す。clip_nonnegative=True のとき 0 未満をクリップ。
     """
     y = x
     if clip_nonnegative:
@@ -98,7 +98,7 @@ def log1p_tonemap_forward_hdr(
     white_point=None,
     white_percentile=99.9,
 ):
-    """HDR入力をSCUNet向けの概ね[0,1] log空間へ写す。戻り値は(output, white_point)。"""
+    """HDR入力を概ね[0,1]の log 空間へ写す。戻り値は(output, white_point)。"""
     y = np.asarray(x, dtype=np.float32)
     y = np.nan_to_num(y, nan=0.0, posinf=1.0, neginf=0.0)
     if clip_nonnegative:

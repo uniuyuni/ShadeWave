@@ -5,7 +5,7 @@
 ![Shade Wave](docs/screenshot%201.png)
 
 Shade Wave は、Python と Kivy で作られた macOS 向けの RAW/RGB フォトエディタです。
-リニアライトの画像処理パイプライン、マスクによる部分編集、カラーマネジメントを意識したエクスポート、SAM3 / Depth Pro / SCUNet / インペイント系バックエンドなどの任意AI機能を組み合わせています。
+リニアライトの画像処理パイプライン、マスクによる部分編集、カラーマネジメントを意識したエクスポート、SAM3 / Depth Pro / nagi_denoise / インペイント系バックエンドなどの任意AI機能を組み合わせています。
 
 現在は Apple Silicon macOS 上でのローカルデスクトップ利用を主な対象にしています。小さな pip ライブラリとして使うためのプロジェクトではなく、AI/モデル系の機能には大きな外部ダウンロードが必要です。
 
@@ -148,7 +148,7 @@ RAW 読み込みには外部バックエンド `libraw_enhanced` を使います
 
 - RAW現像: RAWデコード、自動露出、色温度/ティント、レンズ補正連携、色収差補正。
 - トーンとカラー: 露出、コントラスト、トーン、レベル、カーブ、HLS、Hue/Saturation/Luminance系カーブ、色分離、入力/ルックLUT。
-- ディテールと復元: AIノイズ除去、SCUNet、radiance denoise、デヘイズ、クラリティ、テクスチャ、マイクロコントラスト、アンシャープマスク。
+- ディテールと復元: AIノイズ除去（nagi_denoise / NagiV2）、radiance denoise、デヘイズ、クラリティ、テクスチャ、マイクロコントラスト、アンシャープマスク。
 - ジオメトリ: 回転、クロップ、パース/メッシュ系補正、歪曲補正、サブピクセルシフト、レンズブラー、モザイク、スクラッチ/フロストガラス風効果。
 - ローカル編集: マスクレイヤー、合成マスク、フリードローマスク、Quick Select系のエッジリファイン、マスクジオメトリ、Photoshop風のブレンドモード(乗算・スクリーン・オーバーレイ・ソフトライト等)を持つDraw Effects、エクスポート時のヘッドレスマスク再生。
 - AI支援マスク: SAM3の矩形/テキストセグメンテーション、Depth Pro深度マスク、顔マスク。
@@ -192,8 +192,7 @@ tests/                          パイプライン、UIフロー、ヘルパー�
 | `libraw_enhanced` | RAWデコードとMetalシェーダーリソース |
 | `SAM3` | AIセグメンテーションマスク |
 | `depth_pro` | 深度マスク用の深度推定 |
-| `SCUNet` | PyTorchノイズ除去モデル重み |
-| `SCUNet_CoreML` | Core ML版SCUNetモデルとランタイム |
+| `nagi_denoise` | HDR対応AIノイズ除去（NagiV2、PyTorch / Core ML 両バックエンド） |
 | `radiance_codec` | float32画像シリアライズ用コーデック |
 | `radiance_denoise` | ネイティブノイズ除去バックエンド |
 | `demosaicnet_torch` | AIデモザイク補助 |
@@ -257,7 +256,7 @@ Shade Wave 2.131.0
 
 Shade Wave は GNU General Public License version 3 or later で公開します。詳細は `LICENSE` を参照してください。
 
-このリポジトリには、`libraw_enhanced` 内の RawTherapee 由来デモザイクコード、LibRaw、Lensfun/lensfunpy、Adobe DNG SDK 由来の色温度ヘルパー、Colour Science 互換の色変換コード、SAM3、Depth Pro、SCUNet、radiance_codec、radiance_denoise など、個別条件を持つ外部コードや外部プロジェクトが含まれます。ソース、バイナリ、モデルウェイト、`.app` ビルドを再配布する前に `THIRD_PARTY_NOTICES.md` を確認してください。
+このリポジトリには、`libraw_enhanced` 内の RawTherapee 由来デモザイクコード、LibRaw、Lensfun/lensfunpy、Adobe DNG SDK 由来の色温度ヘルパー、Colour Science 互換の色変換コード、SAM3、Depth Pro、nagi_denoise、radiance_codec、radiance_denoise など、個別条件を持つ外部コードや外部プロジェクトが含まれます。ソース、バイナリ、モデルウェイト、`.app` ビルドを再配布する前に `THIRD_PARTY_NOTICES.md` を確認してください。
 
 ## リンク
 

@@ -48,23 +48,23 @@ def apply_ai_job_process_priority() -> int:
 
 
 def run_ai_noise(image: np.ndarray, progress_callback=None, cancel_callback=None) -> np.ndarray:
-    import helpers.scunet_coreml_helper as scunet_helper
+    import helpers.nagi_denoise_helper as nr_helper
 
     if not hasattr(run_ai_noise, "_engine"):
-        run_ai_noise._engine = scunet_helper.setup()
-    scunet_helper.set_progress_callback(progress_callback)
-    if hasattr(scunet_helper, "set_cancel_callback"):
-        scunet_helper.set_cancel_callback(cancel_callback)
+        run_ai_noise._engine = nr_helper.setup()
+    nr_helper.set_progress_callback(progress_callback)
+    if hasattr(nr_helper, "set_cancel_callback"):
+        nr_helper.set_cancel_callback(cancel_callback)
     try:
-        return scunet_helper.predict_helper(run_ai_noise._engine, image)
+        return nr_helper.predict_helper(run_ai_noise._engine, image)
     except Exception as exc:
-        if getattr(scunet_helper, "is_cancelled_error", lambda _exc: False)(exc):
+        if getattr(nr_helper, "is_cancelled_error", lambda _exc: False)(exc):
             raise AIJobCancelled("AI-NR cancelled") from exc
         raise
     finally:
-        scunet_helper.set_progress_callback(None)
-        if hasattr(scunet_helper, "set_cancel_callback"):
-            scunet_helper.set_cancel_callback(None)
+        nr_helper.set_progress_callback(None)
+        if hasattr(nr_helper, "set_cancel_callback"):
+            nr_helper.set_cancel_callback(None)
 
 
 def _read_input_shm(shm_name, shape, dtype_str):

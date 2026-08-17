@@ -83,7 +83,7 @@ Shade Wave（v2.14.19）は Kivy ベースの RAW/写真編集アプリで、長
 - **重複計算の削減**を優先：同一 param で再計算される `make_diff`、毎回の color space 変換、`type_convert` の多重呼び出し（core.py に頻出）。キャッシュは既存の `diff`/`hash` 機構に乗せる（独自キャッシュを増やさない）。
 - **配列のコピー/dtype 変換**を減らす（in-place 可能箇所、float32 統一）。ただし param/imgset の共有配列はロック保護下にあるので in-place 化は副作用に注意。
 - numba `@njit` は**ホットかつ純粋な数値ループに限定**。`numba_lock` 直列化のコスト（JIT初回）も考慮。
-- GPU/MPS パス（`gpu_device`、SCUNet、depth_pro の `device='mps'` ハードコード）は**設定経由に寄せつつ、CPU フォールバックの数値差**に注意。出力同一性テストは GPU 有無で別基準にする。
+- GPU/MPS パス（`gpu_device`、nagi_denoise、depth_pro の `device='mps'` ハードコード）は**設定経由に寄せつつ、CPU フォールバックの数値差**に注意。出力同一性テストは GPU 有無で別基準にする。
 - 最適化PRも**1.2の出力同一性検証**を必ず通す（許容誤差を明示）。
 
 ---
@@ -131,7 +131,7 @@ Shade Wave（v2.14.19）は Kivy ベースの RAW/写真編集アプリで、長
 
 ```bash
 # 全テスト（プロジェクトルートで）
-cd /Users/uniuyuni/PythonProjects/ShadeWave
+cd ~/PythonProjects/ShadeWave
 python -m unittest discover -s tests -p 'test_*.py'
 
 # headless 実パイプライン（出力同一性の要）

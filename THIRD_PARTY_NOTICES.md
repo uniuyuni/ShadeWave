@@ -108,11 +108,37 @@ are redistributed.
 
 - `external/SAM3`: Meta SAM License.
 - `external/depth_pro`: Apple license in `external/depth_pro/LICENSE`.
-- `external/SCUNet`: Apache-2.0.
+- `external/nagi_denoise`: Apache-2.0 for the source; the trained weights are
+  **CC BY-NC 4.0** (non-commercial). See the nagi_denoise section below.
 - `external/radiance_codec`: see the upstream project notice.
 - `external/radiance_denoise`: see the upstream project notice.
 - `external/demosaicnet_torch`: research implementation; verify upstream
   license and model-weight terms before redistribution.
+
+## nagi_denoise (NagiV2)
+
+The `helpers/nagi_denoise_helper.py` AI noise reduction path uses the
+**nagi_denoise** project (NagiV2-L), cloned to `external/nagi_denoise` by
+`setup.sh`, with weights fetched from
+https://huggingface.co/uniuyuni/nagi_denoise into
+`./checkpoints/nagi_denoise/` (`nagi_v2_l_ft2_final.pt` and the Core ML
+`nagi_v2_l_ft2_t768_fp16.mlpackage`).
+
+Code and weights are licensed **separately**:
+
+- source code: **Apache-2.0** (`external/nagi_denoise/LICENSE`).
+- trained model weights, including the exported Core ML packages:
+  **CC BY-NC 4.0**, i.e. **non-commercial use only**
+  (`external/nagi_denoise/MODEL_LICENSE`). The restriction comes from the
+  PolyU Real-World Noisy Images Dataset used in training; `MODEL_LICENSE`
+  explains how to retrain without it for commercially usable weights.
+
+A commercial release of Shade Wave must therefore not bundle or ship these
+weights as-is. `external/nagi_denoise/NOTICE` additionally attributes NAFNet
+(MIT) and SCUNet (Apache-2.0), which are vendored there as benchmark
+comparators and are not part of the inference path.
+
+Upstream: https://github.com/uniuyuni/nagi_denoise
 
 ## LaMa (big-lama)
 

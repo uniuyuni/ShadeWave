@@ -93,7 +93,7 @@ class AIJobKind:
         ...
 ```
 
-AI-NR kind は SCUNet CoreML を使う。
+AI-NR kind は nagi_denoise（NagiV2, 既定は Core ML バックエンド）を使う。
 
 ## AI-NR Flow
 
@@ -110,7 +110,7 @@ AI-NR の enqueue 条件は次の通り。
 
 ### Run
 
-worker 側で対象ファイルをロードし、AI-NR 直前までの入力を作る。その入力に対して `helpers.scunet_coreml_helper.predict_helper()` を実行し、raw result を返す。
+worker 側で対象ファイルをロードし、AI-NR 直前までの入力を作る。その入力に対して `helpers.nagi_denoise_helper.predict_helper()` を実行し、raw result を返す。
 
 AI-NR 強度は raw 生成には含めない。強度変更は現在どおり raw と base の blend だけで処理する。
 

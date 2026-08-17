@@ -74,7 +74,7 @@
 | --- | --- |
 | `cores/` | Kivy非依存の画像処理コア、色変換、クロップ/変形、マスクアルゴリズム。 |
 | `widgets/` | Kivy UI部品。`mask_editor2.py` はMask2 UI実装の中心。 |
-| `helpers/` | 外部AI/ネイティブバックエンド接続。SAM3、Depth Pro、SCUNet、Runwareなど。 |
+| `helpers/` | 外部AI/ネイティブバックエンド接続。SAM3、Depth Pro、nagi_denoise、Runwareなど。 |
 
 ## 2. 静的アーキテクチャ
 
@@ -136,7 +136,7 @@ widgets/mask_editor2.py
 
 setup.sh
   -> pixi.toml / requirements.txt
-  -> external/libraw_enhanced, SAM3, depth_pro, SCUNet, SCUNet_CoreML, radiance_denoise
+  -> external/libraw_enhanced, SAM3, depth_pro, nagi_denoise, radiance_denoise
 ```
 
 重要な依存の向き:
@@ -841,11 +841,10 @@ config.py のデフォルト
 - SAM3をpin commitへcheckoutし、macOS patchを適用。
 - `requirements.txt` をpip依存の正本としてinstall。
 - `depth_pro`, `mediapipe`, `libraw_enhanced` は個別条件でinstall。
-- SCUNet CoreMLモデル生成。
 - LibRaw build。
 - radiance_denoise native build。
 - ICC profile検証/取得。
-- SCUNet/SAM3/Depth Pro model download。
+- nagi_denoise/SAM3/Depth Pro model download（nagi_denoise は Hugging Face から `checkpoints/nagi_denoise/` へ）。
 
 ### 外部コンポーネント
 
@@ -854,7 +853,7 @@ config.py のデフォルト
 | `libraw_enhanced` | Apple Clang、LibRaw build、Metal shader symlink、RAW形式差。 |
 | `SAM3` | Hugging Face token、MPS/CPU fallback、macOS patch、checkpoint互換。 |
 | `Depth Pro` | Apple公式外部プロジェクト、checkpoint、MPS/CPU。 |
-| `SCUNet_CoreML` | coremltoolsとPyTorch互換、`.mlpackage` 生成。 |
+| `nagi_denoise` | AI-NR本体。既定はCoreML fp16 `.mlpackage`、無ければtorchへfallback。 |
 | `radiance_denoise` | native extension build、Metal availability。 |
 | `mediapipe` | NumPy 2維持のため `--no-deps` install。 |
 | `Runware` | `RUNWARE_API_KEY` が無いとRunware系inpaint/object eraserは使えない。 |
@@ -864,7 +863,7 @@ config.py のデフォルト
 
 - デフォルト `gpu_device` は `mps`。
 - PyTorch MPSは未対応演算でCPU fallbackする。
-- SAM3, Depth Pro, SCUNet系は環境差が大きい。
+- SAM3, Depth Pro, nagi_denoise系は環境差が大きい。
 - frozen appではmultiprocessing start methodとKivy再初期化に注意。
 
 ### メモリ
@@ -971,7 +970,7 @@ config.py のデフォルト
 
 - Kivy, multiprocessing, PyTorch, CoreML, external package pathが絡む。
 - `main.py` はfrozen時に `_MEIPASS` へchdirする。
-- `scripts/build_macos_app_pyinstaller.py` はexternal path、checkpoints、ICC、SCUNet CoreML assetsを同梱する。
+- `scripts/build_macos_app_pyinstaller.py` はexternal path、checkpoints、ICC、nagi_denoise パッケージを同梱する。
 
 ## 10. モジュール別仕様テンプレ適用
 

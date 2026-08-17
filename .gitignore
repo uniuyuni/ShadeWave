@@ -11,18 +11,18 @@ libraw_enhanced/
 metal/
 radiance_denoise/
 SAM3/
-SCUNet/
 demosaicnet_torch/
 Real-ESRGAN/
-SCUNet_CoreML/
 external/libraw_enhanced/
 external/radiance_codec/
 external/radiance_denoise/
 external/SAM3/
-external/SCUNet/
 external/demosaicnet_torch/
-external/SCUNet_CoreML/
+external/nagi_denoise/
 external/depth_pro/
+# 旧 SCUNet 版 AI-NR の残骸。setup.sh はもう取得しないので削除して構わない。
+external/SCUNet/
+external/SCUNet_CoreML/
 external/depth_pro.local-backup/
 splitimage/**build/**
 splitimage/*.egg*/**

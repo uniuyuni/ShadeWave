@@ -76,7 +76,7 @@ def ai_noise_source_signature(file_path: str | None, image: np.ndarray | None, p
     shape = tuple(getattr(image, "shape", ()) or ())
     dtype = str(getattr(image, "dtype", ""))
     sample_digest = _image_sample_digest(image)
-    payload = repr(("scunet_source_v5", _file_fingerprint(file_path), shape, dtype, sample_digest)).encode("utf-8")
+    payload = repr(("nagi_denoise_source_v1", _file_fingerprint(file_path), shape, dtype, sample_digest)).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -93,7 +93,7 @@ def ai_noise_content_key(
 ) -> str:
     nr = bool((param or {}).get("ai_noise_reduction", False))
     source_signature = source_signature or ai_noise_source_signature(file_path, image, param)
-    payload = repr(("scunet_v3", nr, source_signature)).encode("utf-8")
+    payload = repr(("nagi_denoise_v1", nr, source_signature)).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 

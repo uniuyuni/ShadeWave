@@ -162,13 +162,53 @@ ensure_sam3() {
 ensure_external_repos() {
   clone_if_missing https://github.com/uniuyuni/radiance_codec.git "$EXTERNAL_DIR/radiance_codec"
   clone_if_missing https://github.com/uniuyuni/radiance_denoise.git "$EXTERNAL_DIR/radiance_denoise"
-  clone_if_missing https://github.com/cszn/SCUNet.git "$EXTERNAL_DIR/SCUNet"
   clone_if_missing https://github.com/gfacciol/demosaicnet_torch.git "$EXTERNAL_DIR/demosaicnet_torch"
-  clone_if_missing https://github.com/uniuyuni/SCUNet_CoreML.git "$EXTERNAL_DIR/SCUNet_CoreML"
+  clone_if_missing https://github.com/uniuyuni/nagi_denoise.git "$EXTERNAL_DIR/nagi_denoise"
 }
 
 ensure_depth_pro() {
   clone_if_missing https://github.com/apple/ml-depth-pro.git "$EXTERNAL_DIR/depth_pro"
+}
+
+# AI ノイズ除去（nagi_denoise / NagiV2-L）の重みを Hugging Face から
+# checkpoints/nagi_denoise/ に取得する。CoreML fp16 パッケージは .mlpackage
+# ディレクトリなので snapshot_download でフォルダごと落とす。ファイル名は
+# external/nagi_denoise 側の定義を読むのでハードコードとずれない。
+ensure_nagi_denoise_weights() {
+  pixi run python - <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "external/nagi_denoise")
+
+from nagi_denoise import assets
+
+dest = Path("checkpoints/nagi_denoise")
+weights = dest / assets.WEIGHTS_FILENAME
+manifest = dest / assets.COREML_FP16_PACKAGE / "Manifest.json"
+
+if weights.is_file() and manifest.is_file():
+    print(f"nagi_denoise の重みは取得済みです: {dest}")
+    raise SystemExit(0)
+
+from huggingface_hub import snapshot_download
+
+dest.mkdir(parents=True, exist_ok=True)
+snapshot_download(
+    repo_id=assets.HF_REPO_ID,
+    allow_patterns=[
+        assets.WEIGHTS_FILENAME,
+        f"{assets.COREML_FP16_PACKAGE}/*",
+        f"{assets.COREML_FP16_PACKAGE}/**",
+    ],
+    local_dir=str(dest),
+)
+
+missing = [str(p) for p in (weights, manifest) if not p.is_file()]
+if missing:
+    raise SystemExit("ダウンロード後もファイルが見つかりません: " + ", ".join(missing))
+print(f"nagi_denoise の重みを配置しました: {dest}")
+PY
 }
 
 mkdir -p checkpoints
@@ -199,13 +239,6 @@ trap - EXIT
 pixi run python -m pip install -e ./external/depth_pro --no-deps
 pixi run python -m pip install "mediapipe==0.10.15" --force-reinstall --no-deps
 
-if [ ! -d "external/SCUNet_CoreML/models/scunet_color_real_psnr_448_fp16.mlpackage" ]; then
-  (
-    cd "external/SCUNet_CoreML"
-    retry pixi run scunet-coreml-setup --root . --skip-clone
-  )
-fi
-
 # libraw_enhanced は pixi 内でビルドした LibRaw（third_party/libraw-install）にリンクする（システム LibRaw 不要）
 echo "LibRaw を third_party/libraw-install にビルドしています..."
 pixi run build-libraw
@@ -231,10 +264,7 @@ else
   fi
 fi
 
-#mkdir -p checkpoints/SCUNet
-#if [ ! -f "checkpoints/SCUNet/scunet_color_real_psnr.pth" ]; then
-#  retry pixi run python external/SCUNet/main_download_pretrained_models.py --models "SCUNet" --model_dir "checkpoints/SCUNet"
-#fi
+retry ensure_nagi_denoise_weights
 
 if [ ! -f "checkpoints/sam3.1_multiplex.pt" ]; then
   if [ -z "${HF_TOKEN:-}" ] && [ -z "${HUGGINGFACE_HUB_TOKEN:-}" ]; then

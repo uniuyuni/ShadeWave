@@ -64,7 +64,7 @@ Common optional projects to verify:
 
 - SAM3
 - Depth Pro
-- SCUNet
+- nagi_denoise (weights are CC BY-NC 4.0)
 - radiance_codec
 - radiance_denoise
 - demosaicnet_torch
