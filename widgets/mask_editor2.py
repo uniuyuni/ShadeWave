@@ -5052,7 +5052,8 @@ class MaskEditor2(KVFloatLayout, LayerCtrl):
             # blit_buffer によるテクスチャ内容の更新は Rectangle 側のプロパティ変更を
             # 伴わない(pos/size が前回と同値だと Kivy 側で更新がスキップされ得る)ため、
             # Canvas に明示的に再描画を要求する。
-            self.mask_container.canvas.before.ask_update()
+            # ask_update() は Canvas のみが持つ (canvas.before は CanvasBase で未実装)。
+            self.mask_container.canvas.ask_update()
         else:
             if self.rectangle is not None:
                 try:
