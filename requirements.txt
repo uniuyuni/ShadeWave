@@ -10,7 +10,6 @@
 
 -e ./external/libraw_enhanced
 -e ./external/radiance_codec
--e ./external/SAM3
 -e ./external/radiance_denoise
 
 basicsr
@@ -29,6 +28,8 @@ kivy
 lensfunpy
 llama-cpp-python
 matplotlib
+# SAM 3.1 (MLX) 推論。helpers/sam3_helper.py が mlx_vlm の内部 API を直接使うので固定する。
+mlx-vlm==0.6.15
 msgpack
 numba
 numpy

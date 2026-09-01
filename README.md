@@ -5,7 +5,7 @@
 ![Shade Wave](docs/screenshot%201.png)
 
 Shade Wave is a macOS-focused RAW/RGB photo editor built with Python and Kivy.
-It combines a linear-light image pipeline, mask-based local editing, color-management-aware export, and optional AI helpers such as SAM3, Depth Pro, nagi_denoise, and inpainting backends.
+It combines a linear-light image pipeline, mask-based local editing, color-management-aware export, and optional AI helpers such as SAM 3.1, Depth Pro, nagi_denoise, and inpainting backends.
 
 The project is currently optimized for local desktop use on Apple Silicon macOS. It is not a small pip-installable library, and several AI/model features require large external downloads.
 
@@ -21,7 +21,6 @@ The project is currently optimized for local desktop use on Apple Silicon macOS.
 | Compiler tools | Xcode Command Line Tools / Apple Clang |
 | Metadata tool | ExifTool CLI, e.g. `brew install exiftool` |
 | Network | Required during setup for external repositories, ICC profiles, and model weights |
-| Optional token | Hugging Face token for `facebook/sam3.1` checkpoint download |
 | Optional API key | `RUNWARE_API_KEY` for Runware-backed inpainting / object eraser features |
 
 Install pixi first, then run:
@@ -151,7 +150,7 @@ Available ICC profiles are loaded from `icc/`, including sRGB, Display P3, Adobe
 - Detail and restoration: AI noise reduction (nagi_denoise / NagiV2), radiance denoise, dehaze, clarity, texture, microcontrast, unsharp mask.
 - Geometry: rotation, crop, perspective/mesh-like geometry correction, distortion correction, subpixel shift, lens blur, mosaic, scratch/frosted glass style effects.
 - Local editing: mask layers, composite masks, free draw masks, quick-select style edge refinement, mask geometry, Photoshop-style draw effects with blend modes (Multiply, Screen, Overlay, Soft Light, and more), headless mask replay during export.
-- AI-assisted masks: SAM3 box/text segmentation, Depth Pro depth masks, face masks through helper backends.
+- AI-assisted masks: SAM 3.1 box/text segmentation (MLX), Depth Pro depth masks, face masks through helper backends.
 - Creative looks: Film Process, lens simulation, cross filter, glow, orton, grain, vignette, solid color overlays.
 - Metadata and ratings: export metadata options and rating propagation.
 - Packaging: PyInstaller-based macOS `.app` creation for the current pixi environment.
@@ -215,8 +214,10 @@ Important default settings live in `config.py` and are copied/migrated into `~/P
 
 ## Known Issues and Constraints
 
-- Setup is large. SAM3 and Depth Pro checkpoints alone can take several gigabytes.
-- SAM3 checkpoint download may require a Hugging Face token and model access approval.
+- Setup is large. SAM 3.1 and Depth Pro checkpoints alone can take several gigabytes.
+  Large weights are fetched with `aria2c` (installed by pixi) using multiple connections
+  and resume, so re-running `./setup.sh` continues an interrupted download instead of
+  starting over.
 - Runware-backed inpainting/object eraser features require `RUNWARE_API_KEY`; without it, that path is unavailable and may currently fail noisily.
 - PyTorch MPS may fall back to CPU for unsupported operators, which can make some AI paths slow.
 - Core ML tooling can lag behind the newest PyTorch releases; the project keeps compatibility through setup constraints and targeted install commands.
@@ -256,10 +257,10 @@ The active pixi environment targets `osx-arm64` and Python `>=3.11.13,<3.12`.
 
 Shade Wave is licensed under the GNU General Public License version 3 or later. See `LICENSE`.
 
-The repository includes and integrates third-party code and optional external projects with their own terms, including RawTherapee-derived demosaicing code in `libraw_enhanced`, LibRaw, Lensfun/lensfunpy, Adobe DNG SDK-derived temperature helpers, Colour Science-compatible colour conversion code, SAM3, Depth Pro, nagi_denoise, radiance_codec, and radiance_denoise. See `THIRD_PARTY_NOTICES.md` before redistributing source, binaries, model weights, or packaged `.app` builds.
+The repository includes and integrates third-party code and optional external projects with their own terms, including RawTherapee-derived demosaicing code in `libraw_enhanced`, LibRaw, Lensfun/lensfunpy, Adobe DNG SDK-derived temperature helpers, Colour Science-compatible colour conversion code, SAM 3.1, Depth Pro, nagi_denoise, radiance_codec, and radiance_denoise. See `THIRD_PARTY_NOTICES.md` before redistributing source, binaries, model weights, or packaged `.app` builds.
 
 ## Links
 
 - Repository: https://github.com/uniuyuni/ShadeWave
 - Refactoring notes: `docs/refactoring-guidelines.md`
-- SAM3 model access: https://huggingface.co/facebook/sam3.1
+- SAM 3.1 weights (MLX): https://huggingface.co/mlx-community/sam3.1-bf16

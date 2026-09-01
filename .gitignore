@@ -16,7 +16,6 @@ Real-ESRGAN/
 external/libraw_enhanced/
 external/radiance_codec/
 external/radiance_denoise/
-external/SAM3/
 external/demosaicnet_torch/
 external/nagi_denoise/
 external/depth_pro/

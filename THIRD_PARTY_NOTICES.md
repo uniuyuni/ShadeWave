@@ -106,7 +106,8 @@ The repository setup can clone or install optional external projects under
 license and must be included when those projects, model weights, or binaries
 are redistributed.
 
-- `external/SAM3`: Meta SAM License.
+- `checkpoints/sam3.1-mlx` (SAM 3.1 weights, converted by `mlx-community/sam3.1-bf16`
+  from `facebook/sam3.1`): Meta SAM License.
 - `external/depth_pro`: Apple license in `external/depth_pro/LICENSE`.
 - `external/nagi_denoise`: Apache-2.0 for the source; the trained weights are
   **CC BY-NC 4.0** (non-commercial). See the nagi_denoise section below.

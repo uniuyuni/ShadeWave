@@ -25,6 +25,10 @@ SUPPORTED_SUFFIXES = {
 
 
 def _photo_paths():
+    # 写真フィクスチャはリポジトリ外なので、無ければ呼び出し側で skipTest できるよう
+    # 例外ではなく空リストを返す。
+    if not TEST_PHOTOS.is_dir():
+        return []
     paths = [
         str(path)
         for path in sorted(TEST_PHOTOS.iterdir())

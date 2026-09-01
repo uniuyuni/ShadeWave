@@ -6,7 +6,7 @@
     // それでも不安なとき・ブレークが効かないときだけ「デバッグコンソール」構成を使う。
     // 下記 env でデバッグ対象プロセスの環境を固定。pythonArgs は Python 3.11+ frozen modules 対策。
     // pixi.toml [activation] scripts/pixi_env_libraw.sh と同順。`.pixi` 未生成なら `pixi install`
-    // sam3 は `pip install -e SAM3`（setup.sh または pixi run install-sam3）で解決。PYTHONPATH に SAM3 を足さない。
+    // SAM 3.1 は MLX (mlx-vlm) で推論する。重みとトークナイザは checkpoints/sam3.1-mlx/。
     "version": "0.2.0",
     "configurations": [
 

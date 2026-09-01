@@ -77,7 +77,11 @@ class FourPointResetFlowTest(unittest.TestCase):
         self.assertNotIn("handle.height / 2", ast.get_source_segment(source, clamp_node))
         self.assertIn("min_x = wx", ast.get_source_segment(source, clamp_node))
         self.assertIn("max_x = wx + self.width", ast.get_source_segment(source, clamp_node))
-        self.assertIn('return {"four_points": []}', ast.get_source_segment(source, get_node))
+        get_source = ast.get_source_segment(source, get_node)
+        # 隅が画像四隅のときだけ「未設定」として空リストを返す。return 文の形は
+        # 変わりうるので、判定条件と返り値の組み合わせで照合する。
+        self.assertIn("list(self.corner_positions_tcg) == self._default_corners()", get_source)
+        self.assertIn('{"four_points": []}', get_source)
         self.assertIn("preserve_default_corners=preserve_default_corners", ast.get_source_segment(source, drag_node))
 
 

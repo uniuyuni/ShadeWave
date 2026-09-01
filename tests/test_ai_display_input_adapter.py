@@ -258,11 +258,15 @@ class Mask2InferenceRuntimeAiInputTest(unittest.TestCase):
 
 
 class Sam3HelperImageKeyTest(unittest.TestCase):
-    def test_bbox_prediction_reuses_set_image_for_same_image_key(self):
-        from helpers import sam3_helper
-        import torch
+    """helpers.sam3_helper のキャッシュ／候補選択を、MLX バックエンドを差し替えて検証する。
 
-        class FakeProcessor:
+    バックエンドの predict_bbox はマスクロジット (N, h, w) を返す契約なので、
+    フェイクでも 1.0 / 0.0 を返せばよい（sigmoid > 0.5 は logit > 0 と等価）。
+    """
+
+    @staticmethod
+    def _fake_backend(masks_fn, calls=None):
+        class FakeBackend:
             def __init__(self):
                 self.set_image_calls = 0
 
@@ -270,59 +274,74 @@ class Sam3HelperImageKeyTest(unittest.TestCase):
                 self.set_image_calls += 1
                 return {"image_shape": image.shape}
 
-            def reset_all_prompts(self, inference_state):
-                return None
+            def predict_bbox(self, features, norm_box_cxcywh):
+                if calls is not None:
+                    calls.append(norm_box_cxcywh)
+                return masks_fn(features)
 
-            def add_geometric_prompt(self, state, box, label=True):
-                h, w = state["image_shape"][:2]
-                return {"masks": [torch.ones((1, h, w), dtype=torch.float32)]}
+            def predict_text(self, features, text):
+                return masks_fn(features)
 
-        processor = FakeProcessor()
-        sam3_dict = {
-            "processor": processor,
+        return FakeBackend()
+
+    @staticmethod
+    def _sam3_dict(backend):
+        return {
+            "backend": backend,
             "image": None,
             "image_key": None,
-            "inference_state": None,
-            "_device_logged": True,
+            "features": None,
         }
+
+    def test_bbox_prediction_reuses_set_image_for_same_image_key(self):
+        from helpers import sam3_helper
+
+        def masks(features):
+            h, w = features["image_shape"][:2]
+            return np.ones((1, h, w), dtype=np.float32)
+
+        backend = self._fake_backend(masks)
+        sam3_dict = self._sam3_dict(backend)
         image = np.zeros((6, 8, 3), dtype=np.float32)
         image_key = ("roi", "same-source", (0, 0, 8, 6), image.shape)
 
         sam3_helper.predict_sam3_for_bbox(sam3_dict, image, [1, 1, 3, 2], image_key=image_key)
         sam3_helper.predict_sam3_for_bbox(sam3_dict, image.copy(), [2, 1, 3, 2], image_key=image_key)
 
-        self.assertEqual(processor.set_image_calls, 1)
+        self.assertEqual(backend.set_image_calls, 1)
+
+    def test_bbox_prompt_is_normalized_to_cxcywh(self):
+        from helpers import sam3_helper
+
+        calls = []
+        backend = self._fake_backend(lambda f: np.ones((1, 6, 8), dtype=np.float32), calls)
+        sam3_dict = self._sam3_dict(backend)
+
+        sam3_helper.predict_sam3_for_bbox(
+            sam3_dict,
+            np.zeros((6, 8, 3), dtype=np.float32),
+            [2, 1, 4, 2],
+            image_key=("roi", "normalize-test"),
+        )
+
+        self.assertEqual(len(calls), 1)
+        # cx=(2+4/2)/8, cy=(1+2/2)/6, w=4/8, h=2/6
+        for got, want in zip(calls[0], [0.5, 1.0 / 3.0, 0.5, 1.0 / 3.0]):
+            self.assertAlmostEqual(got, want, places=6)
 
     def test_bbox_prediction_selects_candidate_with_bbox_overlap(self):
         from helpers import sam3_helper
-        import torch
 
-        class FakeProcessor:
-            def set_image(self, image):
-                return {"image_shape": image.shape}
+        def masks(features):
+            out = np.full((2, 6, 8), -1.0, dtype=np.float32)
+            out[0, 0:2, 0:2] = 1.0
+            out[1, 2:4, 3:6] = 1.0
+            return out
 
-            def reset_all_prompts(self, inference_state):
-                return None
-
-            def add_geometric_prompt(self, state, box, label=True):
-                mask_outside = torch.zeros((1, 6, 8), dtype=torch.float32)
-                mask_outside[:, 0:2, 0:2] = 1.0
-                mask_inside = torch.zeros((1, 6, 8), dtype=torch.float32)
-                mask_inside[:, 2:4, 3:6] = 1.0
-                return {"masks": [mask_outside, mask_inside]}
-
-        sam3_dict = {
-            "processor": FakeProcessor(),
-            "image": None,
-            "image_key": None,
-            "inference_state": None,
-            "_device_logged": True,
-        }
-        image = np.zeros((6, 8, 3), dtype=np.float32)
-
+        sam3_dict = self._sam3_dict(self._fake_backend(masks))
         mask = sam3_helper.predict_sam3_for_bbox(
             sam3_dict,
-            image,
+            np.zeros((6, 8, 3), dtype=np.float32),
             [3, 2, 3, 2],
             image_key=("roi", "candidate-test"),
         )
@@ -332,34 +351,17 @@ class Sam3HelperImageKeyTest(unittest.TestCase):
 
     def test_bbox_candidate_log_includes_count_and_selected_index(self):
         from helpers import sam3_helper
-        import torch
 
-        class FakeProcessor:
-            def set_image(self, image):
-                return {"image_shape": image.shape}
+        def masks(features):
+            out = np.full((2, 6, 8), -1.0, dtype=np.float32)
+            out[1, 2:4, 3:6] = 1.0
+            return out
 
-            def reset_all_prompts(self, inference_state):
-                return None
-
-            def add_geometric_prompt(self, state, box, label=True):
-                mask_a = torch.zeros((1, 6, 8), dtype=torch.float32)
-                mask_b = torch.zeros((1, 6, 8), dtype=torch.float32)
-                mask_b[:, 2:4, 3:6] = 1.0
-                return {"masks": [mask_a, mask_b]}
-
-        sam3_dict = {
-            "processor": FakeProcessor(),
-            "image": None,
-            "image_key": None,
-            "inference_state": None,
-            "_device_logged": True,
-        }
-        image = np.zeros((6, 8, 3), dtype=np.float32)
-
+        sam3_dict = self._sam3_dict(self._fake_backend(masks))
         with self.assertLogs("helpers.sam3_helper", level="INFO") as logs:
             sam3_helper.predict_sam3_for_bbox(
                 sam3_dict,
-                image,
+                np.zeros((6, 8, 3), dtype=np.float32),
                 [3, 2, 3, 2],
                 image_key=("roi", "candidate-log-test"),
             )
@@ -369,33 +371,17 @@ class Sam3HelperImageKeyTest(unittest.TestCase):
 
     def test_bbox_prediction_prefers_tighter_candidate_over_huge_overlap(self):
         from helpers import sam3_helper
-        import torch
 
-        class FakeProcessor:
-            def set_image(self, image):
-                return {"image_shape": image.shape}
+        def masks(features):
+            out = np.full((2, 10, 10), -1.0, dtype=np.float32)
+            out[0, :, :] = 1.0
+            out[1, 3:7, 3:7] = 1.0
+            return out
 
-            def reset_all_prompts(self, inference_state):
-                return None
-
-            def add_geometric_prompt(self, state, box, label=True):
-                huge = torch.ones((1, 10, 10), dtype=torch.float32)
-                tight = torch.zeros((1, 10, 10), dtype=torch.float32)
-                tight[:, 3:7, 3:7] = 1.0
-                return {"masks": [huge, tight]}
-
-        sam3_dict = {
-            "processor": FakeProcessor(),
-            "image": None,
-            "image_key": None,
-            "inference_state": None,
-            "_device_logged": True,
-        }
-        image = np.zeros((10, 10, 3), dtype=np.float32)
-
+        sam3_dict = self._sam3_dict(self._fake_backend(masks))
         mask = sam3_helper.predict_sam3_for_bbox(
             sam3_dict,
-            image,
+            np.zeros((10, 10, 3), dtype=np.float32),
             [3, 3, 4, 4],
             image_key=("roi", "tight-candidate-test"),
         )

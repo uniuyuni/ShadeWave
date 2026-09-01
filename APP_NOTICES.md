@@ -62,7 +62,7 @@ corresponding upstream license or model terms for each item.
 
 Common optional projects to verify:
 
-- SAM3
+- SAM 3.1 weights (`checkpoints/sam3.1-mlx`, Meta SAM License)
 - Depth Pro
 - nagi_denoise (weights are CC BY-NC 4.0)
 - radiance_codec

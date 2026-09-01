@@ -58,13 +58,90 @@ clone_if_missing() {
   fi
 }
 
+# 大きな重みファイル向け。aria2c は分割接続とレジュームが効くので、
+# 数GBのモデルを取得する途中で切断されても再実行で続きから落とせる。
+# pixi 環境に aria2 を入れてあるが、pixi 外から実行された場合に備えて
+# curl フォールバックも残す。
+ARIA2_OPTS=(
+  --continue=true
+  --max-connection-per-server=8
+  --split=8
+  --min-split-size=8M
+  --max-tries=5
+  --retry-wait=5
+  --timeout=60
+  --auto-file-renaming=false
+  # 途中まで残っているファイルは --continue が優先されてレジュームする。
+  # --allow-overwrite は「制御ファイルが無く継続もできない」壊れた残骸を
+  # 最初から取り直すための保険。
+  --allow-overwrite=true
+  --console-log-level=warn
+  --summary-interval=15
+)
+
+aria2_bin() {
+  if [ -x "$ROOT_DIR/.pixi/envs/default/bin/aria2c" ]; then
+    echo "$ROOT_DIR/.pixi/envs/default/bin/aria2c"
+    return 0
+  fi
+  if command -v aria2c >/dev/null 2>&1; then
+    command -v aria2c
+    return 0
+  fi
+  return 1
+}
+
 download_file() {
   local url="$1"
   local output="$2"
+  local dir base aria2c_bin
+  dir="$(dirname "$output")"
+  base="$(basename "$output")"
+  mkdir -p "$dir"
+
+  if aria2c_bin="$(aria2_bin)"; then
+    retry env -u SSL_CERT_FILE -u CURL_CA_BUNDLE -u REQUESTS_CA_BUNDLE \
+      "$aria2c_bin" "${ARIA2_OPTS[@]}" --dir="$dir" --out="$base" "$url"
+    return
+  fi
+
+  echo "警告: aria2c が見つかりません。curl にフォールバックします。" >&2
+  retry env -u SSL_CERT_FILE -u CURL_CA_BUNDLE -u REQUESTS_CA_BUNDLE \
+    /usr/bin/curl -fSL -C - "$url" -o "$output"
+}
+
+# Hugging Face リポジトリのファイルを aria2c で取得する。
+#   hf_download_repo <repo_id> <保存先ディレクトリ> [<glob パターン> ...]
+# 取得対象の列挙は scripts/hf_download_list.py が行い（サイズ一致でスキップ）、
+# 実ダウンロードは download_file 経由で aria2c が行う。リポジトリ内の
+# ディレクトリ構造はそのまま保存先へ再現する（CoreML .mlpackage 用）。
+hf_download_repo() {
+  local repo_id="$1"
+  local dest_dir="$2"
   shift 2
 
-  retry env -u SSL_CERT_FILE -u CURL_CA_BUNDLE -u REQUESTS_CA_BUNDLE \
-    /usr/bin/curl -fSL "$@" "$url" -o "$output"
+  local list_file
+  list_file="$(mktemp)"
+  if ! pixi run python scripts/hf_download_list.py "$repo_id" "$dest_dir" "$@" >"$list_file"; then
+    rm -f "$list_file"
+    echo "エラー: $repo_id のファイル一覧を取得できませんでした。" >&2
+    return 1
+  fi
+
+  if [ ! -s "$list_file" ]; then
+    rm -f "$list_file"
+    echo "$repo_id: 取得済みのためスキップします。"
+    return 0
+  fi
+
+  mkdir -p "$dest_dir"
+  local url rel
+  while IFS="$(printf '\t')" read -r url rel; do
+    [ -n "$url" ] || continue
+    echo "$repo_id: $rel を取得しています..."
+    download_file "$url" "$dest_dir/$rel"
+  done <"$list_file"
+  rm -f "$list_file"
 }
 
 valid_icc_profiles() {
@@ -138,27 +215,6 @@ ensure_libraw_enhanced() {
   fi
 }
 
-# 公式 facebookresearch/sam3 を pin コミットで clone し、macOS(MPS/CPU) 用
-# パッチ(patches/sam3-macos.patch)を適用する。詳細は patches/README.md 参照。
-ensure_sam3() {
-  local pin="8e451d5eb43c817b64ae7577fb7b9ae223db88a9"
-  local patch="$ROOT_DIR/patches/sam3-macos.patch"
-  local repo_dir="$EXTERNAL_DIR/SAM3"
-
-  if [ ! -d "$repo_dir" ]; then
-    retry git clone https://github.com/facebookresearch/sam3.git "$repo_dir"
-    git -C "$repo_dir" checkout --quiet "$pin"
-  elif [ ! -d "$repo_dir/.git" ]; then
-    echo "エラー: $repo_dir は存在しますが Git リポジトリではありません。" >&2
-    exit 1
-  fi
-
-  git -C "$repo_dir" checkout --quiet "$pin"
-  git -C "$repo_dir" reset --hard --quiet "$pin"
-  git -C "$repo_dir" apply "$patch"
-  echo "SAM3: macOS パッチを適用しました ($patch)"
-}
-
 ensure_external_repos() {
   clone_if_missing https://github.com/uniuyuni/radiance_codec.git "$EXTERNAL_DIR/radiance_codec"
   clone_if_missing https://github.com/uniuyuni/radiance_denoise.git "$EXTERNAL_DIR/radiance_denoise"
@@ -175,39 +231,69 @@ ensure_depth_pro() {
 # ディレクトリなので snapshot_download でフォルダごと落とす。ファイル名は
 # external/nagi_denoise 側の定義を読むのでハードコードとずれない。
 ensure_nagi_denoise_weights() {
-  pixi run python - <<'PY'
+  local dest="checkpoints/nagi_denoise"
+  local names
+  names="$(pixi run python - <<'PY'
 import sys
-from pathlib import Path
 
 sys.path.insert(0, "external/nagi_denoise")
 
 from nagi_denoise import assets
 
-dest = Path("checkpoints/nagi_denoise")
-weights = dest / assets.WEIGHTS_FILENAME
-manifest = dest / assets.COREML_FP16_PACKAGE / "Manifest.json"
+print(assets.WEIGHTS_FILENAME)
+print(assets.COREML_FP16_PACKAGE)
+PY
+)"
+  local weights_name coreml_name
+  weights_name="$(echo "$names" | sed -n '1p')"
+  coreml_name="$(echo "$names" | sed -n '2p')"
+  if [ -z "$weights_name" ] || [ -z "$coreml_name" ]; then
+    echo "エラー: nagi_denoise の資産名を取得できませんでした。" >&2
+    return 1
+  fi
 
-if weights.is_file() and manifest.is_file():
-    print(f"nagi_denoise の重みは取得済みです: {dest}")
+  hf_download_repo uniuyuni/nagi_denoise "$dest" \
+    "$weights_name" "$coreml_name/*" "$coreml_name/**"
+
+  if [ ! -f "$dest/$weights_name" ] || [ ! -f "$dest/$coreml_name/Manifest.json" ]; then
+    echo "エラー: ダウンロード後も nagi_denoise の重みが揃っていません: $dest" >&2
+    return 1
+  fi
+  echo "nagi_denoise の重みを配置しました: $dest"
+}
+
+# SAM 3.1 の重み（MLX 版）を checkpoints/sam3.1-mlx/ に取得する。
+# mlx-community/sam3.1-bf16 は公式 facebook/sam3.1 と違いゲートされていないので
+# Hugging Face のアクセストークンは不要。
+ensure_sam3_mlx_weights() {
+  local dest="checkpoints/sam3.1-mlx"
+
+  hf_download_repo mlx-community/sam3.1-bf16 "$dest" model.safetensors config.json
+
+  if [ ! -f "$dest/model.safetensors" ] || [ ! -f "$dest/config.json" ]; then
+    echo "エラー: ダウンロード後も SAM 3.1 (MLX) の重みが揃っていません: $dest" >&2
+    return 1
+  fi
+  echo "SAM 3.1 (MLX) の重みを配置しました: $dest"
+
+  # mlx_vlm の Sam3Processor は CLIP トークナイザを実行時に Hugging Face から
+  # 取りに行く。オフライン起動と .app 配布のため重みと同じ場所へ保存しておく
+  # (helpers/sam3_helper.py の _attach_local_tokenizer が読む)。小さいので
+  # transformers 経由でそのまま保存する。
+  pixi run python - <<'PY'
+from pathlib import Path
+
+dest = Path("checkpoints/sam3.1-mlx")
+if (dest / "tokenizer_config.json").is_file():
+    print(f"SAM 3.1 (MLX) のトークナイザは取得済みです: {dest}")
     raise SystemExit(0)
 
-from huggingface_hub import snapshot_download
+from transformers import CLIPTokenizer
 
-dest.mkdir(parents=True, exist_ok=True)
-snapshot_download(
-    repo_id=assets.HF_REPO_ID,
-    allow_patterns=[
-        assets.WEIGHTS_FILENAME,
-        f"{assets.COREML_FP16_PACKAGE}/*",
-        f"{assets.COREML_FP16_PACKAGE}/**",
-    ],
-    local_dir=str(dest),
-)
-
-missing = [str(p) for p in (weights, manifest) if not p.is_file()]
-if missing:
-    raise SystemExit("ダウンロード後もファイルが見つかりません: " + ", ".join(missing))
-print(f"nagi_denoise の重みを配置しました: {dest}")
+CLIPTokenizer.from_pretrained("openai/clip-vit-base-patch32").save_pretrained(str(dest))
+if not (dest / "tokenizer_config.json").is_file():
+    raise SystemExit(f"トークナイザの保存に失敗しました: {dest}")
+print(f"SAM 3.1 (MLX) のトークナイザを配置しました: {dest}")
 PY
 }
 
@@ -216,8 +302,6 @@ mkdir -p checkpoints
 pixi install
 
 ensure_libraw_enhanced
-
-ensure_sam3
 
 ensure_external_repos
 
@@ -266,48 +350,16 @@ fi
 
 retry ensure_nagi_denoise_weights
 
-if [ ! -f "checkpoints/sam3.1_multiplex.pt" ]; then
-  if [ -z "${HF_TOKEN:-}" ] && [ -z "${HUGGINGFACE_HUB_TOKEN:-}" ]; then
-    cat >&2 <<'EOF'
-sam3.1_multiplex.pt を Hugging Face から取得するにはアクセストークンが必要です。
+retry ensure_sam3_mlx_weights
 
-  1. トークンをまだお持ちでない場合は、次のページで作成できます（Read で可）。
-     https://huggingface.co/settings/tokens
-
-  2. ゲート付きモデルの場合は、利用規約に同意してアクセスを有効にしてください。
-     https://huggingface.co/facebook/sam3.1
-
-続けてトークンを入力すると、このシェルに HF_TOKEN が設定され、ダウンロードが実行されます（入力は画面に表示されません）。
-EOF
-    if [ ! -t 0 ]; then
-      echo "エラー: 対話入力できません。事前に export HF_TOKEN=... してから実行してください。" >&2
-      exit 1
-    fi
-    HF_TOKEN_INPUT=""
-    while [ -z "${HF_TOKEN_INPUT}" ]; do
-      read -r -s -p "アクセストークンを入力してください: " HF_TOKEN_INPUT
-      echo "" >&2
-      if [ -z "${HF_TOKEN_INPUT}" ]; then
-        echo "トークンが空です。もう一度入力してください。" >&2
-      fi
-    done
-    export HF_TOKEN="${HF_TOKEN_INPUT}"
-    unset HF_TOKEN_INPUT
-  fi
-  if ! retry pixi run python -c 'from huggingface_hub import hf_hub_download; hf_hub_download(repo_id="facebook/sam3.1", filename="sam3.1_multiplex.pt", local_dir="checkpoints")'; then
-    echo '警告: sam3.1_multiplex.pt を取得できませんでした。モデルページでアクセス権を確認し、トークンを再確認してください。' >&2
-  fi
-fi
-
+# 上流の get_pretrained_models.sh は wget 前提かつレジューム不可なので、
+# 同じ URL を aria2c で取得する（約1.9GB）。
 if [ ! -f "external/depth_pro/checkpoints/depth_pro.pt" ]; then
-  (
-    cd "external/depth_pro"
-    retry env -u SSL_CERT_FILE -u CURL_CA_BUNDLE -u REQUESTS_CA_BUNDLE pixi run bash get_pretrained_models.sh
-  )
+  download_file 'https://ml-site.cdn-apple.com/models/depth-pro/depth_pro.pt' 'external/depth_pro/checkpoints/depth_pro.pt'
 fi
 
 if [ ! -f "checkpoints/qwen2.5-1.5b-instruct-q4_k_m.gguf" ]; then
-  download_file 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf?download=true' 'checkpoints/qwen2.5-1.5b-instruct-q4_k_m.gguf' -C -
+  download_file 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf?download=true' 'checkpoints/qwen2.5-1.5b-instruct-q4_k_m.gguf'
 fi
 
 # facer の顔検出・顔パーツ分割モデルを事前ダウンロードしておく（実行時に
@@ -315,8 +367,8 @@ fi
 # helpers/facer_helper.py 側で model_path として直接参照している）。
 mkdir -p checkpoints/facer
 if [ ! -f "checkpoints/facer/mobilenet0.25_Final.pth" ]; then
-  download_file 'https://github.com/elliottzheng/face-detection/releases/download/0.0.1/mobilenet0.25_Final.pth' 'checkpoints/facer/mobilenet0.25_Final.pth' -C -
+  download_file 'https://github.com/elliottzheng/face-detection/releases/download/0.0.1/mobilenet0.25_Final.pth' 'checkpoints/facer/mobilenet0.25_Final.pth'
 fi
 if [ ! -f "checkpoints/facer/face_parsing.farl.lapa.main_ema_136500_jit191.pt" ]; then
-  download_file 'https://github.com/FacePerceiver/facer/releases/download/models-v1/face_parsing.farl.lapa.main_ema_136500_jit191.pt' 'checkpoints/facer/face_parsing.farl.lapa.main_ema_136500_jit191.pt' -C -
+  download_file 'https://github.com/FacePerceiver/facer/releases/download/models-v1/face_parsing.farl.lapa.main_ema_136500_jit191.pt' 'checkpoints/facer/face_parsing.farl.lapa.main_ema_136500_jit191.pt'
 fi

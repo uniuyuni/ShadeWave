@@ -506,7 +506,6 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
         f"--paths={root / 'external' / 'radiance_codec'}",
         f"--paths={root / 'external' / 'radiance_denoise'}",
         f"--paths={root / 'external' / 'libraw_enhanced'}",
-        f"--paths={root / 'external' / 'SAM3'}",
         f"--paths={root / 'external' / 'depth_pro' / 'src'}",
         f"--paths={root / 'external' / 'nagi_denoise'}",
         "--noupx",
@@ -520,7 +519,7 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
         args.extend(["--runtime-hook", str(rth_libintl)])
     if rth_radiance_codec.is_file():
         args.extend(["--runtime-hook", str(rth_radiance_codec)])
-    # SAM3 on MPS may require PyTorch CPU fallback for unsupported fused ops.
+    # Some PyTorch models can hit MPS-unsupported ops and need CPU fallback.
     if rth_torch_mps.is_file():
         args.extend(["--runtime-hook", str(rth_torch_mps)])
 
@@ -548,7 +547,12 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
     args.extend(["--collect-data", "mediapipe"])
     args.extend(["--collect-submodules", "mediapipe.python.solutions"])
     args.extend(["--hidden-import", "radiance_codec"])
-    for package in ("libraw_enhanced", "radiance_denoise", "sam3", "depth_pro", "nagi_denoise", "coremltools"):
+    for package in ("libraw_enhanced", "radiance_denoise", "depth_pro", "nagi_denoise", "coremltools"):
+        args.extend(["--collect-all", package])
+
+    # SAM 3.1 は MLX で推論する。mlx は Metal シェーダライブラリ(.metallib)を
+    # パッケージ内に持ち、mlx_vlm はモデル実装を動的 import するので collect-all が要る。
+    for package in ("mlx", "mlx_vlm"):
         args.extend(["--collect-all", package])
 
     for d in uniq_datas:

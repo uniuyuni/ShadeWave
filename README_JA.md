@@ -5,7 +5,7 @@
 ![Shade Wave](docs/screenshot%201.png)
 
 Shade Wave は、Python と Kivy で作られた macOS 向けの RAW/RGB フォトエディタです。
-リニアライトの画像処理パイプライン、マスクによる部分編集、カラーマネジメントを意識したエクスポート、SAM3 / Depth Pro / nagi_denoise / インペイント系バックエンドなどの任意AI機能を組み合わせています。
+リニアライトの画像処理パイプライン、マスクによる部分編集、カラーマネジメントを意識したエクスポート、SAM 3.1 / Depth Pro / nagi_denoise / インペイント系バックエンドなどの任意AI機能を組み合わせています。
 
 現在は Apple Silicon macOS 上でのローカルデスクトップ利用を主な対象にしています。小さな pip ライブラリとして使うためのプロジェクトではなく、AI/モデル系の機能には大きな外部ダウンロードが必要です。
 
@@ -21,7 +21,6 @@ Shade Wave は、Python と Kivy で作られた macOS 向けの RAW/RGB フォ�
 | コンパイラ | Xcode Command Line Tools / Apple Clang |
 | メタデータツール | ExifTool CLI。例: `brew install exiftool` |
 | ネットワーク | セットアップ時に外部リポジトリ、ICCプロファイル、モデル重みの取得が必要 |
-| 任意トークン | `facebook/sam3.1` のチェックポイント取得に Hugging Face トークンが必要な場合あり |
 | 任意APIキー | Runwareを使うインペイント/オブジェクト消去機能には `RUNWARE_API_KEY` が必要 |
 
 先に pixi をインストールしてから、以下を実行してください。
@@ -151,7 +150,7 @@ RAW 読み込みには外部バックエンド `libraw_enhanced` を使います
 - ディテールと復元: AIノイズ除去（nagi_denoise / NagiV2）、radiance denoise、デヘイズ、クラリティ、テクスチャ、マイクロコントラスト、アンシャープマスク。
 - ジオメトリ: 回転、クロップ、パース/メッシュ系補正、歪曲補正、サブピクセルシフト、レンズブラー、モザイク、スクラッチ/フロストガラス風効果。
 - ローカル編集: マスクレイヤー、合成マスク、フリードローマスク、Quick Select系のエッジリファイン、マスクジオメトリ、Photoshop風のブレンドモード(乗算・スクリーン・オーバーレイ・ソフトライト等)を持つDraw Effects、エクスポート時のヘッドレスマスク再生。
-- AI支援マスク: SAM3の矩形/テキストセグメンテーション、Depth Pro深度マスク、顔マスク。
+- AI支援マスク: SAM 3.1 の矩形/テキストセグメンテーション(MLX)、Depth Pro深度マスク、顔マスク。
 - クリエイティブルック: Film Process、レンズシミュレーション、クロスフィルター、グロー、オートン、グレイン、ビネット、単色オーバーレイ。
 - メタデータとレーティング: エクスポート時のメタデータ設定とレーティング反映。
 - パッケージ化: 現在の pixi 環境を使った PyInstaller ベースの macOS `.app` 作成。
@@ -215,8 +214,9 @@ tests/                          パイプライン、UIフロー、ヘルパー�
 
 ## 既知の制約
 
-- セットアップは大きめです。SAM3 と Depth Pro のチェックポイントだけで数GBになります。
-- SAM3チェックポイントの取得には Hugging Face トークンとモデルアクセス承認が必要な場合があります。
+- セットアップは大きめです。SAM 3.1 と Depth Pro のチェックポイントだけで数GBになります。
+  大きな重みは pixi が入れる `aria2c` で分割接続＋レジューム付きで取得するので、
+  途中で切れても `./setup.sh` を再実行すれば続きから再開します。
 - Runwareを使うインペイント/オブジェクト消去機能には `RUNWARE_API_KEY` が必要です。未設定の場合、その経路は使えず、現状では派手に失敗する可能性があります。
 - PyTorch MPS は未対応演算でCPUフォールバックすることがあり、一部AI処理が遅くなる場合があります。
 - Core ML tooling は最新PyTorchへの追従が遅れることがあり、このプロジェクトではsetup制約と個別installコマンドで互換性を保っています。
@@ -256,10 +256,10 @@ Shade Wave 2.131.0
 
 Shade Wave は GNU General Public License version 3 or later で公開します。詳細は `LICENSE` を参照してください。
 
-このリポジトリには、`libraw_enhanced` 内の RawTherapee 由来デモザイクコード、LibRaw、Lensfun/lensfunpy、Adobe DNG SDK 由来の色温度ヘルパー、Colour Science 互換の色変換コード、SAM3、Depth Pro、nagi_denoise、radiance_codec、radiance_denoise など、個別条件を持つ外部コードや外部プロジェクトが含まれます。ソース、バイナリ、モデルウェイト、`.app` ビルドを再配布する前に `THIRD_PARTY_NOTICES.md` を確認してください。
+このリポジトリには、`libraw_enhanced` 内の RawTherapee 由来デモザイクコード、LibRaw、Lensfun/lensfunpy、Adobe DNG SDK 由来の色温度ヘルパー、Colour Science 互換の色変換コード、SAM 3.1、Depth Pro、nagi_denoise、radiance_codec、radiance_denoise など、個別条件を持つ外部コードや外部プロジェクトが含まれます。ソース、バイナリ、モデルウェイト、`.app` ビルドを再配布する前に `THIRD_PARTY_NOTICES.md` を確認してください。
 
 ## リンク
 
 - リポジトリ: https://github.com/uniuyuni/ShadeWave
 - リファクタリングメモ: `docs/refactoring-guidelines.md`
-- SAM3モデルアクセス: https://huggingface.co/facebook/sam3.1
+- SAM 3.1 の重み (MLX): https://huggingface.co/mlx-community/sam3.1-bf16

@@ -205,7 +205,7 @@ class MemoryManagementFlowTest(unittest.TestCase):
         self.assertIn("aiutils.empty_cache()", runtime_source)
         self.assertIn("def release_sam3_model", helper_source)
         self.assertIn("__model = None", helper_source)
-        self.assertIn("aiutils.empty_cache()", helper_source)
+        self.assertIn("mx.clear_cache()", helper_source)
         self.assertIn("torch.mps.empty_cache", aiutils_source)
 
     def test_file_cache_system_passes_primary_param_to_memory_manager(self):

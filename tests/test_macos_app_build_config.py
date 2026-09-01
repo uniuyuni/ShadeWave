@@ -45,7 +45,7 @@ class MacOSAppBuildConfigTests(unittest.TestCase):
         self.assertIn("PYTORCH_ENABLE_MPS_FALLBACK", hook)
         self.assertIn('setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")', hook)
         self.assertIn('setdefault("PYTORCH_MPS_HIGH_WATERMARK_RATIO", "0.0")', hook)
-        self.assertIn('setdefault("PYTORCH_MPS_FAST_MATH", "0")', hook)
+        self.assertIn('setdefault("PYTORCH_MPS_FAST_MATH", "1")', hook)
         self.assertIn('setdefault("ENABLE_PJRT_COMPATIBILITY", "1")', hook)
         self.assertIn('setdefault("KMP_DUPLICATE_LIB_OK", "FALSE")', hook)
         self.assertIn('setdefault("OMP_DISPLAY_ENV", "FALSE")', hook)
