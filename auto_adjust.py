@@ -28,6 +28,7 @@ _DEFAULT_ADJUSTMENT = {
     "chroma_clarity": 0.0,
     "color_density": 0.0,
     "subtractive_saturation": 0.0,
+    "opponent_contrast": 0.0,
     "detail_tonemap": 0.0,
 }
 
@@ -238,6 +239,9 @@ def compute_basic_auto_adjustment(image, crop_rect=None):
     chroma_clarity = _round_int(_clamp(2.0 + vibrant_scene * 5.0 + low_sat * 3.0 - dark_penalty * 4.0, 0, 10))
     subtractive_saturation = _round_int(_clamp(2.0 + vibrant_scene * 5.0 - high_sat * 6.0, 0, 8))
     shadow_chroma_clean = _round_to_step(_clamp(dark_penalty * (4.0 + high_sat * 6.0), 0.0, 8.0), 0.5)
+    # 反対色軸のコントラスト。彩度を上げずに色の分離だけを開くので、
+    # 既に彩度が高いシーンでは抑え、くすんだ(低彩度)シーンで効かせる。
+    opponent_contrast = _round_int(_clamp(2.0 + haze_score * 6.0 + low_sat * 5.0 - high_sat * 8.0, 0, 10))
     detail_tonemap = _round_int(_clamp(max(0.0, p995 - 0.92) * 8.0 + haze_score * 4.0, 0, 8))
 
     adjustment = dict(_DEFAULT_ADJUSTMENT)
@@ -260,6 +264,7 @@ def compute_basic_auto_adjustment(image, crop_rect=None):
         "chroma_clarity": float(chroma_clarity),
         "color_density": float(color_density),
         "subtractive_saturation": float(subtractive_saturation),
+        "opponent_contrast": float(opponent_contrast),
         "detail_tonemap": float(detail_tonemap),
     })
     return adjustment

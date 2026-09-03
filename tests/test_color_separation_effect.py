@@ -253,6 +253,54 @@ class ColorSeparationEffectTest(unittest.TestCase):
         self.assertTrue(np.all(chroma_after > chroma_before))
         self.assertTrue(np.all(luma_after < luma_before))
 
+    def test_opponent_contrast_is_bound_to_a_slider(self):
+        keys = {binding.key for binding in effects.ColorSeparationEffect.param_bindings}
+        widget_ids = {
+            binding.key: binding.widget_id
+            for binding in effects.ColorSeparationEffect.param_bindings
+        }
+
+        self.assertIn("opponent_contrast", keys)
+        self.assertEqual(widget_ids["opponent_contrast"], "slider_opponent_contrast")
+
+    def test_opponent_contrast_alone_reaches_the_core(self):
+        image = np.array([[[0.45, 0.32, 0.22], [0.22, 0.32, 0.45]]], dtype=np.float32)
+        effect = effects.ColorSeparationEffect()
+        efconfig = effects.EffectConfig()
+        param = {
+            "switch_global": True,
+            "shadow_chroma_clean": 0.0,
+            "shadow_chroma_threshold": 0.2,
+            "color_separation": 0.0,
+            "chroma_clarity": 0.0,
+            "color_density": 0.0,
+            "subtractive_saturation": 0.0,
+            "opponent_contrast": 50.0,
+            "detail_tonemap": 0.0,
+        }
+
+        out = effect.make_diff(image, param, efconfig)
+
+        self.assertIsNotNone(out)
+        expected = color_separation_adapter.apply_color_separation(
+            image,
+            shadow_chroma_clean=0.0,
+            shadow_threshold=0.2,
+            color_separation=0.0,
+            chroma_clarity=0.0,
+            color_density=0.0,
+            subtractive_saturation=0.0,
+            opponent_contrast=0.5,
+        )
+        np.testing.assert_allclose(out, expected, rtol=1.0e-6, atol=1.0e-6)
+
+        # 反対色軸(R-G / B-Y)が実際に開いていること。
+        r, g, b = image[..., 0], image[..., 1], image[..., 2]
+        ro, go, bo = out[..., 0], out[..., 1], out[..., 2]
+        self.assertGreater(
+            float(np.mean(np.abs(ro - go))), float(np.mean(np.abs(r - g)))
+        )
+
     def test_effect_normalizes_percent_sliders_for_core(self):
         image = np.array([[[0.55, 0.30, 0.16], [0.18, 0.32, 0.54]]], dtype=np.float32)
         effect = effects.ColorSeparationEffect()
@@ -265,6 +313,7 @@ class ColorSeparationEffectTest(unittest.TestCase):
             "chroma_clarity": -100.0,
             "color_density": 50.0,
             "subtractive_saturation": 25.0,
+            "opponent_contrast": 40.0,
             "detail_tonemap": 0.0,
         }
 
@@ -277,6 +326,7 @@ class ColorSeparationEffectTest(unittest.TestCase):
             chroma_clarity=-1.0,
             color_density=0.5,
             subtractive_saturation=0.25,
+            opponent_contrast=0.4,
         )
 
         np.testing.assert_allclose(out, expected, rtol=1.0e-6, atol=1.0e-6)

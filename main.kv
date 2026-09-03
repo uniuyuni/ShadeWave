@@ -836,6 +836,49 @@
                                 VSeparator:
                                 
                                 HeadLabel:
+                                    id: switch_flare_removal
+                                    text: ' Flare Removal'
+                                    on_press: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_active: root.apply_effects_lv(2, 'flare_removal')
+                                    on_release: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                ParamSlider:
+                                    id: slider_flare_removal
+                                    text: "Amount"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'flare_removal')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                ParamSlider:
+                                    id: slider_flare_neutral
+                                    text: "Neutral"
+                                    min: 0
+                                    max: 100
+                                    value: 50
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'flare_removal')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                ParamSlider:
+                                    id: slider_flare_range
+                                    text: "Range"
+                                    min: 0.01
+                                    max: 2
+                                    value: 0.1
+                                    step: 0.01
+                                    for_float: True
+                                    on_slider: root.apply_effects_lv(2, 'flare_removal')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_precence
                                     text: ' Precence'
                                     on_press: root.begin_history_effect_ctrl(2, ['clarity', 'texture', 'microcontrast', 'dehaze', 'clahe'])
@@ -2327,6 +2370,17 @@
                                     id: slider_subtractive_saturation
                                     text: "Subtractive Sat"
                                     min: -100
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    for_float: True
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'color_separation')
+                                    on_slider: root.apply_effects_lv(2, 'color_separation')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'color_separation')
+                                ParamSlider:
+                                    id: slider_opponent_contrast
+                                    text: "Opponent Contrast"
+                                    min: 0
                                     max: 100
                                     value: 0
                                     step: 1

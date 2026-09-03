@@ -13,6 +13,7 @@ import cores.linear_to_log_lut as linear_to_log
 import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
+import cores.flare_removal as flare_removal
 from cores.fringe_removal import remove_chromatic_aberration
 from cores.distortion_correction import (
     correct_lens_distortion, correct_trapezoid, correct_four_points, correct_with_lines, warp_mesh,
@@ -3564,6 +3565,93 @@ class ColorTemperatureEffect(Effect):
 
         return self.diff
 
+class FlareRemovalEffect(Effect):
+    """チャンネル別に黒浮き(ベーリンググレア)を引いて色の濁りを取る。
+
+    グレアは R/G/B へ均等には乗らないため、輝度一律の Level(Black) では色被りが
+    残る。ここでは各チャンネルの下限を個別に推定して減算し、白点を保ったまま
+    黒点だけを中立へ寄せる。彩度を触らないので、色が濃くならずにクリアになる。
+
+    推定値は「ズーム/クロップで効き方が変わらない」ことを最優先する。lv2 の時点で
+    efconfig.stable_upstream_hash は lv0 終了時の値(=クロップ前・ズーム非依存)で
+    固定されているので、これをキャッシュキーにする。ズーム中のプレビューは可視領域
+    しか受け取らないため、そこで作った推定は暫定扱いにし、全体表示か EXPORT の
+    安定フレームで必ず作り直す。
+    """
+    param_bindings = (
+        SwitchBinding('switch_flare_removal', True, "switch_flare_removal"),
+        SliderBinding('flare_removal', 0, "slider_flare_removal"),
+        SliderBinding('flare_neutral', 50, "slider_flare_neutral"),
+        SliderBinding('flare_range', 0.1, "slider_flare_range"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 推定はソース画像に紐づくので reeffect() では捨てない(捨てると
+        # スライダーを動かすたびに再推定が走り、効き方が微妙に揺れる)。
+        # ソースが変われば _source_key が変わるので自動的に作り直される。
+        self._estimate_key = None
+        self._estimate = None
+        self._estimate_provisional = True
+
+    @staticmethod
+    def _source_key(efconfig, flare_range):
+        key = getattr(efconfig, "stable_upstream_hash", None)
+        if key is None:
+            key = getattr(efconfig, "upstream_hash", None)
+        return hash((key, round(float(flare_range), 4)))
+
+    @staticmethod
+    def _is_stable_frame(efconfig):
+        # EXPORT はクロップ後の全体を処理するので、全体表示プレビューと同じ推定になる。
+        if getattr(efconfig, "mode", None) == EffectMode.EXPORT:
+            return True
+        return not bool(getattr(efconfig, "is_zoomed", False))
+
+    def _resolve_estimate(self, rgb, efconfig, flare_range):
+        key = self._source_key(efconfig, flare_range)
+        stable = self._is_stable_frame(efconfig)
+        if (self._estimate is not None
+                and self._estimate_key == key
+                and not (self._estimate_provisional and stable)):
+            return self._estimate
+
+        self._estimate = flare_removal.estimate_flare(rgb, percentile=flare_range)
+        self._estimate_key = key
+        self._estimate_provisional = not stable
+        return self._estimate
+
+    def make_diff(self, rgb, param, efconfig):
+        switch_flare_removal = self._get_param(param, 'switch_flare_removal')
+        amount = self._get_param(param, 'flare_removal')
+        neutral = self._get_param(param, 'flare_neutral')
+        flare_range = self._get_param(param, 'flare_range')
+        if switch_flare_removal == False or amount == 0:
+            self.diff = None
+            self.hash = None
+        else:
+            rgb = core.type_convert(rgb, np.ndarray)
+            offset, white = self._resolve_estimate(rgb, efconfig, flare_range)
+            # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
+            # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
+            param_hash = hash((
+                amount,
+                neutral,
+                flare_range,
+                tuple(float(v) for v in offset),
+                float(white),
+            ))
+            needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+            if needed:
+                self.diff = flare_removal.apply_flare_removal(
+                    rgb, offset, white,
+                    amount=amount / 100.0,
+                    neutral=neutral / 100.0,
+                )
+                self.hash = combined_hash
+
+        return self.diff
+
 class DehazeEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_precence', True, "switch_precence", widget_attr="enabled"),
@@ -3966,6 +4054,7 @@ class ColorSeparationEffect(Effect):
         SliderBinding('chroma_clarity', 0.0, "slider_chroma_clarity"),
         SliderBinding('color_density', 0.0, "slider_color_density"),
         SliderBinding('subtractive_saturation', 0.0, "slider_subtractive_saturation"),
+        SliderBinding('opponent_contrast', 0.0, "slider_opponent_contrast"),
         SliderBinding('detail_tonemap', 0.0, "slider_detail_tonemap"),
     )
 
@@ -3977,10 +4066,12 @@ class ColorSeparationEffect(Effect):
         clarity = self._get_param(param, 'chroma_clarity')
         density = self._get_param(param, 'color_density')
         subtractive_saturation = self._get_param(param, 'subtractive_saturation')
+        opponent_contrast = self._get_param(param, 'opponent_contrast')
         detail_tonemap = self._get_param(param, 'detail_tonemap')
         if switch_global == False or (shadow_clean == 0.0 and separation == 0.0
                                       and clarity == 0.0 and density == 0.0
                                       and subtractive_saturation == 0.0
+                                      and opponent_contrast == 0.0
                                       and detail_tonemap == 0.0):
             self.diff = None
             self.hash = None
@@ -3992,6 +4083,7 @@ class ColorSeparationEffect(Effect):
                 clarity,
                 density,
                 subtractive_saturation,
+                opponent_contrast,
                 detail_tonemap,
             ))
             needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
@@ -4002,9 +4094,11 @@ class ColorSeparationEffect(Effect):
                 clarity_core = clarity / 100.0
                 density_core = density / 100.0
                 subtractive_saturation_core = subtractive_saturation / 100.0
+                opponent_contrast_core = opponent_contrast / 100.0
                 detail_tonemap_core = detail_tonemap / 100.0
                 if (shadow_clean == 0.0 and separation == 0.0 and clarity == 0.0
-                        and density == 0.0 and subtractive_saturation == 0.0):
+                        and density == 0.0 and subtractive_saturation == 0.0
+                        and opponent_contrast == 0.0):
                     out = rgb
                 else:
                     out = color_separation.apply_color_separation(
@@ -4015,6 +4109,7 @@ class ColorSeparationEffect(Effect):
                         chroma_clarity=clarity_core,
                         color_density=density_core,
                         subtractive_saturation=subtractive_saturation_core,
+                        opponent_contrast=opponent_contrast_core,
                     )
                 if detail_tonemap != 0.0:
                     out = core.detail_preserving_tonemap(out, detail_tonemap_core)
@@ -6418,6 +6513,11 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     
     lv2 = effects[2]
     lv2['color_temperature'] = ColorTemperatureEffect()
+
+    # フレア(黒浮き)除去はホワイトバランス直後・露出より前。散乱光はセンサーに
+    # 届く前に足された量なので、トーンカーブを通した後に定数を引いても逆演算に
+    # ならない。ここで引いておくと auto exposure もクリアな画を基準に決まる。
+    lv2['flare_removal'] = FlareRemovalEffect()
 
     # 旧 lv2['auto_exposure'] = AutoExposureEffect() は input_lut(stage="input") に統合済み。
     lv2['input_lut'] = LUTEffect(stage="input")
