@@ -23,6 +23,7 @@ from cores.distortion_correction import (
 from effect_backends import cross_filter_adapter as cross_filter
 from effect_backends import color_separation_adapter as color_separation
 from effect_backends import coating_adapter
+from effect_backends import opf_adapter
 from effect_backends import dehaze_adapter
 from effect_backends import film_grain_adapter as film_grain
 from effect_backends import image_transform_adapter
@@ -4848,6 +4849,151 @@ class LUTEffect(Effect):
 
         return self.diff
 
+def _opf_display_scale(efconfig):
+    """原寸ピクセル基準の長さを、現在のバッファ基準へ直す係数。
+
+    OrtonEffect / LensSimulatorEffect と同じ規約(disp_info[4])に、ドラッグ中の
+    half-res プレビュー係数を掛ける。これを掛けないとプレビューと書き出しで
+    拡散の広がりが変わる。
+    """
+    disp_info = getattr(efconfig, "disp_info", None)
+    if disp_info is None:
+        return 1.0
+    scale = float(disp_info[4]) * float(getattr(efconfig, "preview_res_scale", 1.0) or 1.0)
+    return scale if scale > 0.0 else 1.0
+
+
+def _opf_focal_35mm(param):
+    """EXIF から 35mm 判換算焦点距離を得る。取れなければ 0。
+
+    FocalLengthIn35mmFormat が 1 本あれば画角が決まるので、センサーサイズの
+    データベースは要らない。無い機種向けに FocalLength x ScaleFactor35efl も見る。
+    """
+    exif_data = param.get('exif_data') or {}
+    if not isinstance(exif_data, dict):
+        return 0.0
+    for key in ("FocalLengthIn35mmFormat", "FocalLength35efl"):
+        value = core._lensfun_number(exif_data.get(key), None)
+        if value is not None and value > 0.0:
+            return float(value)
+    focal = core._lensfun_number(exif_data.get("FocalLength"), None)
+    factor = core._lensfun_number(exif_data.get("ScaleFactor35efl"), None)
+    if focal is not None and factor is not None and focal > 0.0 and factor > 0.0:
+        return float(focal) * float(factor)
+    return 0.0
+
+
+def _opf_geometry(param, efconfig, focal_override=0.0):
+    """OPF の像高変調に渡す (光軸x, 光軸y, 像高係数, f35)。
+
+    フィルタはレンズ前面にあるので、ある画素に届く光が膜を通る角度は像高だけで
+    決まる。クロップされていても光軸は元画像の中心なので、disp_info でバッファ
+    座標へ戻す。取れないときは None を返し、呼び出し側は一様な行列に退化する。
+
+    既知の限界: lv0 の GeometryEffect による四点補正やメッシュ変形は disp_info に
+    現れないため、それらを掛けた画像では像高がずれる(中心まわりの回転は不変)。
+    """
+    disp_info = getattr(efconfig, "disp_info", None)
+    original_size = param.get('original_img_size')
+    if disp_info is None or original_size is None:
+        return None
+
+    focal = float(focal_override) if focal_override > 0.0 else _opf_focal_35mm(param)
+    if focal <= 0.0:
+        return None
+
+    scale = _opf_display_scale(efconfig)
+    width, height = float(original_size[0]), float(original_size[1])
+    half_diagonal = 0.5 * float(np.hypot(width, height))
+    if half_diagonal <= 0.0:
+        return None
+
+    center_x = (width * 0.5 - float(disp_info[0])) * scale
+    center_y = (height * 0.5 - float(disp_info[1])) * scale
+    return (center_x, center_y, 1.0 / (scale * half_diagonal), focal)
+
+
+class OpticalPresetFilterEffect(Effect):
+    """OPF (Optical Preset Filter) — ダイクロイック膜の色 + 拡散ガラスの滲み。
+
+    実行位置について
+    ----------------
+    この効果は lv2 の exposure より【前】、つまりクリッピングより手前で動く前提で
+    設計されている。実物の拡散はセンサーが飽和する前の放射輝度に対して起きるため、
+    クリップ済みの画素を広げても失われたエネルギーは戻らず、
+    「フィルタを掛けない」より実物から遠ざかる。create_effects() の登録順を
+    変えるときは tests/test_opf_backend.py の順序テストを確認すること。
+    """
+
+    param_bindings = (
+        SwitchBinding('switch_opf', True, "switch_opf"),
+        SpinnerTextBinding('opf_preset', 'None', "spinner_opf_preset"),
+        SliderBinding('opf_strength', 100, "slider_opf_strength"),
+        SliderBinding('opf_diffusion', 100, "slider_opf_diffusion"),
+        SliderBinding('opf_highlight_gain', 2.0, "slider_opf_highlight_gain"),
+        SliderBinding('opf_angle_shift', 100, "slider_opf_angle_shift"),
+        SliderBinding('opf_focal_35mm', 0, "slider_opf_focal_35mm"),
+    )
+
+    def _preset_label_to_key(self, label):
+        if label == 'None':
+            return None
+        for key, data in opf_adapter.presets().items():
+            if data['name'] == label:
+                return key
+        return None
+
+    def make_diff(self, rgb, param, efconfig):
+        switch_opf = self._get_param(param, 'switch_opf')
+        preset_label = self._get_param(param, 'opf_preset')
+        strength = float(self._get_param(param, 'opf_strength'))
+        diffusion = float(self._get_param(param, 'opf_diffusion'))
+        highlight_gain = float(self._get_param(param, 'opf_highlight_gain'))
+        angle_shift = float(self._get_param(param, 'opf_angle_shift'))
+        focal_override = float(self._get_param(param, 'opf_focal_35mm'))
+
+        preset_key = self._preset_label_to_key(preset_label)
+        color_on = preset_key is not None and strength > 0.0
+        diffusion_on = (
+            preset_key is not None
+            and opf_adapter.diffusion_amount(preset_key, diffusion / 100.0) > 1.0e-4
+        )
+        if switch_opf == False or preset_key is None or (not color_on and not diffusion_on):
+            self.diff = None
+            self.hash = None
+        else:
+            geometry = _opf_geometry(param, efconfig, focal_override)
+            scale = _opf_display_scale(efconfig)
+            # 像高マップはクロップとズームで変わるので geometry と scale をハッシュに含める。
+            # これを入れないとズーム後に古い放射マップの結果が再利用される。
+            param_hash = hash((
+                preset_key,
+                strength,
+                diffusion,
+                highlight_gain,
+                angle_shift,
+                focal_override,
+                geometry,
+                round(scale, 6),
+            ))
+            needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+            if needed:
+                rgb = core.type_convert(rgb, np.ndarray)
+                self.diff = opf_adapter.apply_preset(
+                    rgb,
+                    preset_key,
+                    strength=strength / 100.0,
+                    diffusion=diffusion / 100.0,
+                    highlight_gain=highlight_gain,
+                    angle_shift=angle_shift / 100.0,
+                    geometry=geometry,
+                    resolution_scale=scale,
+                )
+                self.hash = combined_hash
+
+        return self.diff
+
+
 class LensSimulatorEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_lens_simulator', True, "switch_lens_simulator", widget_attr="enabled"),
@@ -6521,6 +6667,11 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
 
     # 旧 lv2['auto_exposure'] = AutoExposureEffect() は input_lut(stage="input") に統合済み。
     lv2['input_lut'] = LUTEffect(stage="input")
+
+    # OPF はクリッピングより前(exposure より手前)で実行する。
+    # 実物の拡散はセンサー飽和前の放射輝度に効くため、ここより後ろへ移すと
+    # 失われたハイライトのエネルギーが戻らず、掛けない方が実物に近くなる。
+    lv2['opf'] = OpticalPresetFilterEffect()
 
     lv2['exposure'] = ExposureEffect()
     lv2['contrast'] = ContrastEffect()
