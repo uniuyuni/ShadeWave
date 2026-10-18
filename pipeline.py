@@ -1278,7 +1278,9 @@ def pipeline2(imgc, crop, primary_effects, primary_param, mask_editor2, efconfig
         # lv3(mask2)以降は常にフル解像度で動かすため、出力サイズを必ず元に戻す。
         img2 = np.asarray(core.type_convert(img2, np.ndarray))
         if img2.shape[0] != full_h or img2.shape[1] != full_w:
-            img2 = cv2.resize(img2, (full_w, full_h), interpolation=cv2.INTER_NEAREST)
+            # NEAREST だと 2x2 ブロック状の段差が出てドラッグ中だけ画が荒れて見える。
+            # LINEAR は凸結合なので HDR の >1.0 値もオーバーシュート/クリップしない(CUBIC/LANCZOS はリンギングするので不可)。
+            img2 = cv2.resize(img2, (full_w, full_h), interpolation=cv2.INTER_LINEAR)
     else:
         img1, lv2reset, upstream_status = pipeline_lv1(imgc, primary_effects, primary_param, efconfig, lv1reset, upstream_status, processor)
         _debug_pipeline_image_stats("primary after lv1", img1, param=primary_param)

@@ -57,6 +57,10 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_DRAG_PREVIEW_DRAIN_ALL` | 無効 | 通常ドラッグプレビューで溜まった描画versionを順に処理する実験用。 |
 | `PLATYPUS_GE_PREVIEW_ALLOW_STALE` | 有効 | Ge full-preview時、現在versionより古い完成フレームのblitを許可する。`DRAIN_ALL=1` と組み合わせた最速体感用。 |
 | `PLATYPUS_DRAG_PREVIEW_ALLOW_STALE` | 有効 | 通常drag/fast previewで古い完成フレームのblitを許可する。 |
+| `PLATYPUS_PREVIEW_SHOW_STALE_PARAM_FRAMES` | 有効 | 表示領域が同じなら、新しい要求が来ていても完成済みの古いフレームを表示する（ドラッグ中に画が止まるのを防ぐ）。`0` で旧挙動。 |
+| `PLATYPUS_DEBUG_PREVIEW_GATE` | 無効 | blit判定（表示/破棄と理由）をログ出力する。 |
+| `PLATYPUS_DRAG_HALF_RES` | 有効 | スライダードラッグ中のlv1-lv2半解像度プレビュー。`0` で無効。 |
+| `PLATYPUS_DRAG_HALF_RES_BUDGET_MS` | `33` | フル解像度ドラッグフレームがこのms を超えたら、そのドラッグ中は半解像度に切替。`0` 以下で常に半解像度（旧挙動）。 |
 | `PLATYPUS_GE_PREVIEW_INTERPOLATION` | `linear` | Ge編集中のdeferred geometry補間。`linear`, `area`, `nearest`。`pyramid_linear` は現在 `linear` にfallbackする。 |
 | `PLATYPUS_GEOMETRY_DEFERRED_CACHE` | 有効 | deferred preview transform（行列 + MLS coarse map）のフレーム間キャッシュ。`0` で毎フレーム再構築の旧挙動に戻す。 |
 | `PLATYPUS_PREVIEW_OVERLAY_AFTER_BLIT` | 無効 | preview overlay同期を画像blit後のresize経路へ寄せる実験用。 |

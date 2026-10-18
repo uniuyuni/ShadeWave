@@ -31,8 +31,16 @@ class DisplayTransformFlowTest(unittest.TestCase):
         self.assertIn("force_full_preview_render = pipeline.preview_full_render_enabled(current_tab)", source)
         self.assertIn("full_preview_allow_stale = force_full_preview_render and pipeline.preview_allow_stale_enabled(current_tab)", source)
         self.assertIn("effective_allow_stale = effective_fast_display or full_preview_allow_stale", source)
-        self.assertIn("if stale_frame and not effective_allow_stale:", source)
+        self.assertIn("if stale_frame and not effective_allow_stale and not stale_param_frame_ok:", source)
         self.assertIn("allow_stale=effective_allow_stale", source)
+
+        # blit_image は preview_frame_gate の判定が display=False なら表示せず return する。
+        blit_image = _load_function(MAIN_PATH, "blit_image")
+        blit_source = ast.get_source_segment(MAIN_PATH.read_text(), blit_image)
+        self.assertIn("preview_frame_gate.decide_display(", blit_source)
+        self.assertIn("if not decision.display:", blit_source)
+        gate_tail = blit_source.split("if not decision.display:", 1)[1]
+        self.assertIn("return", gate_tail.split("if decision.reason", 1)[0])
 
     def test_forced_full_preview_drains_all_versions_only_when_requested(self):
         draw_image = _load_function(MAIN_PATH, "draw_image")

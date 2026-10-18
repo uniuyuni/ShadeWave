@@ -232,6 +232,29 @@ class DragHalfResFlowTest(unittest.TestCase):
             err_msg="同一パラメータの連続ドラッグフレームで出力が揺れる",
         )
 
+    def test_drag_frame_upscale_has_no_block_steps_and_keeps_hdr(self):
+        # 横方向の滑らかな HDR ランプ(0.0〜4.0)。NEAREST 拡大だと 2x2 ブロック状の段差で
+        # 隣接画素差がちょうど 0 になる箇所が約半分出る。LINEAR なら出ない。
+        h, w = 600, 800
+        ramp = np.linspace(0.0, 4.0, w, dtype=np.float32)
+        img = np.repeat(ramp[None, :, None], h, axis=0)
+        img = np.repeat(img, 3, axis=2).astype(np.float32)
+        param = make_param()
+        me = MaskEditorStub()
+        pe = effects.create_effects()
+
+        out_full, crop = run_pipeline(img, None, pe, param, me, 1, drag_quality=False)
+        out_drag, crop = run_pipeline(img, crop, pe, param, me, 2, drag_quality=True)
+        out_full = np.asarray(out_full, dtype=np.float32)
+        out_drag = np.asarray(out_drag, dtype=np.float32)
+        self.assertEqual(out_drag.shape, out_full.shape)
+
+        row = out_drag[out_drag.shape[0] // 2, :, 1]
+        zero_step_ratio = float(np.mean(np.diff(row) == 0.0))
+        self.assertLess(zero_step_ratio, 0.05, "drag 出力に 2x2 ブロック状の段差がある(NEAREST 拡大)")
+        self.assertGreater(float(out_drag.max()), 1.0, "HDR(>1.0)がドラッグ出力で失われている")
+        self.assertLessEqual(float(out_drag.max()), float(out_full.max()) + 1e-4, "拡大補間でオーバーシュートしている")
+
 
 if __name__ == "__main__":
     unittest.main()

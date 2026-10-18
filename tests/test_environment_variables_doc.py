@@ -28,6 +28,10 @@ class EnvironmentVariablesDocTest(unittest.TestCase):
             "PLATYPUS_LOAD_STALL_WARN_SECONDS",
             "PLATYPUS_MEMORY_DEBUG",
             "PLATYPUS_SPLASH_SCREEN",
+            "PLATYPUS_PREVIEW_SHOW_STALE_PARAM_FRAMES",
+            "PLATYPUS_DEBUG_PREVIEW_GATE",
+            "PLATYPUS_DRAG_HALF_RES",
+            "PLATYPUS_DRAG_HALF_RES_BUDGET_MS",
             "RUNWARE_API_KEY",
             "DASHSCOPE_API_KEY",
         ]

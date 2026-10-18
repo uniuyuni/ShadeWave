@@ -247,6 +247,7 @@ import cv2
 
 import file_cache_system
 import memory_manager
+import preview_frame_gate
 
 # ヒストグラム計算の間引き率(各軸)。2 なら画素数 1/4 で計算する。
 # 512bin のヒストグラム表示にはサンプル数として十分で、視認差は出ない。1 で無効化。
@@ -262,8 +263,8 @@ _PREVIEW_DRAIN_MAX_LAG = 2
 class _DrawRequest:
     """draw_image ワーカーに渡す「version + 描画フラグ束」の不変スナップショット。
 
-    アトミック性の不変条件: version とそれに対応する4つのフラグ(center/
-    fast_display/skip_histogram/drag_quality)は必ずこのオブジェクト1つに
+    アトミック性の不変条件: version とそれに対応する5つのフラグ(center/
+    fast_display/skip_histogram/drag_quality/view_epoch)は必ずこのオブジェクト1つに
     まとめて生成し、UI スレッド側は `self._draw_request = _DrawRequest(...)`
     という1回の代入で公開する。ワーカースレッド側も `request = self._draw_request`
     という1回の代入で丸ごと取得してから各フィールドを読む。version とフラグを
@@ -276,6 +277,9 @@ class _DrawRequest:
     fast_display: bool = False
     skip_histogram: bool = False
     drag_quality: bool = False
+    # 表示領域を変える描画要求(invalidate_crop / center_pos 指定)の通番。
+    # 古いフレームを表示してよいかの判定(preview_frame_gate)で使う。
+    view_epoch: int = 0
 
 
 def _debug_display_stats(label, img):
@@ -500,6 +504,11 @@ if __name__ == '__main__':
             self._preview_focus_layout_pending = False
 
             # version + 描画フラグ束のアトミックなスナップショット(_DrawRequest 参照)。
+            # 表示領域を変える描画要求の通番 / 最後に blit したフレームの version(blit_image だけが更新)。
+            self._view_epoch = 0
+            self._last_blitted_frame_version = None
+            # スライダードラッグ中の half-res 使用可否を処理時間で自動判定する。
+            self._drag_half_res_governor = preview_frame_gate.DragHalfResGovernor()
             self._draw_request = _DrawRequest(version=self.pipeline_version)
             # ParamSlider の連続ドラッグ中フラグ。ドラッグ中のフレームは lv1-lv2 を
             # 半解像度で回し(pipeline 側)、リリース時に必ずフル解像度で描き直す。
@@ -1461,7 +1470,7 @@ if __name__ == '__main__':
             return all(abs(float(a) - float(b)) <= eps for a, b in zip(left, right))
 
         @kvmainthread
-        def blit_image(self, img, frame_version=None, allow_stale=False, dt=0, disp_snapshot=None):
+        def blit_image(self, img, frame_version=None, allow_stale=False, dt=0, disp_snapshot=None, frame_view=None):
             stale_frame = frame_version is not None and frame_version < self.pipeline_version
             current_disp = params.get_disp_info(self.primary_param)
             if stale_frame and allow_stale and self._is_mask2_on() and not self._same_disp_info(current_disp, disp_snapshot):
@@ -1470,14 +1479,33 @@ if __name__ == '__main__':
                     frame_version, self.pipeline_version, disp_snapshot, current_disp,
                 )
                 return
-            if stale_frame and not allow_stale:
-                if os.getenv("PLATYPUS_DEBUG_MASK_GEOMETRY", "0").strip().lower() in {"1", "true", "yes", "on"} and self._is_mask2_enabled():
-                    logging.warning(
-                        "[MASK_GEOM] blit_image skipped stale frame_version=%s current_version=%s",
-                        frame_version,
-                        self.pipeline_version,
-                    )
+            decision = preview_frame_gate.decide_display(
+                frame_version, self.pipeline_version, self._last_blitted_frame_version, allow_stale,
+                frame_view, self._capture_preview_view_key() if (stale_frame and not allow_stale and frame_view is not None) else None,
+            )
+            if preview_frame_gate.debug_enabled():
+                logging.warning(
+                    "[PREVIEW_GATE] frame=%s current=%s last_blitted=%s allow_stale=%s display=%s reason=%s",
+                    frame_version, self.pipeline_version, self._last_blitted_frame_version,
+                    allow_stale, decision.display, decision.reason,
+                )
+            if not decision.display:
+                if stale_frame and not allow_stale:
+                    if os.getenv("PLATYPUS_DEBUG_MASK_GEOMETRY", "0").strip().lower() in {"1", "true", "yes", "on"} and self._is_mask2_enabled():
+                        logging.warning(
+                            "[MASK_GEOM] blit_image skipped stale frame_version=%s current_version=%s",
+                            frame_version,
+                            self.pipeline_version,
+                        )
                 return
+            if decision.reason == "stale_same_view":
+                # 念のための保険: テクスチャサイズが現在と違うフレームは表示しない。
+                tex_w, tex_h = config.get_preview_texture_size()
+                if tuple(img.shape[:2]) != (int(tex_h), int(tex_w)):
+                    return
+            if frame_version is not None:
+                if self._last_blitted_frame_version is None or frame_version > self._last_blitted_frame_version:
+                    self._last_blitted_frame_version = frame_version
             if os.getenv("PLATYPUS_DEBUG_MASK_GEOMETRY", "0").strip().lower() in {"1", "true", "yes", "on"} and self._is_mask2_enabled():
                 logging.warning(
                     "[MASK_GEOM] blit_image frame_version=%s current_version=%s img_draw=%s",
@@ -1700,7 +1728,32 @@ if __name__ == '__main__':
                 self.refresh_auto_display_color_gamut(reason="lazy", redraw=False)
             return self._auto_display_color_gamut or "sRGB"
 
-        def draw_image_core(self, center_pos=None, fast_display=False, skip_histogram=False, frame_version_override=None, drag_quality=False):
+        def _capture_preview_view_key(self, view_epoch=None):
+            # フレームの「見え方」のスナップショット(preview_frame_gate.PreviewViewKey)。
+            # 失敗時は None(=古いフレームは表示不可側に倒す)。
+            try:
+                imgset = self.imgset
+                disp_info = params.get_disp_info(self.primary_param)
+                if disp_info is not None:
+                    disp_info = tuple(float(v) for v in disp_info)
+                return preview_frame_gate.PreviewViewKey(
+                    imgset_id=0 if imgset is None else id(imgset),
+                    file_path=None if imgset is None else getattr(imgset, "file_path", None),
+                    current_tab=self.ids["effects"].current_tab.text,
+                    crop_view_key=self.crop_image_view_key,
+                    is_zoomed=bool(self.is_zoomed),
+                    zoom_ratio=float(self.zoom_ratio),
+                    click=(self.click_x, self.click_y),
+                    texture_size=tuple(config.get_preview_texture_size()),
+                    mask1_full_preview=self._mask1_full_preview_backup is not None,
+                    mask2_on=bool(self._is_mask2_on()),
+                    view_epoch=self._view_epoch if view_epoch is None else view_epoch,
+                    disp_info=disp_info,
+                )
+            except Exception:
+                return None
+
+        def draw_image_core(self, center_pos=None, fast_display=False, skip_histogram=False, frame_version_override=None, drag_quality=False, frame_view_epoch=None):
             self._draw_image_core_active = True
             try:
                 with threads.primary_param_lock:
@@ -1729,6 +1782,8 @@ if __name__ == '__main__':
                         if self.crop_image_view_key != crop_image_view_key:
                             self.crop_image = None
                             self.crop_image_view_key = crop_image_view_key
+                        view_key_start = self._capture_preview_view_key(frame_view_epoch)
+                        use_half_res = self._drag_half_res_governor.should_use_half_res(effective_drag_quality)
                         if os.getenv("PLATYPUS_DEBUG_MASK_GEOMETRY", "0").strip().lower() in {"1", "true", "yes", "on"} and self._is_mask2_enabled():
                             logging.warning(
                                 "[MASK_GEOM] draw_image_core start frame_version=%s current_tab=%s center_pos=%s fast_display=%s skip_histogram=%s force_full=%s effective_fast=%s effective_skip_histogram=%s effective_is_drag=%s allow_stale=%s",
@@ -1743,7 +1798,9 @@ if __name__ == '__main__':
                                 effective_is_drag,
                                 effective_allow_stale,
                             )
-                        img, self.crop_image = pipeline.process_pipeline(self.imgset.img, self.crop_image, self.is_zoomed, self.zoom_ratio, config.get_config('preview_width'), config.get_config('preview_height'), self.click_x, self.click_y, self.primary_effects, self.primary_param, self.ids['mask_editor2'], self.processor, frame_version, current_tab=current_tab, loading_flag=pipeline_loading_flag(self.imgset), is_drag=effective_is_drag, center_pos=center_pos, mask2_active=mask2_on, ai_image_cache=self.ai_image_cache, drag_quality=effective_drag_quality)
+                        pipeline_t0 = time.perf_counter()
+                        img, self.crop_image = pipeline.process_pipeline(self.imgset.img, self.crop_image, self.is_zoomed, self.zoom_ratio, config.get_config('preview_width'), config.get_config('preview_height'), self.click_x, self.click_y, self.primary_effects, self.primary_param, self.ids['mask_editor2'], self.processor, frame_version, current_tab=current_tab, loading_flag=pipeline_loading_flag(self.imgset), is_drag=effective_is_drag, center_pos=center_pos, mask2_active=mask2_on, ai_image_cache=self.ai_image_cache, drag_quality=use_half_res)
+                        self._drag_half_res_governor.observe(effective_drag_quality, use_half_res, (time.perf_counter() - pipeline_t0) * 1000.0)
                         self._refresh_mask1_editors()
                         # depth はパイプラインのマスク描画中にキャッシュされるため、
                         # 描画後に lens の depth 連動 UI を再評価する(構造変化イベント外で
@@ -1756,7 +1813,11 @@ if __name__ == '__main__':
                         if img is None:
                             return
                         stale_frame = frame_version < self.pipeline_version
-                        if stale_frame and not effective_allow_stale:
+                        frame_view = preview_frame_gate.frame_view_key(view_key_start, self._capture_preview_view_key(frame_view_epoch))
+                        stale_param_frame_ok = stale_frame and not effective_allow_stale and preview_frame_gate.decide_display(
+                            frame_version, self.pipeline_version, None, False, frame_view, self._capture_preview_view_key(),
+                        ).display
+                        if stale_frame and not effective_allow_stale and not stale_param_frame_ok:
                             self._mask_zoom_sync_log(
                                 "skip_stale frame=%s current=%s fast=%s allow_stale=%s disp=%s",
                                 frame_version, self.pipeline_version, effective_fast_display, effective_allow_stale,
@@ -1834,6 +1895,7 @@ if __name__ == '__main__':
                             frame_version,
                             allow_stale=effective_allow_stale,
                             disp_snapshot=disp_snapshot,
+                            frame_view=frame_view,
                         )
 
                         # ヒストグラムは表示画像を投げてから計算する。Mask2 操作中の体感遅延を
@@ -1850,7 +1912,7 @@ if __name__ == '__main__':
                                 exclude_count = exclude_count // (HISTOGRAM_DECIMATION * HISTOGRAM_DECIMATION)
                             hist_data = widgets.histogram.HistogramWidget.calculate_histogram_data(img_hist, 0, exclude_count)
                             hist_ms = (time.perf_counter() - hist_t0) * 1000.0 if debug_mask_geom else 0.0
-                            if frame_version == self.pipeline_version:
+                            if frame_version == self.pipeline_version or stale_param_frame_ok:
                                 self.draw_histogram_view(hist_data)
                         if frame_version == self.pipeline_version and not effective_fast_display and not effective_is_drag and not effective_drag_quality:
                             self._remember_final_display_image_or_defer(
@@ -1935,6 +1997,7 @@ if __name__ == '__main__':
                         skip_histogram=skip_histogram,
                         frame_version_override=target_version,
                         drag_quality=drag_quality,
+                        frame_view_epoch=request.view_epoch,
                     )
                     last_processed_version = target_version
                     self._last_processed_pipeline_version = target_version
@@ -1955,6 +2018,10 @@ if __name__ == '__main__':
             if self._param_slider_dragging == active:
                 return
             self._param_slider_dragging = active
+            if active:
+                self._drag_half_res_governor.begin_drag()
+            else:
+                self._drag_half_res_governor.end_drag()
             if not active and self._drag_quality_frame_pending:
                 self._drag_quality_frame_pending = False
                 self.start_draw_image()
@@ -1962,6 +2029,8 @@ if __name__ == '__main__':
         def start_draw_image(self, center_pos=None, invalidate_crop=False, fast_display=False, skip_histogram=False, drag_quality=False):
             if invalidate_crop:
                 self.crop_image = None
+            if invalidate_crop or center_pos is not None:
+                self._view_epoch += 1
             self.pipeline_version += 1
             # version + フラグ束を1回の代入でアトミックに公開する(_DrawRequest 参照)。
             self._draw_request = _DrawRequest(
@@ -1970,6 +2039,7 @@ if __name__ == '__main__':
                 fast_display=fast_display,
                 skip_histogram=skip_histogram,
                 drag_quality=drag_quality,
+                view_epoch=self._view_epoch,
             )
             if drag_quality:
                 self._drag_quality_frame_pending = True
@@ -1989,13 +2059,14 @@ if __name__ == '__main__':
         def sync_draw_image(self, invalidate_crop=False):
             if invalidate_crop:
                 self.crop_image = None
+                self._view_epoch += 1
             self.pipeline_version += 1
             # draw_image ワーカーが current_version として参照するのは
             # self.pipeline_version ではなく self._draw_request.version なので、
             # ここでも version だけ追従させておく(フラグは直前の値を維持)。
             # 揃えないと version だけ進んでワーカー側の request.version が古いまま
             # 停滞し、last_processed_version に追いつけずビジーループしうる。
-            self._draw_request = dataclasses.replace(self._draw_request, version=self.pipeline_version)
+            self._draw_request = dataclasses.replace(self._draw_request, version=self.pipeline_version, view_epoch=self._view_epoch)
             self.draw_image_core()
             self._last_processed_pipeline_version = self.pipeline_version
                 
