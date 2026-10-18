@@ -248,6 +248,7 @@ import cv2
 import file_cache_system
 import memory_manager
 import preview_frame_gate
+import preview_display_post
 
 # ヒストグラム計算の間引き率(各軸)。2 なら画素数 1/4 で計算する。
 # 512bin のヒストグラム表示にはサンプル数として十分で、視認差は出ない。1 で無効化。
@@ -1516,6 +1517,9 @@ if __name__ == '__main__':
             logging.debug("[PERF] blit_image: Start. Time: %s", time.time())
             perf_trace.event("blit_image.enter", shape=list(img.shape))
             # Texture Resizing logic
+            timing_on = preview_display_post.display_post_timing_enabled()
+            total_t0 = time.perf_counter() if timing_on else None
+            blit_t0 = total_t0
             is_dither = config.get_config('display_output_dither')
             is_downscale = config.get_config('display_output_downscale')
             target_fmt = 'ubyte' if (is_dither or is_downscale) else 'float'
@@ -1540,7 +1544,13 @@ if __name__ == '__main__':
                 img = (np.clip(img, 0, 1) * 255).astype(np.uint8)
                 self.texture.blit_buffer(img.tobytes(), colorfmt='rgb', bufferfmt='ubyte')
             else:
-                self.texture.blit_buffer(img.tobytes(), colorfmt='rgb', bufferfmt='float')
+                # Kivy は 1 次元・C 連続・書き込み可能なバッファを受け取れる。tobytes() のコピーを避ける。
+                if img.flags['C_CONTIGUOUS'] and img.flags['WRITEABLE'] and img.dtype == np.float32:
+                    buf = img.reshape(-1)
+                else:
+                    buf = np.ascontiguousarray(img, dtype=np.float32).reshape(-1)
+                self.texture.blit_buffer(buf, colorfmt='rgb', bufferfmt='float')
+            blit_done_t = time.perf_counter() if timing_on else None
 
             # Update Preview Widget Size
             self.ids["preview"].texture = None
@@ -1558,13 +1568,28 @@ if __name__ == '__main__':
             except Exception:
                 logging.exception("preview canvas ask_update failed")
 
+            resize_t0 = time.perf_counter() if timing_on else None
             self.resize()
+            overlay_t0 = time.perf_counter() if timing_on else None
             self.refresh_mask2_overlay()
+            pixel_t0 = time.perf_counter() if timing_on else None
             self.update_preview_pixel_info(KVWindow.mouse_pos)
+            pixel_t1 = time.perf_counter() if timing_on else None
 
             #Singnalを送る
             import signals
             signals.blit_image.emit()
+
+            if timing_on:
+                logging.warning(
+                    "[DISPLAY_BLIT] frame=%s blit_ms=%.1f resize_ms=%.1f overlay_ms=%.1f pixel_ms=%.1f total_ms=%.1f",
+                    frame_version,
+                    (blit_done_t - blit_t0) * 1000.0,
+                    (overlay_t0 - resize_t0) * 1000.0,
+                    (pixel_t0 - overlay_t0) * 1000.0,
+                    (pixel_t1 - pixel_t0) * 1000.0,
+                    (time.perf_counter() - total_t0) * 1000.0,
+                )
 
             # 1 トレース = 1 画像表示。ここで JSONL に書き出す。
             perf_trace.event("blit_image.done")
@@ -1846,7 +1871,8 @@ if __name__ == '__main__':
                                 )
 
                         debug_mask_geom = os.getenv("PLATYPUS_DEBUG_MASK_GEOMETRY", "0").strip().lower() in {"1", "true", "yes", "on"} and self._is_mask2_enabled()
-                        post_t0 = time.perf_counter() if debug_mask_geom else None
+                        display_timing = preview_display_post.display_post_timing_enabled()
+                        post_t0 = time.perf_counter() if (debug_mask_geom or display_timing) else None
                         img = np.asarray(img)
                         utils.print_nan_inf(img, "output")
                         _debug_display_stats("input", img)
@@ -1854,25 +1880,30 @@ if __name__ == '__main__':
                         src_space = getattr(self.imgset, 'color_space', 'ProPhoto RGB')
                         dst_space = self._effective_display_color_gamut()
                         cat = config.get_config('cat')
-                        color_t0 = time.perf_counter() if debug_mask_geom else None
+                        color_t0 = time.perf_counter() if (debug_mask_geom or display_timing) else None
                         if effective_fast_display:
                             img = self._fast_display_color_transform(img, src_space, dst_space, cat)
                         else:
                             img = colour_functions.display_color_transform(img, src_space, dst_space, cat)
                         _debug_display_stats("converted fast=%s %s->%s" % (effective_fast_display, src_space, dst_space), img)
-                        color_ms = (time.perf_counter() - color_t0) * 1000.0 if debug_mask_geom else 0.0
+                        color_ms = (time.perf_counter() - color_t0) * 1000.0 if (debug_mask_geom or display_timing) else 0.0
 
                         # Ge タブでは Mask2 モードでも full-preview なので zero-wrap しない。
                         # CropEditor の起動可否は CropEffect 側で Mask2 ON/OFF を見て制御する。
                         crop_editing = current_tab == "Ge"
 
                         # プレビュー表示
-                        preview_t0 = time.perf_counter() if debug_mask_geom else None
-                        img_draw = core.apply_out_of_range_exposure(img, self.ids['toggle_overexposure'].state == 'down', self.ids['toggle_underexposure'].state == 'down')
-                        img_draw, _ = core.apply_zero_wrap(img_draw, self.primary_param, crop_editing=crop_editing)
-                        img_draw = np.clip(img_draw, 0, 1)
+                        preview_t0 = time.perf_counter() if (debug_mask_geom or display_timing) else None
+                        hist_decimation = None if effective_skip_histogram else preview_display_post.histogram_decimation(HISTOGRAM_DECIMATION, effective_drag_quality)
+                        display_frame = preview_display_post.prepare_display_frame(
+                            img, self.primary_param, crop_editing=crop_editing,
+                            overexposure=self.ids['toggle_overexposure'].state == 'down',
+                            underexposure=self.ids['toggle_underexposure'].state == 'down',
+                            hist_decimation=hist_decimation,
+                        )
+                        img_draw = display_frame.img_draw
                         _debug_display_stats("clipped", img_draw)
-                        preview_ms = (time.perf_counter() - preview_t0) * 1000.0 if debug_mask_geom else 0.0
+                        preview_ms = (time.perf_counter() - preview_t0) * 1000.0 if (debug_mask_geom or display_timing) else 0.0
                         if debug_mask_geom:
                             logging.warning(
                                 "[MASK_GEOM] draw_image_core ready_to_blit frame_version=%s current_version=%s img=%s img_draw=%s",
@@ -1902,16 +1933,11 @@ if __name__ == '__main__':
                         # 減らすため、プレビュー反映をヒストグラム更新で待たせない。
                         hist_ms = 0.0
                         if not effective_skip_histogram:
-                            hist_t0 = time.perf_counter() if debug_mask_geom else None
-                            img_hist, exclude_count = core.apply_zero_wrap(img, self.primary_param, crop_editing=crop_editing)
-                            if HISTOGRAM_DECIMATION > 1:
-                                # 間引きで画素数を 1/D^2 に。zero_wrap 後に行うことでレターボックス
-                                # ジオメトリ(disp_info 基準)を壊さない。exclude_count(パッド画素数)も
-                                # 同率で縮める(bin0 のみに効く値で、sqrt スケール表示では誤差不可視)。
-                                img_hist = np.ascontiguousarray(img_hist[::HISTOGRAM_DECIMATION, ::HISTOGRAM_DECIMATION])
-                                exclude_count = exclude_count // (HISTOGRAM_DECIMATION * HISTOGRAM_DECIMATION)
-                            hist_data = widgets.histogram.HistogramWidget.calculate_histogram_data(img_hist, 0, exclude_count)
-                            hist_ms = (time.perf_counter() - hist_t0) * 1000.0 if debug_mask_geom else 0.0
+                            hist_t0 = time.perf_counter() if (debug_mask_geom or display_timing) else None
+                            # 間引きと zero-wrap は prepare_display_frame 側で済んでいる。
+                            if display_frame.hist_src is not None:
+                                hist_data = widgets.histogram.HistogramWidget.calculate_histogram_data(display_frame.hist_src, 0, display_frame.exclude_count)
+                            hist_ms = (time.perf_counter() - hist_t0) * 1000.0 if (debug_mask_geom or display_timing) else 0.0
                             if frame_version == self.pipeline_version or stale_param_frame_ok:
                                 self.draw_histogram_view(hist_data)
                         if frame_version == self.pipeline_version and not effective_fast_display and not effective_is_drag and not effective_drag_quality:
@@ -1927,6 +1953,13 @@ if __name__ == '__main__':
                                 frame_version,
                                 getattr(self.imgset.img, "shape", None),
                                 getattr(img_draw, "shape", None),
+                            )
+                        if display_timing:
+                            logging.warning(
+                                "[DISPLAY_POST] frame=%s shape=%s drag=%s color_ms=%.1f prepare_ms=%.1f hist_ms=%.1f post_total_ms=%.1f",
+                                frame_version, tuple(img.shape), effective_drag_quality,
+                                color_ms, preview_ms, hist_ms,
+                                (time.perf_counter() - post_t0) * 1000.0,
                             )
                         if debug_mask_geom:
                             logging.warning(

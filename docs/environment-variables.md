@@ -120,6 +120,8 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_DEBUG_PIPELINE_STATS_EFFECTS` | 未指定 | timing対象effect名のカンマ区切りfilter。 |
 | `PLATYPUS_DEBUG_PIPELINE_STATS_LABELS` | 未指定 | timing対象labelのカンマ区切りfilter。 |
 | `PLATYPUS_PIPELINE_TIMING` | 無効 | pipeline timing summary。 |
+| `PLATYPUS_DISPLAY_POST_TIMING` | 無効 | 表示後段(色変換/zero-wrap/clip/ヒストグラム/blit)の per-frame timing log。 |
+| `PLATYPUS_DISPLAY_POST_FAST` | `1` | 0/false で表示後段の高速化(zero-wrap 共有・cv2 clip・ドラッグ中ヒストグラム粗間引き)を無効化し旧処理に戻す。 |
 | `PLATYPUS_PIPELINE_TIMING_EVERY` | `1` | timing summary の出力間隔。 |
 | `PLATYPUS_DEBUG_NAN_INF` | 無効 | NaN/Inf検出debug dump。 |
 | `PLATYPUS_RESIZE_DEBUG` | 無効 | window/texture resize debug log。 |

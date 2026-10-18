@@ -124,11 +124,15 @@ class GeometryHistoryCropModeFlowTest(unittest.TestCase):
 
     def test_zero_wrap_uses_runtime_crop_editing_not_param_crop_enable(self):
         apply_zero_wrap = _load_function(CORE_PATH, "apply_zero_wrap")
-        source = ast.get_source_segment(CORE_PATH.read_text(), apply_zero_wrap)
+        apply_source = ast.get_source_segment(CORE_PATH.read_text(), apply_zero_wrap)
+        layout_fn = _load_function(CORE_PATH, "zero_wrap_layout")
+        source = ast.get_source_segment(CORE_PATH.read_text(), layout_fn)
 
+        self.assertIn("crop_editing=False", apply_source)
         self.assertIn("crop_editing=False", source)
-        self.assertIn("if not crop_editing:", source)
+        self.assertIn("not crop_editing", source)
         self.assertNotIn("crop_enable", source)
+        self.assertNotIn("crop_enable", apply_source)
         # クロップ編集中は param に格納されたコンテンツ四辺形からマスクを作る。
         self.assertIn("_zero_wrap_content_quad", source)
         self.assertIn("content_quad_mask", source)

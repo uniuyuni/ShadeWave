@@ -1,4 +1,5 @@
 
+import collections
 import sys
 import io
 import cv2
@@ -2123,21 +2124,22 @@ def get_icc_profile_name(pil_image):
     
     return profile.profile.profile_description
 
-def apply_zero_wrap(img, param, crop_editing=False):
+ZeroWrapLayout = collections.namedtuple("ZeroWrapLayout", ["apply", "rect", "mask", "zero_count"])
+
+
+def zero_wrap_layout(height, width, param, crop_editing=False):
     """
-    Zero-wrapフィルタを適用する関数
+    zero-wrap の幾何情報だけを返す（画素には触れない）。
+    apply: 黒塗りを適用するか / rect: (y0, y1, x0, x1) の残す矩形 / mask: quad マスク(rect と排他)
+    zero_count: 黒塗り対象の画素数
     """
     # クロップ編集中は回転した正方形パディングのため、黒塗り範囲が矩形にならない。
     # GeometryEffect が param に格納した正規化コンテンツ四辺形からマスクを生成する。
     quad = param.get('_zero_wrap_content_quad')
-    if crop_editing:
-        if quad is not None:
-            out_h, out_w = int(img.shape[0]), int(img.shape[1])
-            mask = content_quad_mask(out_h, out_w, quad)
-            content = int(np.count_nonzero(mask))
-            zero_count = out_w * out_h - content
-            img = img * mask[..., np.newaxis]
-            return (img, zero_count)
+    if crop_editing and quad is not None:
+        mask = content_quad_mask(height, width, quad)
+        zero_count = width * height - int(np.count_nonzero(mask))
+        return ZeroWrapLayout(True, None, mask, zero_count)
 
     disp_info = params.get_disp_info(param)
 
@@ -2145,30 +2147,46 @@ def apply_zero_wrap(img, param, crop_editing=False):
     # 枠内の回転コンテンツ外（reflect ミラー画素）はエクスポートでもミラーのまま残るため、
     # ここで quad マスクを掛けるとプレビューだけ斜めに削れてエクスポートと不一致になる
     # （後がけの Light Rays 等も切られる）。quad マスクは Ge タブ（crop_editing）専用。
-    width = int((disp_info[2]) * disp_info[4])
-    height = int((disp_info[3]) * disp_info[4])
-    width, height = min(width, img.shape[1]), min(height, img.shape[0]) # 安全策
-    wrap = np.ones((height, width), dtype=np.float32)
+    w = int((disp_info[2]) * disp_info[4])
+    h = int((disp_info[3]) * disp_info[4])
+    w, h = min(w, width), min(h, height) # 安全策
     # パイプライン出力はプレビュー用テクスチャ解像度と1ピクセル未満の差でずれることがある。
-    # マスクは常に img と同じ形に合わせる（config の preview_* は使わない）。
-    out_w, out_h = int(img.shape[1]), int(img.shape[0])
-    offset_x, offset_y = (out_w - wrap.shape[1]) // 2, (out_h - wrap.shape[0]) // 2
-    zero_count = out_w * out_h - wrap.shape[1] * wrap.shape[0]
-    wrap = np.pad(
-        wrap,
-        (
-            (offset_y, out_h - wrap.shape[0] - offset_y),
-            (offset_x, out_w - wrap.shape[1] - offset_x),
-        ),
-        "constant",
-        constant_values=0.0,
-    )
-
+    # 矩形は常に img と同じ形に合わせる（config の preview_* は使わない）。
+    ox, oy = (width - w) // 2, (height - h) // 2
+    zero_count = width * height - w * h
     # クロップ中は処理しないがクロップしている範囲のzero_countだけ返す
-    if not crop_editing:
-        img = img * wrap[..., np.newaxis]
+    return ZeroWrapLayout(not crop_editing, (oy, oy + h, ox, ox + w), None, zero_count)
 
-    return (img, zero_count)
+
+def zero_outside_rect_inplace(arr, rect, step=1):
+    """
+    arr（full[::step, ::step] の間引き配列でもよい）の rect=(y0, y1, x0, x1) 外側の行・列を 0 にする。
+    フル解像度の添字 i*step が [y0, y1) / [x0, x1) に入る行・列だけを残す。
+    """
+    y0, y1, x0, x1 = rect
+    ra = -(-y0 // step)
+    rb = -(-y1 // step)
+    ca = -(-x0 // step)
+    cb = -(-x1 // step)
+    arr[:ra] = 0
+    arr[rb:] = 0
+    arr[:, :ca] = 0
+    arr[:, cb:] = 0
+    return arr
+
+
+def apply_zero_wrap(img, param, crop_editing=False):
+    """
+    Zero-wrapフィルタを適用する関数
+    """
+    layout = zero_wrap_layout(int(img.shape[0]), int(img.shape[1]), param, crop_editing=crop_editing)
+    if not layout.apply:
+        return (img, layout.zero_count)
+    if layout.mask is not None:
+        return (img * layout.mask[..., np.newaxis], layout.zero_count)
+    out = np.array(img, dtype=np.result_type(img.dtype, np.float32), copy=True)
+    zero_outside_rect_inplace(out, layout.rect)
+    return (out, layout.zero_count)
 
 def apply_out_of_range_exposure(img, overexposure, underexposure):
     """
