@@ -28,6 +28,7 @@ BASE_SWITCH_TARGETS = {
     "switch_unsharp_mask": (2, "unsharp_mask", None),
     "switch_vignette": (4, "vignette", None),
     "switch_lens_modifier": (0, "lens_modifier", None),
+    "switch_lens_character": (0, "lens_character", None),
     "switch_tone_curves": (2, "curves", "tone_curves"),
     "switch_color_gradings": (2, "curves", "color_gradings"),
     "switch_color_curves": (2, "vs_and_saturation", "color_curves"),

@@ -2289,6 +2289,30 @@ if __name__ == '__main__':
                     self.apply_effects_lv(lv, 'light_rays')
                     self.end_history_effect_ctrl(lv, 'light_rays')
 
+        def apply_lens_character_preset(self, name):
+            """Lens Character のプリセット選択 -> 3 スライダーへ反映(履歴は 1 回)。
+            spinner の文字列は param に保存しない。未知の名前(Custom 等)は無視する。"""
+            from cores.lens_character import PRESETS
+            preset = PRESETS.get(name)
+            if preset is None:
+                return
+            if not self.begin_history_effect_ctrl(0, 'lens_character'):
+                return
+            # スライダー反映で on_slider が空振りするよう run_set2widget_all で抑止(履歴は外側で取る)
+            self.run_set2widget_all = True
+            try:
+                for key, val in zip(('glare', 'rendering', 'density'), preset):
+                    slider = self.ids.get('slider_lens_character_' + key)
+                    if slider is not None:
+                        slider.set_slider_value(val)
+            finally:
+                self.run_set2widget_all = False
+            sw = self.ids.get('switch_lens_character')
+            if sw is not None:
+                sw.enabled = True
+            self.apply_effects_lv(0, 'lens_character')
+            self.end_history_effect_ctrl(0, 'lens_character')
+
         def apply_ghost_preset(self, name):
             """プリセット選択 → lens_ghost の全スライダーへ反映(履歴対応)。
             プリセットは 700x500 基準なので、サイズ系(base_radius/blur_sigma)は画像サイズに
@@ -4690,6 +4714,11 @@ if __name__ == '__main__':
             self._set_disabled_for_ids(
                 (
                     'switch_lens_modifier',
+                    'switch_lens_character',
+                    'slider_lens_character_glare',
+                    'slider_lens_character_rendering',
+                    'slider_lens_character_density',
+                    'spinner_lens_character_preset',
                     'checkbox_color_modification',
                     'checkbox_subpixel_distortion',
                     'checkbox_geometry_distortion',

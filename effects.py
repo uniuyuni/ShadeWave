@@ -14,6 +14,7 @@ import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
+from effect_backends import lens_character_adapter as lens_character
 from cores.fringe_removal import remove_chromatic_aberration
 from cores.distortion_correction import (
     correct_lens_distortion, correct_trapezoid, correct_four_points, correct_with_lines, warp_mesh,
@@ -941,6 +942,47 @@ class PSFRestorationEffect(Effect):
         if needed or self.diff is None:
             self.hash = combined_hash
             self.diff = psf_restoration.restore_diffraction(img, N, pitch, strength, ai_demosaic=ai_demosaic)
+        return self.diff
+
+
+# レンズ描写キャラクター（グレア / 描写 / 色ノリ）
+class LensCharacterEffect(Effect):
+    param_bindings = (
+        SwitchBinding('switch_lens_character', True, "switch_lens_character", widget_attr="enabled"),
+        SliderBinding('lens_character_glare', 0, "slider_lens_character_glare"),
+        SliderBinding('lens_character_rendering', 0, "slider_lens_character_rendering"),
+        SliderBinding('lens_character_density', 0, "slider_lens_character_density"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.execution_mode = ExecutionMode.ASYNC
+        self.keep_async_result = True
+
+    def make_diff(self, img, param, efconfig):
+        enabled = self._get_param(param, 'switch_lens_character')
+        glare = self._get_param(param, 'lens_character_glare')
+        rendering = self._get_param(param, 'lens_character_rendering')
+        density = self._get_param(param, 'lens_character_density')
+
+        if enabled == False or (glare == 0 and rendering == 0 and density == 0):
+            if efconfig.processor is not None:
+                efconfig.processor.cancel_effect(self.__class__.__name__)
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        param_hash = hash((glare, rendering, density))
+
+        handled, result = self.try_async_execution(img, param, efconfig, param_hash)
+        if handled:
+            return result
+
+        needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+        if needed or self.diff is None:
+            self.hash = combined_hash
+            src = core.type_convert(img, np.ndarray)
+            self.diff = lens_character.apply_lens_character(src, glare, rendering, density)
         return self.diff
 
 
@@ -6523,6 +6565,7 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0['psf_restoration'] = PSFRestorationEffect()
     lv0['remove_chromatic_aberration'] = RemoveChromaticAberrationEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)
+    lv0['lens_character'] = LensCharacterEffect()
     lv0['subpixel_shift'] = SubpixelShiftEffect()
     lv0['exposure_fusion_debevec'] = ExposureFusionDebevecEffect()
     lv0['inpaint'] = InpaintEffect()

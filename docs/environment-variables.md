@@ -81,6 +81,8 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_COATING_METAL_STRICT` | 無効 | Coating Metal失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_LENS_ABERRATION_BACKEND` | `auto` | Lens Simulator の収差backend。`metal`, `reference`(`python`/`opencv`) などで倍率色収差のMetal経路を切り替える。 |
 | `PLATYPUS_LENS_ABERRATION_METAL_STRICT` | 無効 | Lens aberration Metal失敗時にfallbackせず例外を投げる。 |
+| `PLATYPUS_LENS_CHARACTER_BACKEND` | `auto` | Lens Character の画素演算backend。`reference`(`python`/`off`)で numpy 参照実装(cores/lens_character.py)に固定する。 |
+| `PLATYPUS_LENS_CHARACTER_METAL_STRICT` | 無効 | Lens Character Metal失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_LENS_EFFECT_BACKEND` | `auto` | Lens Simulator 内サブ効果backend。ボケ色縁/形状ボケ/渦ボケ/サンスターを `effect_backends` 経由で処理する。`auto` ではボケ色縁とサンスターをMetal化し、形状ボケは現状OpenCVの方が速いためreferenceを使う。`metal` 明示時は形状ボケ/渦ボケMetal検証経路も使う。未native化サブ効果はreferenceへfallbackする。 |
 | `PLATYPUS_LENS_EFFECT_METAL_STRICT` | 無効 | Lens effect Metal失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_LOW_FREQUENCY_TRANSFER_BACKEND` | `auto` | Low Frequency Transfer backend。`metal`, `cpu`, `exact`, `reference` など。 |

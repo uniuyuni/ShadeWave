@@ -41,6 +41,7 @@ _SWITCH_LABELS = {
     "switch_unsharp_mask": "Sharpening",
     "switch_vignette": "Vignette",
     "switch_lens_modifier": "Lens Modifier",
+    "switch_lens_character": "Lens Character",
     "switch_tone_curves": "Tone Curves",
     "switch_color_gradings": "Color Gradings",
     "switch_hue_vs_hue": "Hue vs Hue",
@@ -117,6 +118,7 @@ _SWITCH_SELECTION_SECTIONS = (
             "switch_unsharp_mask",
             "switch_vignette",
             "switch_lens_modifier",
+            "switch_lens_character",
         ),
     ),
     (

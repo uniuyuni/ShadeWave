@@ -2596,6 +2596,61 @@
                                 VSeparator:
 
                                 HeadLabel:
+                                    id: switch_lens_character
+                                    active: True
+                                    text: ' Lens Character'
+                                    on_press: root.begin_history_effect_ctrl(0, 'lens_character')
+                                    on_active: root.apply_effects_lv(0, 'lens_character')
+                                    on_release: root.end_history_effect_ctrl(0, 'lens_character')
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        text: "Preset"
+                                    VSpacer:
+                                        size_hint_x: 0.1
+                                    ParamSpinner:
+                                        id: spinner_lens_character_preset
+                                        values: ['Zeiss', 'Summilux', 'Mandler', 'Sonnar', 'Vintage']
+                                        text: 'Custom'
+                                        # 選択で 3 スライダーへ反映 + 履歴 1 回(履歴の begin/end は MainWidget 側で行う)
+                                        on_value: root.apply_lens_character_preset(self.text)
+
+                                ParamSlider:
+                                    id: slider_lens_character_glare
+                                    text: "Glare"
+                                    min: -100
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'lens_character')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'lens_character')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'lens_character')
+
+                                ParamSlider:
+                                    id: slider_lens_character_rendering
+                                    text: "Rendering"
+                                    min: -100
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'lens_character')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'lens_character')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'lens_character')
+
+                                ParamSlider:
+                                    id: slider_lens_character_density
+                                    text: "Density"
+                                    min: -100
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'lens_character')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'lens_character')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'lens_character')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_lens_simulator
                                     active: True
                                     text: ' Lens Simulator'
