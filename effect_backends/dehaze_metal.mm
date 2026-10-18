@@ -162,11 +162,29 @@ kernel void dehaze_apply(
     float g = max(input[base + 1], 0.0f);
     float b = max(input[base + 2], 0.0f);
     float y = 0.299f * r + 0.587f * g + 0.114f * b;
-    float shadow_end = 0.10f + 0.20f * clamp(p.strength, 0.0f, 1.0f);
-    float amount = smoothstep_safe(0.005f, shadow_end, y);
+    // 暗部保護は大気光 A の輝度に対する比率で判定する(露出に依存しない。dehaze_reference.py と同一)
+    float y_a = max(0.299f * max(p.a0, 0.0f) + 0.587f * max(p.a1, 0.0f) + 0.114f * max(p.a2, 0.0f), 1.0e-8f);
+    float shadow_end = 0.20f + 0.40f * clamp(p.strength, 0.0f, 1.0f);
+    float amount = smoothstep_safe(0.01f, shadow_end, y / y_a);
+    float v[3];
     for (int c = 0; c < 3; ++c) {
-        float v = input[base + c] + (dehazed[c] - input[base + c]) * amount;
-        output[base + c] = max(v, 0.0f);
+        v[c] = input[base + c] + (dehazed[c] - input[base + c]) * amount;
+    }
+    // 負のチャンネルは輝度を保ったまま彩度を下げて 0 に収める(チャンネル単位クリップは色相がずれる)
+    float mn = min(v[0], min(v[1], v[2]));
+    if (mn < 0.0f) {
+        float yv = 0.299f * v[0] + 0.587f * v[1] + 0.114f * v[2];
+        if (yv > 0.0f) {
+            float s = yv / (yv - mn);
+            for (int c = 0; c < 3; ++c) {
+                v[c] = yv + (v[c] - yv) * s;
+            }
+        } else {
+            v[0] = v[1] = v[2] = 0.0f;
+        }
+    }
+    for (int c = 0; c < 3; ++c) {
+        output[base + c] = max(v[c], 0.0f);
     }
 }
 

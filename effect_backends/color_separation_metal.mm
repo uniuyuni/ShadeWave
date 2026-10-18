@@ -66,6 +66,60 @@ static inline float cs_smoothstep(float e0, float e1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// 明るさによる効きの切り替えは対数輝度(EV)でゆるやかに行う(color_separation_reference.py と同一)
+constant float CS_SHADOW_GATE_SPAN_EV = 4.5f;
+constant float CS_HDR_PROTECT_SPAN_EV = 2.5f;
+constant float CS_DENSITY_RELATIVE_CHROMA = 0.55f;
+
+static inline float cs_shadow_gate(float full_from, float y) {
+    float top = log2(full_from);
+    return cs_smoothstep(top - CS_SHADOW_GATE_SPAN_EV, top, log2(fmax(y, 1.0e-8f)));
+}
+
+static inline float cs_hdr_protect(float start, float y) {
+    float bottom = log2(start);
+    return 1.0f - cs_smoothstep(bottom, bottom + CS_HDR_PROTECT_SPAN_EV, log2(fmax(y, 1.0e-8f)));
+}
+
+// カラーセパレーション最大時の彩度ゲインと、色相を保ったまま色域内へ収める圧縮(参照実装と同一)
+constant float CS_SEPARATION_MAX_GAIN = 0.70f;
+constant float CS_GAMUT_KNEE = 0.85f;
+
+static inline float cs_gamut_extent(float r, float g, float b, float lr, float lg, float lb, thread float& y) {
+    y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    float used = 0.0f;
+    float d;
+    d = r - y; if (d < 0.0f) { float room = y - lr; used = max(used, room > 0.0f ? -d / room : 1.0e30f); }
+    d = g - y; if (d < 0.0f) { float room = y - lg; used = max(used, room > 0.0f ? -d / room : 1.0e30f); }
+    d = b - y; if (d < 0.0f) { float room = y - lb; used = max(used, room > 0.0f ? -d / room : 1.0e30f); }
+    return used;
+}
+
+static inline void cs_gamut_soft(thread float& r, thread float& g, thread float& b, float sr, float sg, float sb) {
+    float lr = sr < 0.0f ? sr : 0.0f;
+    float lg = sg < 0.0f ? sg : 0.0f;
+    float lb = sb < 0.0f ? sb : 0.0f;
+    float ys, yo;
+    float e_src = cs_gamut_extent(sr, sg, sb, lr, lg, lb, ys);
+    float e_out = cs_gamut_extent(r, g, b, lr, lg, lb, yo);
+    float t = max(CS_GAMUT_KNEE, min(e_src, 1.0f));
+    if (e_out > t && yo > 0.0f) {
+        float k;
+        // 余裕が無い(輝度が下限以下)チャンネルは e_out=1e30 となり k≒0(無彩色)になる。
+        // fast-math では inf/isinf が最適化で壊れるため有限の大きな値で表す。
+        if (1.0f - t > 1.0e-6f) {
+            float span = 1.0f - t;
+            // fast-math の tanh は大きな引数で NaN になるため制限する
+            k = (t + span * tanh(min((e_out - t) / span, 20.0f))) / e_out;
+        } else {
+            k = 1.0f / e_out;
+        }
+        r = yo + (r - yo) * k;
+        g = yo + (g - yo) * k;
+        b = yo + (b - yo) * k;
+    }
+}
+
 static inline int reflect101(int p, int len) {
     if (len <= 1) {
         return 0;
@@ -92,7 +146,7 @@ static inline void subtractive_saturation_pixel(thread float& r, thread float& g
     float chroma = sqrt(rv * rv + gv * gv + bv * bv);
     float relative_chroma = chroma / (fmax(yy, 0.0f) + 1.0e-4f);
     float chroma_gate = cs_smoothstep(0.025f, 0.42f, relative_chroma);
-    float midtone_gate = cs_smoothstep(0.035f, 0.24f, yy) * (1.0f - cs_smoothstep(1.7f, 4.0f, yy));
+    float midtone_gate = cs_shadow_gate(0.24f, yy) * cs_hdr_protect(1.7f, yy);
     float sat_gain = 1.0f;
     float density = 1.0f;
     if (amount > 0.0f) {
@@ -114,8 +168,8 @@ static inline void opponent_contrast_pixel(thread float& r, thread float& g, thr
     float rg = r - g;
     float by = b - 0.5f * (r + g);
     float opponent_strength = (fabs(rg) + fabs(by)) / (fmax(y_opp, 0.0f) + 1.0e-4f);
-    float midtone_mask = cs_smoothstep(0.05f, 0.24f, y_opp);
-    float hdr_protect = 1.0f - cs_smoothstep(1.6f, 4.0f, y_opp);
+    float midtone_mask = cs_shadow_gate(0.24f, y_opp);
+    float hdr_protect = cs_hdr_protect(1.6f, y_opp);
     float vivid_rolloff = 1.0f - 0.70f * cs_smoothstep(0.70f, 1.80f, opponent_strength);
     float opponent_gain = 1.0f
         + cs_clamp(opponent_contrast, 0.0f, 1.0f) * 0.26f * midtone_mask * hdr_protect * vivid_rolloff;
@@ -150,10 +204,10 @@ kernel void cs_pointwise(
         float amount = cs_clamp(p.color_separation, 0.0f, 1.0f);
         float chroma = sqrt(cbv * cbv + crv * crv);
         float relative_chroma = chroma / (fmax(yy, 0.0f) + 1.0e-4f);
-        float midtone_mask = cs_smoothstep(0.04f, 0.22f, yy);
-        float hdr_protect = 1.0f - cs_smoothstep(1.6f, 4.0f, yy);
+        float midtone_mask = cs_shadow_gate(0.22f, yy);
+        float hdr_protect = cs_hdr_protect(1.6f, yy);
         float vivid_limit = 1.0f - 0.65f * cs_smoothstep(0.30f, 0.90f, relative_chroma);
-        float sep_gain = 1.0f + amount * 0.35f * midtone_mask * hdr_protect * vivid_limit;
+        float sep_gain = 1.0f + amount * CS_SEPARATION_MAX_GAIN * midtone_mask * hdr_protect * vivid_limit;
         cbv *= sep_gain;
         crv *= sep_gain;
     }
@@ -162,14 +216,16 @@ kernel void cs_pointwise(
         float density_value = cs_clamp(p.color_density, -1.0f, 1.0f);
         float chroma = sqrt(cbv * cbv + crv * crv);
         float relative_chroma = chroma / (fmax(yy, 0.0f) + 1.0e-4f);
-        float midtone_mask = cs_smoothstep(0.06f, 0.24f, yy) * (1.0f - cs_smoothstep(1.4f, 3.2f, yy));
+        float midtone_mask = cs_shadow_gate(0.24f, yy) * cs_hdr_protect(1.4f, yy);
         float neutral_gate = cs_smoothstep(0.025f, 0.18f, relative_chroma);
         float density_gain = 1.0f;
         if (density_value > 0.0f) {
             float vivid_rolloff = 1.0f - 0.85f * cs_smoothstep(0.45f, 1.05f, relative_chroma);
             float density_amount = density_value * midtone_mask * neutral_gate * vivid_rolloff;
-            float target_chroma = chroma + 0.10f * tanh(chroma / 0.10f);
-            density_gain = 1.0f + density_amount * ((target_chroma / (chroma + 1.0e-6f)) - 1.0f);
+            // 相対彩度で上乗せ量を決める(絶対彩度だと暗い画素ほど倍率が大きくなり露出で色が変わる)。
+// 輝度≒0 で相対彩度が巨大になると fast-math の tanh が inf/inf=NaN になるため引数を制限する
+            float target_rc = relative_chroma + CS_DENSITY_RELATIVE_CHROMA * tanh(min(relative_chroma / CS_DENSITY_RELATIVE_CHROMA, 20.0f));
+            density_gain = 1.0f + density_amount * ((target_rc / (relative_chroma + 1.0e-6f)) - 1.0f);
         } else {
             float vivid_rolloff = 1.0f - 0.35f * cs_smoothstep(0.70f, 1.60f, relative_chroma);
             float density_amount = (-density_value) * midtone_mask * neutral_gate * vivid_rolloff;
@@ -190,6 +246,7 @@ kernel void cs_pointwise(
         opponent_contrast_pixel(r, g, b, p.opponent_contrast);
     }
 
+    cs_gamut_soft(r, g, b, src_r, src_g, src_b);
     float lower_r = src_r < 0.0f ? src_r : 0.0f;
     float lower_g = src_g < 0.0f ? src_g : 0.0f;
     float lower_b = src_b < 0.0f ? src_b : 0.0f;
@@ -262,8 +319,8 @@ kernel void cs_clarity_weight(
     float crv = cr[gid];
     float chroma = sqrt(cbv * cbv + crv * crv);
     float relative_chroma = chroma / (fmax(yy, 0.0f) + 1.0e-4f);
-    float midtone_mask = cs_smoothstep(0.035f, 0.18f, yy);
-    float hdr_protect = 1.0f - cs_smoothstep(1.6f, 4.0f, yy);
+    float midtone_mask = cs_shadow_gate(0.18f, yy);
+    float hdr_protect = cs_hdr_protect(1.6f, yy);
     float neutral_gate = cs_smoothstep(0.015f, 0.10f, relative_chroma);
     float vivid_limit = 1.0f - 0.45f * cs_smoothstep(0.80f, 1.80f, relative_chroma);
     weight[gid] = midtone_mask * hdr_protect * neutral_gate * vivid_limit;
@@ -345,10 +402,10 @@ kernel void cs_sep_density(
         float amount = cs_clamp(p.color_separation, 0.0f, 1.0f);
         float chroma = sqrt(cbv * cbv + crv * crv);
         float relative_chroma = chroma / (fmax(yy, 0.0f) + 1.0e-4f);
-        float midtone_mask = cs_smoothstep(0.04f, 0.22f, yy);
-        float hdr_protect = 1.0f - cs_smoothstep(1.6f, 4.0f, yy);
+        float midtone_mask = cs_shadow_gate(0.22f, yy);
+        float hdr_protect = cs_hdr_protect(1.6f, yy);
         float vivid_limit = 1.0f - 0.65f * cs_smoothstep(0.30f, 0.90f, relative_chroma);
-        float sep_gain = 1.0f + amount * 0.35f * midtone_mask * hdr_protect * vivid_limit;
+        float sep_gain = 1.0f + amount * CS_SEPARATION_MAX_GAIN * midtone_mask * hdr_protect * vivid_limit;
         cbv *= sep_gain;
         crv *= sep_gain;
     }
@@ -357,14 +414,15 @@ kernel void cs_sep_density(
         float density_value = cs_clamp(p.color_density, -1.0f, 1.0f);
         float chroma = sqrt(cbv * cbv + crv * crv);
         float relative_chroma = chroma / (fmax(yy, 0.0f) + 1.0e-4f);
-        float midtone_mask = cs_smoothstep(0.06f, 0.24f, yy) * (1.0f - cs_smoothstep(1.4f, 3.2f, yy));
+        float midtone_mask = cs_shadow_gate(0.24f, yy) * cs_hdr_protect(1.4f, yy);
         float neutral_gate = cs_smoothstep(0.025f, 0.18f, relative_chroma);
         float density_gain = 1.0f;
         if (density_value > 0.0f) {
             float vivid_rolloff = 1.0f - 0.85f * cs_smoothstep(0.45f, 1.05f, relative_chroma);
             float density_amount = density_value * midtone_mask * neutral_gate * vivid_rolloff;
-            float target_chroma = chroma + 0.10f * tanh(chroma / 0.10f);
-            density_gain = 1.0f + density_amount * ((target_chroma / (chroma + 1.0e-6f)) - 1.0f);
+            // 相対彩度で上乗せ量を決める(絶対彩度だと暗い画素ほど倍率が大きくなり露出で色が変わる)
+            float target_rc = relative_chroma + CS_DENSITY_RELATIVE_CHROMA * tanh(min(relative_chroma / CS_DENSITY_RELATIVE_CHROMA, 20.0f));
+            density_gain = 1.0f + density_amount * ((target_rc / (relative_chroma + 1.0e-6f)) - 1.0f);
         } else {
             float vivid_rolloff = 1.0f - 0.35f * cs_smoothstep(0.70f, 1.60f, relative_chroma);
             float density_amount = (-density_value) * midtone_mask * neutral_gate * vivid_rolloff;
@@ -407,6 +465,7 @@ kernel void cs_write_output(
     float src_r = input[base];
     float src_g = input[base + 1];
     float src_b = input[base + 2];
+    cs_gamut_soft(r, g, b, src_r, src_g, src_b);
     float lower_r = src_r < 0.0f ? src_r : 0.0f;
     float lower_g = src_g < 0.0f ? src_g : 0.0f;
     float lower_b = src_b < 0.0f ? src_b : 0.0f;

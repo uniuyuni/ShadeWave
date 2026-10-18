@@ -1675,12 +1675,23 @@ def _apply_hls_adjust_map(hls_img, total_adjust):
             l_factor = 2.0 ** (adj_l * 2.0)
 
             # --- 彩度調整 ---
-            if adj_s > 0.0:
-                 # Vibrance Boost
-                 new_s = hls_img[i, j, 2] + hls_img[i, j, 2] * (1.0 - hls_img[i, j, 2]) * adj_s * 2.0
+            out_l = hls_img[i, j, 1]
+            gain_scale = 1.0
+            if adj_s != 0.0:
+                # OKLab 知覚彩度を色相によらず一定倍率で変える(実輝度・OKLab色相を保持)
+                bo = hlsrgb.boost_saturation_oklab(new_h, hls_img[i, j, 1], hls_img[i, j, 2], adj_s, c > 3)
+                if bo[0]:
+                    new_h = bo[1]
+                    out_l = bo[2]
+                    new_s = bo[3]
+                    gain_scale = bo[4]
+                elif adj_s > 0.0:
+                    new_s = hls_img[i, j, 2]
+                else:
+                    # OKLab で計算できない場合のみ従来の線形式
+                    new_s = hls_img[i, j, 2] * (1.0 + adj_s)
             else:
-                 # Linear Desaturation
-                 new_s = hls_img[i, j, 2] * (1.0 + adj_s)
+                new_s = hls_img[i, j, 2]
 
             # 負の値のクリッピング (過剰な重複によるマイナス防止)
             if new_s < 0.0: new_s = 0.0
@@ -1690,8 +1701,8 @@ def _apply_hls_adjust_map(hls_img, total_adjust):
 
             if c > 3:
                 # gain(=実輝度)に明度調整を適用、L は保持
-                output[i, j, 1] = hls_img[i, j, 1]
-                output[i, j, 3] = hls_img[i, j, 3] * l_factor
+                output[i, j, 1] = out_l
+                output[i, j, 3] = hls_img[i, j, 3] * gain_scale * l_factor
                 for k in range(4, c):
                      output[i, j, k] = hls_img[i, j, k]
             else:

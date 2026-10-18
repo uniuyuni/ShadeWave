@@ -4150,6 +4150,7 @@ class CurvesEffect(Effect):
         return hash((
             self._get_param(param, 'switch_tone_curves'),
             self._point_hash(tonecurve._get_param(param, 'tonecurve')),
+            bool(tonecurve._get_param(param, 'tonecurve_preserve_color')),
             self._point_hash(tonecurve_red._get_param(param, 'tonecurve_red')),
             self._point_hash(tonecurve_green._get_param(param, 'tonecurve_green')),
             self._point_hash(tonecurve_blue._get_param(param, 'tonecurve_blue')),
@@ -4205,6 +4206,7 @@ class TonecurveEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_tone_curves', True, "switch_tone_curves"),
         PointListBinding('tonecurve', None),
+        SwitchBinding('tonecurve_preserve_color', True, "checkbox_tonecurve_preserve_color"),
     )
 
     def make_diff(self, rgb, param, efconfig):
@@ -4214,17 +4216,39 @@ class TonecurveEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = _curve_points_hash(pl)
+            preserve_color = bool(self._get_param(param, 'tonecurve_preserve_color'))
+            param_hash = hash((_curve_points_hash(pl), preserve_color))
             if self.hash != param_hash:
                 self.hash = param_hash
 
                 self.diff = core.calc_point_list_to_lut(pl)
+                self.preserve_color = preserve_color
 
         return self.diff
-    
+
     def apply_diff(self, rgb):
         rgb =  core.type_convert(rgb, np.ndarray)
+        if getattr(self, 'preserve_color', False):
+            return self.apply_luminance_curve(rgb, self.diff)
         return core.apply_lut(rgb, self.diff, overrange="scale")
+
+    @staticmethod
+    def apply_luminance_curve(rgb, lut):
+        """カーブを輝度に適用し、その比率を RGB に掛ける(色相・彩度の比率を保つ)。
+
+        RGB 各チャンネルへ同じカーブを掛けると、カーブの傾きが場所ごとに違うため
+        明るさによって色の比率が変わり、露出を変えるだけで色相・彩度が崩れる。
+        輝度ゲインにすれば露出に対して色が変わらず、HDR(>1)もゲインとして保持される。
+        """
+        rgb = np.asarray(rgb, dtype=np.float32)
+        y = core.cvtColorRGB2Gray(rgb)
+        y_out = np.asarray(core.apply_lut(y, lut, overrange="scale"), dtype=np.float32)
+        eps = np.float32(1e-6)
+        valid = y > eps
+        gain = np.where(valid, y_out / np.where(valid, y, np.float32(1.0)), np.float32(1.0)).astype(np.float32)
+        out = rgb * gain[..., np.newaxis]
+        # 輝度がほぼ0の画素は比率が定義できないので、カーブ出力の無彩色にする(黒の持ち上げ等)
+        return np.where(valid[..., np.newaxis], out, y_out[..., np.newaxis]).astype(np.float32)
 
 class TonecurveRedEffect(Effect):
     param_bindings = (
@@ -4303,6 +4327,12 @@ class TonecurveBlueEffect(Effect):
         return core.apply_lut(rgb_b, self.diff, overrange="scale")
 
 class GradingEffect(Effect):
+    # blend 用の輝度(core.cvtColorRGB2Gray と同じ重み)
+    LUMA_WEIGHTS = np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    # sat=100 でのチャンネル間ゲイン比を約2段(4倍)に抑える(チャンネルが0倍になるのを防ぐ)
+    SAT_SCALE = 0.6
+    # lum=0/100 で ±1EV
+    LUM_EV = 1.0
 
     def __init__(self, numstr, **kwargs):
         super().__init__(**kwargs)
@@ -4338,7 +4368,7 @@ class GradingEffect(Effect):
         gh = self._get_param(param, "grading" + self.numstr + "_hue")
         gl = self._get_param(param, "grading" + self.numstr + "_lum")
         gs = self._get_param(param, "grading" + self.numstr + "_sat")
-        if switch_color_gradings == False or (gh == 0 and gl == 50 and gs == 0):
+        if switch_color_gradings == False or (gl == 50 and gs == 0):
             self.diff = None
             self.hash = None
         else:
@@ -4348,18 +4378,42 @@ class GradingEffect(Effect):
 
                 import colorsys
                 lut = core.calc_point_list_to_lut(pl)
-                rgbs = np.array(colorsys.hls_to_rgb(gh/360.0, gl/100.0, gs/100.0), dtype=np.float32)
-                self.diff = (lut, rgbs)
+                # Lightroomのカラーホイールと同じ構造: hue/satがホイール上の色の方向と強さ、
+                # lumはホイールの下にある独立した明度スライダー。
+                # 色ずらしは「対数空間での加算」= リニアRGBへのゲイン乗算として扱う。
+                # リニアで固定量を加算すると暗部で元の色を上回って色相反転・負値になり、
+                # 露出を変えるだけで色が変わってしまうため。ゲインなら露出に対して不変で
+                # 常に正になる。tint は輝度で正規化し、灰色に掛けても明るさが変わらないようにする。
+                tint_rgb = np.array(
+                    colorsys.hls_to_rgb(gh / 360.0, 0.5, (gs / 100.0) * self.SAT_SCALE),
+                    dtype=np.float32,
+                )
+                tint_rgb = tint_rgb / np.float32(np.dot(self.LUMA_WEIGHTS, tint_rgb))
+                log_color_gain = np.log(tint_rgb).astype(np.float32)
+                log_lum_gain = np.float32((gl - 50) / 50.0 * self.LUM_EV * np.log(2.0))
+                self.diff = (lut, log_color_gain, log_lum_gain)
 
         return self.diff
-    
-    def apply_diff(self, rgb):
-        lut, rgbs = self.diff
+
+    def compute_log_gains(self, rgb):
+        """この枠の色ゲイン(対数, HxWx3)と明度ゲイン(対数, HxWx1)を、曲線で選んだ輝度域の重みを掛けて返す。"""
+        lut, log_color_gain, log_lum_gain = self.diff
         rgb = core.type_convert(rgb, np.ndarray)
         gray = core.cvtColorRGB2Gray(rgb)
-        blend = core.apply_lut(gray, lut)
-        blend = np.array(blend)
-        return core.apply_mask(rgb, blend, rgb * rgbs)
+        blend = np.clip(np.asarray(core.apply_lut(gray, lut), dtype=np.float32), 0.0, 1.0)[..., np.newaxis]
+        return blend * log_color_gain, blend * log_lum_gain
+
+    @classmethod
+    def apply_log_gains(cls, rgb, log_color, log_lum):
+        """対数空間で合算したゲインを適用する。色ゲインは画素ごとに輝度を元へ戻し、明度だけを lum で動かす。"""
+        rgb = np.asarray(rgb, dtype=np.float32)
+        tinted = rgb * np.exp(log_color)
+        w = cls.LUMA_WEIGHTS
+        y_src = rgb[..., 0] * w[0] + rgb[..., 1] * w[1] + rgb[..., 2] * w[2]
+        y_dst = tinted[..., 0] * w[0] + tinted[..., 1] * w[1] + tinted[..., 2] * w[2]
+        valid = (y_src > 1e-8) & (y_dst > 1e-8)
+        ratio = np.where(valid, y_src / np.where(valid, y_dst, 1.0), 1.0).astype(np.float32)
+        return (tinted * ratio[..., np.newaxis] * np.exp(log_lum)).astype(np.float32)
 
 class VSandSaturationEffect(Effect):
     param_bindings = (

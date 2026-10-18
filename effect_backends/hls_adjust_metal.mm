@@ -204,6 +204,183 @@ kernel void hw_gauss_v_accumulate(
     total_adjust[base + 2] += sum * p.adj_s;
 }
 
+// --- 彩度プラス調整 (OKLab 知覚彩度を色相によらず一定倍率で増やす) ---
+// cores/hlsrgb.py::boost_saturation_oklab の完全移植。
+constant float HW_KR = 0.2126f;
+constant float HW_KG = 0.7152f;
+constant float HW_KB = 0.0722f;
+constant float HW_KNEE = 0.95f;
+constant float HW_CEIL = 1.5f;
+
+inline float hw_cbrt_signed(float x) {
+    return x < 0.0f ? -pow(-x, 1.0f / 3.0f) : pow(x, 1.0f / 3.0f);
+}
+
+inline float hw_gamut_c_max(float h_deg, float L) {
+    float h_rad = h_deg * M_PI_F / 180.0f;
+    float kb = cos(h_rad);
+    float kr = sin(h_rad);
+    float kg = -(HW_KR / HW_KG) * kr - (HW_KB / HW_KG) * kb;
+    float c_max = 1.0e30f;
+    float lim;
+    if (kr > 1e-6f) { lim = (HW_CEIL - L) / kr; if (lim < c_max) c_max = lim; }
+    else if (kr < -1e-6f) { lim = -L / kr; if (lim < c_max) c_max = lim; }
+    if (kb > 1e-6f) { lim = (HW_CEIL - L) / kb; if (lim < c_max) c_max = lim; }
+    else if (kb < -1e-6f) { lim = -L / kb; if (lim < c_max) c_max = lim; }
+    if (kg > 1e-6f) { lim = (HW_CEIL - L) / kg; if (lim < c_max) c_max = lim; }
+    else if (kg < -1e-6f) { lim = -L / kg; if (lim < c_max) c_max = lim; }
+    if (c_max < 0.0f) c_max = 0.0f;
+    return c_max;
+}
+
+// 戻り値: valid。out = (H_o, L_o, C_lin_o, mx)
+inline bool hw_boost_eval(float l_, float m_, float s_, float dl0, float dm0, float ds0,
+                          float Cb, float Cr, float m, float L, bool has_gain, thread float4& out) {
+    // 低彩度での桁落ちを避けるため元色からの差分で計算する (numba 版 _boost_eval と同一)
+    float k = m - 1.0f;
+    float dl = k * dl0;
+    float dm = k * dm0;
+    float ds = k * ds0;
+    float d3l = dl * (3.0f * l_ * l_ + 3.0f * l_ * dl + dl * dl);
+    float d3m = dm * (3.0f * m_ * m_ + 3.0f * m_ * dm + dm * dm);
+    float d3s = ds * (3.0f * s_ * s_ + 3.0f * s_ * ds + ds * ds);
+    float dr = 4.0767416621f * d3l - 3.3077115913f * d3m + 0.2309699292f * d3s;
+    float dg = -1.2684380046f * d3l + 2.6097574011f * d3m - 0.3413193761f * d3s;
+    float db = -0.0041960863f * d3l - 0.7034186147f * d3m + 1.7076147010f * d3s;
+    float Yd = HW_KR * dr + HW_KG * dg + HW_KB * db;
+    float Yn = L + Yd;
+    out = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (Yn <= 1e-12f) return false;
+    // 色差の増分 (d? - Yd) は係数側で先に引いておく(低彩度での桁落ち回避)
+    float dCr = 4.1175162031f * d3l + (-4.4202037763f) * d3m + (0.3026875586f) * d3s;
+    float dCg = (-1.2276634636f) * d3l + (1.4972652161f) * d3m + (-0.2696017467f) * d3s;
+    float dCb = (0.0365784547f) * d3l + (-1.8159107997f) * d3m + (1.7793323304f) * d3s;
+    float Cg = -(HW_KR / HW_KG) * Cr - (HW_KB / HW_KG) * Cb;
+    float sc = L / Yn;
+    float Cr_s = sc * (Cr + dCr);
+    float Cb_s = sc * (Cb + dCb);
+    float Cg_s = sc * (Cg + dCg);
+    float mx = 1.0f;
+    float L_o = L;
+    float Cb_o = Cb_s;
+    float Cr_o = Cr_s;
+    if (has_gain) {
+        mx = L + max(Cr_s, max(Cg_s, Cb_s));
+        if (mx <= 1e-12f) return false;
+        Cb_o = Cb_s / mx;
+        Cr_o = Cr_s / mx;
+        L_o = L / mx;
+    }
+    float C_lin = sqrt(Cb_o * Cb_o + Cr_o * Cr_o);
+    float H_o = atan2(Cr_o, Cb_o) * 180.0f / M_PI_F;
+    if (H_o < 0.0f) H_o += 360.0f;
+    if (H_o >= 360.0f) H_o -= 360.0f;
+    out = float4(H_o, L_o, C_lin, mx);
+    return C_lin <= HW_KNEE * hw_gamut_c_max(H_o, L_o);
+}
+
+// 灰色(輝度 L)の立方根からの差分で a,b を求める (numba 版 _oklab_ab と同一)
+inline void hw_oklab_ab(float L, float Cr, float Cg, float Cb,
+                        thread float& l_, thread float& m_, thread float& s_,
+                        thread float& aa, thread float& bb) {
+    float xl = 0.4122214708f * Cr + 0.5363325363f * Cg + 0.0514459929f * Cb;
+    float xm = 0.2119034982f * Cr + 0.6806995451f * Cg + 0.1073969566f * Cb;
+    float xs = 0.0883024619f * Cr + 0.2817188376f * Cg + 0.6299787005f * Cb;
+    float cg = hw_cbrt_signed(L);
+    l_ = hw_cbrt_signed(L + xl);
+    m_ = hw_cbrt_signed(L + xm);
+    s_ = hw_cbrt_signed(L + xs);
+    float dl = xl / (l_ * l_ + l_ * cg + cg * cg);
+    float dm = xm / (m_ * m_ + m_ * cg + cg * cg);
+    float ds = xs / (s_ * s_ + s_ * cg + cg * cg);
+    aa = 1.9779984951f * dl - 2.4285922050f * dm + 0.4505937099f * ds;
+    bb = 0.0259040371f * dl + 0.7827717662f * dm - 0.8086757660f * ds;
+}
+
+// 戻り値 changed。res = (H_o, L_o, C_norm_o, gain_scale)
+inline bool hw_boost_saturation(float new_h, float L, float C_norm, float adj_s, bool has_gain, thread float4& res) {
+    res = float4(new_h, L, C_norm, 1.0f);
+    float C_lin = C_norm * 1.5f;
+    if (C_lin < 1e-6f || L <= 1e-8f) return false;
+
+    float h_rad = new_h * M_PI_F / 180.0f;
+    float Cb = C_lin * cos(h_rad);
+    float Cr = C_lin * sin(h_rad);
+    float r = L + Cr;
+    float b = L + Cb;
+    float Cg0 = -(HW_KR / HW_KG) * Cr - (HW_KB / HW_KG) * Cb;
+    float g = L + Cg0;
+    if (adj_s < 0.0f) {
+        float mneg = max(1.0f + adj_s, 0.0f);
+        if (mneg <= 0.0f) {
+            // 同じ実輝度の厳密な無彩色
+            res = has_gain ? float4(new_h, 1.0f, 0.0f, L) : float4(new_h, L, 0.0f, 1.0f);
+            return true;
+        }
+        float nl, nm, ns, na, nb;
+        hw_oklab_ab(L, Cr, Cg0, Cb, nl, nm, ns, na, nb);
+        float ndl = 0.3963377774f * na + 0.2158037573f * nb;
+        float ndm = -0.1055613458f * na - 0.0638541728f * nb;
+        float nds = -0.0894841775f * na - 1.2914855480f * nb;
+        float4 e;
+        hw_boost_eval(nl, nm, ns, ndl, ndm, nds, Cb, Cr, mneg, L, has_gain, e);
+        // 計算不能時は hw_boost_eval が L_o=0 を返す
+        if (!(e.y > 0.0f)) return false;
+        res = float4(e.x, e.y, min(1.0f, e.z / 1.5f), e.w);
+        return true;
+    }
+    float mxv = max(r, max(g, b));
+    float mnv = min(r, min(g, b));
+    float s_rel;
+    if (mxv <= 1e-8f) {
+        s_rel = 0.0f;
+    } else {
+        s_rel = (mxv - mnv) / mxv;
+        s_rel = clamp(s_rel, 0.0f, 1.0f);
+    }
+    float m_t = 1.0f + 2.0f * adj_s * (1.0f - s_rel);
+    if (m_t <= 1.0f + 1e-6f) return false;
+
+    float l_, m_, s_, aa, bb;
+    hw_oklab_ab(L, Cr, Cg0, Cb, l_, m_, s_, aa, bb);
+    float dl0 = 0.3963377774f * aa + 0.2158037573f * bb;
+    float dm0 = -0.1055613458f * aa - 0.0638541728f * bb;
+    float ds0 = -0.0894841775f * aa - 1.2914855480f * bb;
+
+    float4 tmp;
+    if (!hw_boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, 1.0f, L, has_gain, tmp)) return false;
+
+    float lo = 1.0f;
+    float hi = 1.0f + (m_t - 1.0f) * 20.0f;
+    float m_max;
+    if (hw_boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, hi, L, has_gain, tmp)) {
+        m_max = hi;
+    } else {
+        for (int it = 0; it < 24; ++it) {
+            float mid = 0.5f * (lo + hi);
+            if (hw_boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, mid, L, has_gain, tmp)) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        m_max = lo;
+    }
+    if (m_max - 1.0f < 1e-6f) return false;
+    float x = (m_t - 1.0f) / (m_max - 1.0f);
+    if (x > 0.95f) {
+        float t = (x - 0.95f) / 0.05f;
+        x = 0.95f + 0.05f * t / (1.0f + t);
+    }
+    float m = 1.0f + x * (m_max - 1.0f);
+
+    float4 e;
+    if (!hw_boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, m, L, has_gain, e)) return false;
+    float c_o = min(1.0f, e.z / 1.5f);
+    res = float4(e.x, e.y, c_o, e.w);
+    return true;
+}
+
 // _apply_hls_adjust_map の完全移植。
 kernel void hw_apply(
     const device float* hls_img [[buffer(0)]],
@@ -236,12 +413,24 @@ kernel void hw_apply(
     // --- 彩度調整 ---
     float sv = hls_img[base + 2];
     float new_s;
-    if (adj_s > 0.0f) {
-        // Vibrance Boost
-        new_s = sv + sv * (1.0f - sv) * adj_s * 2.0f;
+    float out_l = hls_img[base + 1];
+    float gain_scale = 1.0f;
+    if (adj_s != 0.0f) {
+        // OKLab 知覚彩度を色相によらず一定倍率で変える
+        float4 bo;
+        if (hw_boost_saturation(new_h, out_l, sv, adj_s, p.channels > 3, bo)) {
+            new_h = bo.x;
+            out_l = bo.y;
+            new_s = bo.z;
+            gain_scale = bo.w;
+        } else if (adj_s > 0.0f) {
+            new_s = sv;
+        } else {
+            // OKLab で計算できない場合のみ従来の線形式
+            new_s = sv * (1.0f + adj_s);
+        }
     } else {
-        // Linear Desaturation
-        new_s = sv * (1.0f + adj_s);
+        new_s = sv;
     }
     if (new_s < 0.0f) {
         new_s = 0.0f;
@@ -252,8 +441,8 @@ kernel void hw_apply(
 
     if (p.channels > 3) {
         // gain(=実輝度)に明度調整を適用、L は保持
-        output[base + 1] = hls_img[base + 1];
-        output[base + 3] = hls_img[base + 3] * l_factor;
+        output[base + 1] = out_l;
+        output[base + 3] = hls_img[base + 3] * gain_scale * l_factor;
         for (int k = 4; k < p.channels; ++k) {
             output[base + k] = hls_img[base + k];
         }

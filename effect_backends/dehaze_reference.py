@@ -130,16 +130,44 @@ def _kernel_fog_apply_2d(img, transmission_map):
     return res
 
 
-def _protect_dehaze_shadows(img, dehazed, strength):
+# 暗部保護のしきい値は大気光 A の輝度に対する比率で決める。A は画像から推定するので
+# 露出に比例し、y / Y(A) は露出に依存しない。これでかすみ除去全体が露出に対して比例する
+# (絶対値のしきい値だと、露出を変えるだけで効き方=色が変わってしまう)。
+DEHAZE_SHADOW_START_REL = 0.01
+DEHAZE_SHADOW_END_REL = 0.20
+DEHAZE_SHADOW_END_REL_STRENGTH = 0.40
+
+
+def _luma(rgb):
+    return 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+
+
+def _protect_dehaze_shadows(img, dehazed, strength, A):
     img_f32 = np.asarray(img, dtype=np.float32)
     dehazed_f32 = np.asarray(dehazed, dtype=np.float32)
     if strength <= 0:
         return dehazed_f32
 
     y = _cvt_color_rgb_to_gray(np.maximum(img_f32, 0.0))
-    shadow_end = np.float32(0.10 + 0.20 * np.clip(float(strength), 0.0, 1.0))
-    amount = _smoothstep(np.float32(0.005), shadow_end, y).astype(np.float32, copy=False)
+    y_a = max(float(_luma(np.maximum(np.asarray(A, dtype=np.float32), 0.0))), 1.0e-8)
+    y_rel = (y / np.float32(y_a)).astype(np.float32, copy=False)
+    shadow_end = np.float32(DEHAZE_SHADOW_END_REL + DEHAZE_SHADOW_END_REL_STRENGTH * np.clip(float(strength), 0.0, 1.0))
+    amount = _smoothstep(np.float32(DEHAZE_SHADOW_START_REL), shadow_end, y_rel).astype(np.float32, copy=False)
     return (img_f32 + (dehazed_f32 - img_f32) * amount[..., np.newaxis]).astype(np.float32, copy=False)
+
+
+def _desaturate_negatives(rgb):
+    """負のチャンネルを、輝度を保ったまま彩度を下げて 0 に収める(チャンネル単位クリップは色相がずれる)。"""
+    rgb = np.asarray(rgb, dtype=np.float32)
+    mn = rgb.min(axis=-1)
+    neg = mn < 0.0
+    if not np.any(neg):
+        return rgb
+    y = _luma(rgb)
+    scale = np.where(neg & (y > 0.0), y / np.where(neg, y - mn, 1.0), 1.0).astype(np.float32)
+    out = y[..., np.newaxis] + (rgb - y[..., np.newaxis]) * scale[..., np.newaxis]
+    out = np.where((neg & (y <= 0.0))[..., np.newaxis], 0.0, out)
+    return np.maximum(out, 0.0).astype(np.float32, copy=False)
 
 
 def dehaze_image(img, strength=0.5):
@@ -164,10 +192,10 @@ def dehaze_image(img, strength=0.5):
 
         # 霞補正された画像の計算（大気散乱モデル）
         result = _kernel_dehaze_apply(img_f32, A, transmission)
-        result = _protect_dehaze_shadows(img_f32, result, strength)
+        result = _protect_dehaze_shadows(img_f32, result, strength, A)
         # (img - A)/t + A は A より暗い画素で負値を生む。線形 RGB の負値は後段の
-        # ガンマ/色空間変換を壊すためクランプする（ハイライト保持のため上限は設けない）。
-        result = np.maximum(result, np.float32(0.0))
+        # ガンマ/色空間変換を壊すため 0 に収める（ハイライト保持のため上限は設けない）。
+        result = _desaturate_negatives(result)
 
     else:
         # ===== ヘイズ追加処理（霞を増やす）=====

@@ -1730,6 +1730,28 @@
                                     on_active: root.apply_effects_lv(2, 'curves')
                                     on_release: root.end_history_effect_ctrl(2, 'curves')
 
+                                AnchorLayout:
+                                    anchor_x: 'right'
+                                    anchor_y: 'center'
+                                    size_hint_y: None
+                                    ref_height: 24
+
+                                    GridLayout:
+                                        size_hint: None, None
+                                        ref_width: 128
+                                        ref_height: 20
+                                        cols: 2
+                                        ref_layout_spacing: 2
+                                        ParamLabel:
+                                            text: "Preserve Color"
+                                            ref_width: 104
+                                        ParamCheckBox:
+                                            id: checkbox_tonecurve_preserve_color
+                                            active: True
+                                            on_press: root.begin_history_effect_ctrl(2, 'curves', 'tonecurve')
+                                            on_active: root.apply_effects_lv(2, 'curves')
+                                            on_release: root.end_history_effect_ctrl(2, 'curves', 'tonecurve')
+
                                 CurveTabbedPanel:
                                     default_tab: tab_all
                                     

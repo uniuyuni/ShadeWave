@@ -1842,13 +1842,24 @@ def pipeline_curve(rgb, effects, param, efconfig):
         rgb2 = ensure_output()
         rgb2[..., 2:3] = effects['tonecurve_blue'].apply_diff(rgb2[..., 2:3])
     
-    # グレーディング
-    diff = effects['grading1'].make_diff(rgb, param, efconfig)
-    if diff is not None:
-        rgb2 = effects['grading1'].apply_diff(ensure_output())
-    diff = effects['grading2'].make_diff(rgb, param, efconfig)
-    if diff is not None:
-        rgb2 = effects['grading2'].apply_diff(ensure_output())
+    # グレーディング(Lightroom方式: 色ずらし量を加算合成する)
+    # grading1/grading2は独立した曲線で選ぶ輝度域が重なり得るため、片方の結果に
+    # もう片方を上書きで適用(逐次適用)すると、順序に結果が依存したり、片方が
+    # 変えた輝度を基準に次の曲線が選択域を誤判定したりする。そこで両者のゲインを
+    # 同じ基準画像(ここまでの合成結果)から計算し、対数空間で加算してから一度に
+    # 適用して順序に依存しないようにする(リニアでの加算は暗部で色相反転するため)。
+    diff1 = effects['grading1'].make_diff(rgb, param, efconfig)
+    diff2 = effects['grading2'].make_diff(rgb, param, efconfig)
+    if diff1 is not None or diff2 is not None:
+        base = ensure_output()
+        log_color = np.float32(0.0)
+        log_lum = np.float32(0.0)
+        for name, d in (('grading1', diff1), ('grading2', diff2)):
+            if d is not None:
+                c, l = effects[name].compute_log_gains(base)
+                log_color = log_color + c
+                log_lum = log_lum + l
+        rgb2 = effects['grading1'].apply_log_gains(base, log_color, log_lum)
 
     return rgb2
 

@@ -195,6 +195,234 @@ def rgb_to_hlc_gain(rgb):
     
     return hlcg
 
+@njit(fastmath=True)
+def _gamut_c_max_cs(cosH, sinH, L):
+    """色相(cosH, sinH)・輝度 L で正規化RGBが[0, GAMUT_NORM_CEILING]に収まる最大Chroma(線形C)"""
+    kr = sinH
+    kb = cosH
+    kg = -(KR / KG) * sinH - (KB / KG) * cosH
+    C_max = 1.0e30
+    if kr > 1e-6:
+        lim = (GAMUT_NORM_CEILING - L) / kr
+        if lim < C_max: C_max = lim
+    elif kr < -1e-6:
+        lim = -L / kr
+        if lim < C_max: C_max = lim
+    if kb > 1e-6:
+        lim = (GAMUT_NORM_CEILING - L) / kb
+        if lim < C_max: C_max = lim
+    elif kb < -1e-6:
+        lim = -L / kb
+        if lim < C_max: C_max = lim
+    if kg > 1e-6:
+        lim = (GAMUT_NORM_CEILING - L) / kg
+        if lim < C_max: C_max = lim
+    elif kg < -1e-6:
+        lim = -L / kg
+        if lim < C_max: C_max = lim
+    if C_max < 0.0:
+        C_max = 0.0
+    return C_max
+
+
+@njit(fastmath=True)
+def _gamut_c_max(H_deg, L):
+    """色相(度)・輝度 L での最大Chroma(線形C)。hlc_gain_to_rgb と同一の算出"""
+    H_rad = H_deg * np.pi / 180.0
+    return _gamut_c_max_cs(np.cos(H_rad), np.sin(H_rad), L)
+
+
+@njit(fastmath=True)
+def _cbrt_signed(x):
+    """符号を保つ立方根"""
+    if x < 0.0:
+        return -((-x) ** (1.0 / 3.0))
+    return x ** (1.0 / 3.0)
+
+
+@njit(fastmath=True)
+def _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, m, L, has_gain):
+    """OKLab の a,b を m 倍し、Rec.709 輝度を L に揃えて HLC へ戻す。
+
+    低彩度での桁落ち(色相の誤差増幅)を避けるため、元の正規化RGB(L, Cb, Cr)からの
+    「差分」だけを立方根空間の差分から求める(m=1 で厳密に元の色に一致する)。
+      l_,m_,s_ : 元色の LMS 立方根、d*0 : a,b を 1 倍したときの LMS' 立方根の増分
+      Cb, Cr   : 元色の正規化色差(rgb_n - L)
+    戻り値: (valid, H_o, L_o, C_lin_o, mx)
+      has_gain: True なら max で再正規化(L_o=L/mx, gain は mx 倍)、False なら再正規化しない。
+    valid は C_lin_o が GAMUT_SOFTCLIP_KNEE * C_max(H_o, L_o) 以下であること。
+    """
+    k = m - 1.0
+    dl = k * dl0
+    dm = k * dm0
+    ds = k * ds0
+    d3l = dl * (3.0 * l_ * l_ + 3.0 * l_ * dl + dl * dl)
+    d3m = dm * (3.0 * m_ * m_ + 3.0 * m_ * dm + dm * dm)
+    d3s = ds * (3.0 * s_ * s_ + 3.0 * s_ * ds + ds * ds)
+    dr = 4.0767416621 * d3l - 3.3077115913 * d3m + 0.2309699292 * d3s
+    dg = -1.2684380046 * d3l + 2.6097574011 * d3m - 0.3413193761 * d3s
+    db = -0.0041960863 * d3l - 0.7034186147 * d3m + 1.7076147010 * d3s
+    Yd = KR * dr + KG * dg + KB * db
+    Yn = L + Yd
+    if Yn <= 1e-12:
+        return False, 0.0, 0.0, 0.0, 1.0
+    # 色差の増分 (d? - Yd) は係数側で先に引いておく(低彩度での桁落ち回避)
+    dCr = 4.1175162031 * d3l + (-4.4202037763) * d3m + (0.3026875586) * d3s
+    dCg = (-1.2276634636) * d3l + (1.4972652161) * d3m + (-0.2696017467) * d3s
+    dCb = (0.0365784547) * d3l + (-1.8159107997) * d3m + (1.7793323304) * d3s
+    Cg = -(KR / KG) * Cr - (KB / KG) * Cb
+    sc = L / Yn
+    Cr_s = sc * (Cr + dCr)
+    Cb_s = sc * (Cb + dCb)
+    Cg_s = sc * (Cg + dCg)
+    mx = 1.0
+    L_o = L
+    Cb_o = Cb_s
+    Cr_o = Cr_s
+    if has_gain:
+        mx = L + max(Cr_s, max(Cg_s, Cb_s))
+        if mx <= 1e-12:
+            return False, 0.0, 0.0, 0.0, 1.0
+        Cb_o = Cb_s / mx
+        Cr_o = Cr_s / mx
+        L_o = L / mx
+    C_lin = np.sqrt(Cb_o * Cb_o + Cr_o * Cr_o)
+    H_o = np.arctan2(Cr_o, Cb_o) * 180.0 / np.pi
+    if H_o < 0.0:
+        H_o += 360.0
+    if H_o >= 360.0:
+        H_o -= 360.0
+    valid = C_lin <= GAMUT_SOFTCLIP_KNEE * _gamut_c_max(H_o, L_o)
+    return valid, H_o, L_o, C_lin, mx
+
+
+@njit(fastmath=True)
+def _oklab_ab(L, Cr, Cg, Cb):
+    """正規化RGB(L+Cr, L+Cg, L+Cb) の OKLab (LMS立方根 l_,m_,s_ と a,b)。
+
+    低彩度での桁落ちを避けるため、灰色(輝度 L)の立方根からの差分で a,b を求める。
+    """
+    xl = 0.4122214708 * Cr + 0.5363325363 * Cg + 0.0514459929 * Cb
+    xm = 0.2119034982 * Cr + 0.6806995451 * Cg + 0.1073969566 * Cb
+    xs = 0.0883024619 * Cr + 0.2817188376 * Cg + 0.6299787005 * Cb
+    cg = _cbrt_signed(L)
+    l_ = _cbrt_signed(L + xl)
+    m_ = _cbrt_signed(L + xm)
+    s_ = _cbrt_signed(L + xs)
+    dl = xl / (l_ * l_ + l_ * cg + cg * cg)
+    dm = xm / (m_ * m_ + m_ * cg + cg * cg)
+    ds = xs / (s_ * s_ + s_ * cg + cg * cg)
+    aa = 1.9779984951 * dl - 2.4285922050 * dm + 0.4505937099 * ds
+    bb = 0.0259040371 * dl + 0.7827717662 * dm - 0.8086757660 * ds
+    return l_, m_, s_, aa, bb
+
+
+@njit(fastmath=True)
+def boost_saturation_oklab(new_h, L, C_norm, adj_s, has_gain):
+    """彩度調整: OKLab の知覚彩度を色相によらず一定倍率で変える。
+
+    adj_s < 0 (彩度マイナス): 倍率 m = 1 + adj_s (0..1)。gamut 判定・圧縮は行わない。
+      m=0 は同じ実輝度の厳密な無彩色。OKLab で計算できないときは changed=False
+      (呼び出し側が従来の線形式 C*(1+adj_s) にフォールバックする)。
+
+    倍率は 1 + 2*adj_s*(1 - s_rel)(s_rel はHSV式の gamut 相対彩度)。
+    色相(OKLab)・実輝度を保ち、gamut(soft-clip 膝)を超えない範囲で圧縮して適用する。
+    戻り値: (changed, H_o, L_o, C_norm_o, gain_scale)  changed=False なら入力のまま
+    """
+    C_lin = C_norm * 1.5
+    if C_lin < 1e-6 or L <= 1e-8:
+        return False, new_h, L, C_norm, 1.0
+
+    # 正規化線形RGBを復元(soft clip なし)
+    h_rad = new_h * np.pi / 180.0
+    Cb = C_lin * np.cos(h_rad)
+    Cr = C_lin * np.sin(h_rad)
+    r = L + Cr
+    b = L + Cb
+    Cg0 = -(KR / KG) * Cr - (KB / KG) * Cb
+    g = L + Cg0
+    if adj_s < 0.0:
+        mneg = 1.0 + adj_s
+        if mneg < 0.0:
+            mneg = 0.0
+        if mneg <= 0.0:
+            # 同じ実輝度の厳密な無彩色(正規化では L_o=1, gain *= L)
+            if has_gain:
+                return True, new_h, 1.0, 0.0, L
+            return True, new_h, L, 0.0, 1.0
+        ab = _oklab_ab(L, Cr, Cg0, Cb)
+        l_ = ab[0]
+        m_ = ab[1]
+        s_ = ab[2]
+        aa = ab[3]
+        bb = ab[4]
+        dl0 = 0.3963377774 * aa + 0.2158037573 * bb
+        dm0 = -0.1055613458 * aa - 0.0638541728 * bb
+        ds0 = -0.0894841775 * aa - 1.2914855480 * bb
+        res = _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, mneg, L, has_gain)
+        # 計算不能時は _boost_eval が L_o=0 を返す
+        if res[2] <= 0.0:
+            return False, new_h, L, C_norm, 1.0
+        c_o = res[3] / 1.5
+        if c_o > 1.0: c_o = 1.0
+        return True, res[1], res[2], c_o, res[4]
+    mxv = max(r, max(g, b))
+    mnv = min(r, min(g, b))
+    if mxv <= 1e-8:
+        s_rel = 0.0
+    else:
+        s_rel = (mxv - mnv) / mxv
+        if s_rel < 0.0: s_rel = 0.0
+        if s_rel > 1.0: s_rel = 1.0
+    m_t = 1.0 + 2.0 * adj_s * (1.0 - s_rel)
+    if m_t <= 1.0 + 1e-6:
+        return False, new_h, L, C_norm, 1.0
+
+    # OKLab へ
+    ab = _oklab_ab(L, Cr, Cg0, Cb)
+    l_ = ab[0]
+    m_ = ab[1]
+    s_ = ab[2]
+    aa = ab[3]
+    bb = ab[4]
+    dl0 = 0.3963377774 * aa + 0.2158037573 * bb
+    dm0 = -0.1055613458 * aa - 0.0638541728 * bb
+    ds0 = -0.0894841775 * aa - 1.2914855480 * bb
+
+    v1 = _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, 1.0, L, has_gain)
+    if not v1[0]:
+        return False, new_h, L, C_norm, 1.0
+
+    lo = 1.0
+    hi = 1.0 + (m_t - 1.0) * 20.0
+    vh = _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, hi, L, has_gain)
+    if vh[0]:
+        m_max = hi
+    else:
+        for _ in range(24):
+            mid = 0.5 * (lo + hi)
+            vm = _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, mid, L, has_gain)
+            if vm[0]:
+                lo = mid
+            else:
+                hi = mid
+        m_max = lo
+    if m_max - 1.0 < 1e-6:
+        return False, new_h, L, C_norm, 1.0
+    x = (m_t - 1.0) / (m_max - 1.0)
+    if x > 0.95:
+        t = (x - 0.95) / 0.05
+        x = 0.95 + 0.05 * t / (1.0 + t)
+    m = 1.0 + x * (m_max - 1.0)
+
+    res = _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, m, L, has_gain)
+    if not res[0]:
+        return False, new_h, L, C_norm, 1.0
+    c_o = res[3] / 1.5
+    if c_o > 1.0: c_o = 1.0
+    return True, res[1], res[2], c_o, res[4]
+
+
 @lock_numba
 @njit("f4[:,:,:](f4[:,:,:])", parallel=True, fastmath=True)
 def hlc_gain_to_rgb(hlcg):
@@ -235,30 +463,7 @@ def hlc_gain_to_rgb(hlcg):
             # 最大Chroma C_max を求め、それを超える分だけ滑らかに圧縮する
             # （負RGB→チャンネル単位クリップによる色相シフトを防ぐ）。
             #   r_norm = L + C*sinH, b_norm = L + C*cosH, g_norm = L + C*kg
-            kr = sinH
-            kb = cosH
-            kg = -(KR / KG) * sinH - (KB / KG) * cosH
-            C_max = 1.0e30
-            if kr > 1e-6:
-                lim = (GAMUT_NORM_CEILING - L) / kr
-                if lim < C_max: C_max = lim
-            elif kr < -1e-6:
-                lim = -L / kr
-                if lim < C_max: C_max = lim
-            if kb > 1e-6:
-                lim = (GAMUT_NORM_CEILING - L) / kb
-                if lim < C_max: C_max = lim
-            elif kb < -1e-6:
-                lim = -L / kb
-                if lim < C_max: C_max = lim
-            if kg > 1e-6:
-                lim = (GAMUT_NORM_CEILING - L) / kg
-                if lim < C_max: C_max = lim
-            elif kg < -1e-6:
-                lim = -L / kg
-                if lim < C_max: C_max = lim
-            if C_max < 0.0:
-                C_max = 0.0
+            C_max = _gamut_c_max_cs(cosH, sinH, L)
 
             if C_max <= 1e-8:
                 C = 0.0

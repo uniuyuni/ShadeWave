@@ -593,6 +593,7 @@ class EffectParamBindingTest(unittest.TestCase):
             "switch_tone_curves": DummySwitch(),
             "switch_color_gradings": DummySwitch(),
             "tonecurve": DummyPointList(),
+            "checkbox_tonecurve_preserve_color": DummySwitch(),
             "tonecurve_red": DummyPointList(),
             "tonecurve_green": DummyPointList(),
             "tonecurve_blue": DummyPointList(),
@@ -619,6 +620,8 @@ class EffectParamBindingTest(unittest.TestCase):
         })
         self.assertFalse(curves_widget.ids["switch_tone_curves"].active)
         self.assertEqual(curves_widget.ids["tonecurve"].point_list, [[0, 0], [1, 1]])
+        # 色保持(トーンカーブ)は param に無ければ既定 True が画面へ反映される
+        self.assertTrue(curves_widget.ids["checkbox_tonecurve_preserve_color"].active)
         self.assertEqual(curves_widget.ids["grading1_color_picker"].set_calls, [[10, 60, 20]])
 
         curves_widget.ids["switch_tone_curves"].active = True
@@ -627,8 +630,10 @@ class EffectParamBindingTest(unittest.TestCase):
         curves_widget.ids["grading1_color_picker"].ids["slider_hue"].value = 1
         curves_widget.ids["grading1_color_picker"].ids["slider_lum"].value = 2
         curves_widget.ids["grading1_color_picker"].ids["slider_sat"].value = 3
+        curves_widget.ids["checkbox_tonecurve_preserve_color"].active = False
         param = {}
         curves.set2param(param, curves_widget)
+        self.assertFalse(param["tonecurve_preserve_color"])
         self.assertTrue(param["switch_tone_curves"])
         self.assertFalse(param["switch_color_gradings"])
         self.assertEqual(param["tonecurve"], [[0, 0.2], [1, 0.8]])
