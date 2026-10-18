@@ -712,7 +712,7 @@ previewとexportでMask2位置が一致するための条件:
 
 | Level | 主なEffect | 役割 |
 | --- | --- | --- |
-| lv0 | loading_wait, ai_noise_reduction, remove_chromatic_aberration, lens_modifier, subpixel_shift, exposure_fusion_debevec, inpaint, patchmatch_inpaint, cross_filter, color_match, geometry, crop | ロード待ち、重い復元、RAW/幾何、crop前処理。 |
+| lv0 | loading_wait, ai_noise_reduction, psf_restoration(回折補正, `docs/psf-restoration-design.md`), remove_chromatic_aberration, lens_modifier, subpixel_shift, exposure_fusion_debevec, inpaint, patchmatch_inpaint, cross_filter, color_match, geometry, crop | ロード待ち、重い復元、RAW/幾何、crop前処理。 |
 | lv1 | face, distortion, **lens_ghost**, lensblur_filter, scratch, frosted_glass, mosaic | crop後の形状/フィルタ系。`face` が先頭、`lens_ghost` は `lensblur_filter` の前。 |
 | lv2 | color_temperature, input_lut, exposure, contrast, tone, level, curves, dehaze, light_noise_reduction, clarity, texture, microcontrast, color_separation, clahe, rgb2hls2, hls, vs_and_saturation, hls2rgb2, clean_highlight, look_lut(Film Process/look), lens_simulator, light_rays, film_emulation, solid_color, orton, glow, airy_glow, unsharp_mask, **lens_ghost** | 主なトーン/カラー/質感処理。LUTは `input_lut`(stage="input", log→LUT。raw自動露出補正を内包) と `look_lut`(stage="look") の2段。HLS系は `rgb2hls2 -> hls -> vs_and_saturation -> hls2rgb2` の順で変換/処理/逆変換する3段構成(単一の `denoise`/`HLS` Effectは存在しない)。`lens_ghost` を末尾にも登録。 |
 | lv3 | mask2, mask_geometry | マスク表示/マスクジオメトリ関連。 |

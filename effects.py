@@ -13,6 +13,7 @@ import cores.linear_to_log_lut as linear_to_log
 import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
+import cores.psf_restoration as psf_restoration
 from cores.fringe_removal import remove_chromatic_aberration
 from cores.distortion_correction import (
     correct_lens_distortion, correct_trapezoid, correct_four_points, correct_with_lines, warp_mesh,
@@ -868,6 +869,80 @@ class LensModifierEffect(Effect):
         
         return self.diff
     
+
+# 回折補正（点像復元）
+class PSFRestorationEffect(Effect):
+    param_bindings = (
+        SwitchBinding('switch_details', True, "switch_details"),
+        SwitchBinding('psf_restoration', False, "switch_psf_restoration"),
+        SliderBinding('psf_restoration_strength', 50, "slider_psf_restoration_strength"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.execution_mode = ExecutionMode.ASYNC
+        self.keep_async_result = True
+
+    @staticmethod
+    def _info_text(param):
+        ok, info = psf_restoration.check_applicability(param)
+        n, pitch, nt = info.get('N'), info.get('pitch_um'), info.get('target_N')
+        if ok:
+            return f"F{n:g} / {pitch:.1f}um -> F{nt:.1f}"
+        return f"n/a: {info.get('reason')}"
+
+    def _update_info_label(self, widget, param):
+        ids = getattr(widget, 'ids', None)
+        if ids is not None and 'label_psf_restoration_info' in ids:
+            ids['label_psf_restoration_info'].text = self._info_text(param)
+
+    def set2widget(self, widget, param):
+        super().set2widget(widget, param)
+        self._update_info_label(widget, param)
+
+    def set2param(self, param, widget):
+        super().set2param(param, widget)
+        self._update_info_label(widget, param)
+
+    def make_diff(self, img, param, efconfig):
+        switch_details = self._get_param(param, 'switch_details')
+        enabled = self._get_param(param, 'psf_restoration')
+        strength = self._get_param(param, 'psf_restoration_strength')
+        ok, info = False, {}
+        if (
+            switch_details != False
+            and enabled != False
+            and _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
+            and _full_fidelity_ready_for_lens_modifier(efconfig)
+        ):
+            check_param = dict(param)
+            check_param['psf_restoration_strength'] = strength
+            ok, info = psf_restoration.check_applicability(check_param)
+
+        if not ok:
+            if efconfig.processor is not None:
+                efconfig.processor.cancel_effect(self.__class__.__name__)
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        try:
+            ai_demosaic = bool(config.get_config('ai_demosaic'))
+        except Exception:
+            ai_demosaic = False
+        N, pitch = info['N'], info['pitch_um']
+        param_hash = hash((strength, round(N, 3), round(pitch, 4), ai_demosaic))
+
+        handled, result = self.try_async_execution(img, param, efconfig, param_hash)
+        if handled:
+            return result
+
+        needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+        if needed or self.diff is None:
+            self.hash = combined_hash
+            self.diff = psf_restoration.restore_diffraction(img, N, pitch, strength, ai_demosaic=ai_demosaic)
+        return self.diff
+
 
 # サブピクセルシフト合成
 class SubpixelShiftEffect(Effect):
@@ -6445,6 +6520,7 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0 = effects[0]
     lv0['loading_wait'] = LoadingWaitEffect()
     lv0['ai_noise_reduction'] = AINoiseReductonEffect(ai_job_manager=ai_job_manager)
+    lv0['psf_restoration'] = PSFRestorationEffect()
     lv0['remove_chromatic_aberration'] = RemoveChromaticAberrationEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)
     lv0['subpixel_shift'] = SubpixelShiftEffect()

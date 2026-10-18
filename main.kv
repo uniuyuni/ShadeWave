@@ -2062,9 +2062,9 @@
                                 HeadLabel:
                                     id: switch_details
                                     text: ' Details'
-                                    on_press: root.begin_history_effect_ctrl(0, ['inpaint', 'subpixel_shift', 'exposure_fusion_debevec'])
-                                    on_active: root.apply_effects_lv(0, ['inpaint', 'subpixel_shift', 'exposure_fusion_debevec'])
-                                    on_release: root.end_history_effect_ctrl(0, ['inpaint', 'subpixel_shift', 'exposure_fusion_debevec'])
+                                    on_press: root.begin_history_effect_ctrl(0, ['inpaint', 'psf_restoration', 'subpixel_shift', 'exposure_fusion_debevec'])
+                                    on_active: root.apply_effects_lv(0, ['inpaint', 'psf_restoration', 'subpixel_shift', 'exposure_fusion_debevec'])
+                                    on_release: root.end_history_effect_ctrl(0, ['inpaint', 'psf_restoration', 'subpixel_shift', 'exposure_fusion_debevec'])
 
                                 ParamBoxLayout:
                                     ParamLabel:
@@ -2137,6 +2137,33 @@
                                         disabled: root.image_loaded == False or root.mask2_wait_full_load == True
                                         text: "Edit"
                                         on_state: root.on_patchmatch_inpaint_edit_press(self.state)
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        text: "Diffraction"
+                                    VSpacer:
+                                        size_hint_x: 0.55
+                                    ParamSwitch:
+                                        id: switch_psf_restoration
+                                        on_pre_active: root.begin_history_effect_ctrl(0, 'psf_restoration')
+                                        on_active: root.apply_effects_lv(0, 'psf_restoration')
+                                        on_post_active: root.end_history_effect_ctrl(0, 'psf_restoration')
+
+                                ParamSlider:
+                                    id: slider_psf_restoration_strength
+                                    text: "Strength"
+                                    min: 0
+                                    max: 100
+                                    value: 50
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'psf_restoration')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'psf_restoration')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'psf_restoration')
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        id: label_psf_restoration_info
+                                        text: ""
 
                                 ParamBoxLayout:
                                     ParamLabel:
