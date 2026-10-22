@@ -117,6 +117,7 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_DEBUG_MASK_ZOOM_SYNC` | 無効 | Mask/zoom同期ログ。 |
 | `PLATYPUS_DEBUG_MESH_WARP` | 無効 | Mesh warp / distortion correction のdebug log。 |
 | `PLATYPUS_DEBUG_LIQUIFY` | 無効 | Liquify（メッシュ変形）のdebug log。 |
+| `PLATYPUS_BOKEH_REFINE_DEBUG_DIR` | 未指定 | 指定したディレクトリへ、玉ボケ補正の検出オーバーレイPNG（後ボケ=緑 / 前ボケ=マゼンタ / 対象外=灰、線の太さ=信頼度）、テンプレートPNG、玉ボケごとのJSONを書き出す。解析が走るたびに上書きする。 |
 | `PLATYPUS_DEBUG_PIPELINE_STATS` | 無効 | pipeline のstage/effect timing統計。 |
 | `PLATYPUS_DEBUG_PIPELINE_STATS_VERBOSE` | 無効 | pipeline timing の詳細出力。 |
 | `PLATYPUS_DEBUG_PIPELINE_STATS_EFFECTS` | 未指定 | timing対象effect名のカンマ区切りfilter。 |

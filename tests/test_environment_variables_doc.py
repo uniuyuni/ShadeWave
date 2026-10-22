@@ -32,6 +32,7 @@ class EnvironmentVariablesDocTest(unittest.TestCase):
             "PLATYPUS_DEBUG_PREVIEW_GATE",
             "PLATYPUS_DRAG_HALF_RES",
             "PLATYPUS_DRAG_HALF_RES_BUDGET_MS",
+            "PLATYPUS_BOKEH_REFINE_DEBUG_DIR",
             "RUNWARE_API_KEY",
             "DASHSCOPE_API_KEY",
         ]

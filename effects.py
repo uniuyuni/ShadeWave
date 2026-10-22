@@ -14,6 +14,7 @@ import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
+import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
 from cores.fringe_removal import remove_chromatic_aberration
 from cores.distortion_correction import (
@@ -870,6 +871,71 @@ class LensModifierEffect(Effect):
         
         return self.diff
     
+
+# 玉ボケ補正（年輪・もやもやの除去と縁の計測）
+class BokehRefineEffect(Effect):
+    param_bindings = (
+        SwitchBinding('switch_details', True, "switch_details"),
+        SwitchBinding('bokeh_refine', False, "switch_bokeh_refine"),
+        SliderBinding('bokeh_refine_texture', 100, "slider_bokeh_refine_texture"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.execution_mode = ExecutionMode.ASYNC
+        self.keep_async_result = True
+        self.last_summary = ""
+
+    def _info_text(self):
+        # 解析は非同期ワーカー(別プロセス)で行われることがあり、その場合 UI 側からは結果が見えない
+        return self.last_summary or bokeh_refine.cached_summary()
+
+    def _update_info_label(self, widget):
+        ids = getattr(widget, 'ids', None)
+        if ids is not None and 'label_bokeh_refine_info' in ids:
+            ids['label_bokeh_refine_info'].text = self._info_text()
+
+    def set2widget(self, widget, param):
+        super().set2widget(widget, param)
+        self._update_info_label(widget)
+
+    def set2param(self, param, widget):
+        super().set2param(param, widget)
+        self._update_info_label(widget)
+
+    def make_diff(self, img, param, efconfig):
+        switch_details = self._get_param(param, 'switch_details')
+        enabled = self._get_param(param, 'bokeh_refine')
+        strength = self._get_param(param, 'bokeh_refine_texture')
+        if (
+            switch_details == False
+            or enabled == False
+            or not strength > 0
+            or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
+            or not _full_fidelity_ready_for_lens_modifier(efconfig)
+        ):
+            if efconfig.processor is not None:
+                efconfig.processor.cancel_effect(self.__class__.__name__)
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        param_hash = hash(float(strength))
+
+        handled, result = self.try_async_execution(img, param, efconfig, param_hash)
+        if handled:
+            return result
+
+        needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+        if needed:
+            self.hash = combined_hash
+            src = core.type_convert(img, np.ndarray)
+            out, ana = bokeh_refine.refine_bokeh(src, strength, return_analysis=True)
+            self.last_summary = bokeh_refine.summary_text(ana)
+            # 補正する玉ボケが無ければ何もしない（diff なし）
+            self.diff = out if ana.active else None
+        return self.diff
+
 
 # 回折補正（点像復元）
 class PSFRestorationEffect(Effect):
@@ -6562,6 +6628,7 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0 = effects[0]
     lv0['loading_wait'] = LoadingWaitEffect()
     lv0['ai_noise_reduction'] = AINoiseReductonEffect(ai_job_manager=ai_job_manager)
+    lv0['bokeh_refine'] = BokehRefineEffect()
     lv0['psf_restoration'] = PSFRestorationEffect()
     lv0['remove_chromatic_aberration'] = RemoveChromaticAberrationEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)
