@@ -142,6 +142,7 @@ if __name__ == '__main__':
     import os
 
     from effect_backends import coating_adapter
+    from effect_backends import opf_adapter
     from effect_backends import colour_functions_adapter as colour_functions
     import re
     import time
@@ -1233,6 +1234,7 @@ if __name__ == '__main__':
             self.ids['mask_editor2'].disabled = True
             self._unmount_mask_editor2_from_preview()
             self._set_lens_presets()
+            self._set_opf_presets()
 
             self.apply_preview_focus_layout()
             KVClock.schedule_once(lambda dt: self.sync_distortion_mode_sliders(), 0)
@@ -5502,6 +5504,12 @@ if __name__ == '__main__':
             for _key, data in coating_adapter.presets().items():
                 presets.append(data['name'])
             self.ids['spinner_coating_preset'].values = presets
+
+        def _set_opf_presets(self):
+            presets = ['None']
+            for _key, data in opf_adapter.presets().items():
+                presets.append(data['name'])
+            self.ids['spinner_opf_preset'].values = presets
 
         def _clear_exif_data(self):
             for exif_id in (

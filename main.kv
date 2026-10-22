@@ -836,6 +836,49 @@
                                 VSeparator:
                                 
                                 HeadLabel:
+                                    id: switch_flare_removal
+                                    text: ' Flare Removal'
+                                    on_press: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_active: root.apply_effects_lv(2, 'flare_removal')
+                                    on_release: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                ParamSlider:
+                                    id: slider_flare_removal
+                                    text: "Amount"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'flare_removal')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                ParamSlider:
+                                    id: slider_flare_neutral
+                                    text: "Neutral"
+                                    min: 0
+                                    max: 100
+                                    value: 50
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'flare_removal')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                ParamSlider:
+                                    id: slider_flare_range
+                                    text: "Range"
+                                    min: 0.01
+                                    max: 2
+                                    value: 0.1
+                                    step: 0.01
+                                    for_float: True
+                                    on_slider: root.apply_effects_lv(2, 'flare_removal')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'flare_removal')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'flare_removal')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_precence
                                     text: ' Precence'
                                     on_press: root.begin_history_effect_ctrl(2, ['clarity', 'texture', 'microcontrast', 'dehaze', 'clahe'])
@@ -2411,6 +2454,17 @@
                                     on_slider: root.apply_effects_lv(2, 'color_separation')
                                     on_after_edit: root.end_history_effect_ctrl(2, 'color_separation')
                                 ParamSlider:
+                                    id: slider_opponent_contrast
+                                    text: "Opponent Contrast"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    for_float: True
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'color_separation')
+                                    on_slider: root.apply_effects_lv(2, 'color_separation')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'color_separation')
+                                ParamSlider:
                                     id: slider_detail_tonemap
                                     text: "Detail Tonemap"
                                     min: 0
@@ -2674,6 +2728,84 @@
                                     on_slider: root.apply_effects_lv(0, 'lens_character')
                                     on_before_edit: root.begin_history_effect_ctrl(0, 'lens_character')
                                     on_after_edit: root.end_history_effect_ctrl(0, 'lens_character')
+
+                                VSeparator:
+
+                                HeadLabel:
+                                    id: switch_opf
+                                    active: True
+                                    text: ' Optical Preset Filter'
+                                    on_press: root.begin_history_effect_ctrl(2, 'opf')
+                                    on_active: root.apply_effects_lv(2, 'opf')
+                                    on_release: root.end_history_effect_ctrl(2, 'opf')
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        text: "Preset"
+                                    VSpacer:
+                                        size_hint_x: 0.1
+                                    ParamSpinner:
+                                        id: spinner_opf_preset
+                                        values: [ 'None', ]
+                                        on_hovered_item: root.apply_effects_lv(2, 'opf')
+                                        on_touch_down: if self.collide_point(*args[1].pos): root.begin_history_effect_ctrl(2, 'opf')
+                                        on_value: root.end_history_effect_ctrl(2, 'opf')
+
+                                ParamSlider:
+                                    id: slider_opf_strength
+                                    text: "Color mix"
+                                    min: 0
+                                    max: 100
+                                    value: 100
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'opf')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'opf')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'opf')
+
+                                ParamSlider:
+                                    id: slider_opf_diffusion
+                                    text: "Diffusion"
+                                    min: 0
+                                    max: 200
+                                    value: 100
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'opf')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'opf')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'opf')
+
+                                ParamSlider:
+                                    id: slider_opf_highlight_gain
+                                    text: "Highlight energy"
+                                    min: 1.0
+                                    max: 16.0
+                                    value: 2.0
+                                    step: 0.1
+                                    for_float: True
+                                    on_slider: root.apply_effects_lv(2, 'opf')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'opf')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'opf')
+
+                                ParamSlider:
+                                    id: slider_opf_angle_shift
+                                    text: "Angle shift"
+                                    min: 0
+                                    max: 150
+                                    value: 100
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'opf')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'opf')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'opf')
+
+                                ParamSlider:
+                                    id: slider_opf_focal_35mm
+                                    text: "Focal 35mm (0=EXIF)"
+                                    min: 0
+                                    max: 200
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'opf')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'opf')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'opf')
 
                                 VSeparator:
 

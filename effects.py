@@ -16,6 +16,7 @@ import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
 import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
+import cores.flare_removal as flare_removal
 from cores.fringe_removal import remove_chromatic_aberration
 from cores.distortion_correction import (
     correct_lens_distortion, correct_trapezoid, correct_four_points, correct_with_lines, warp_mesh,
@@ -25,6 +26,7 @@ from cores.distortion_correction import (
 from effect_backends import cross_filter_adapter as cross_filter
 from effect_backends import color_separation_adapter as color_separation
 from effect_backends import coating_adapter
+from effect_backends import opf_adapter
 from effect_backends import dehaze_adapter
 from effect_backends import film_grain_adapter as film_grain
 from effect_backends import image_transform_adapter
@@ -3747,6 +3749,93 @@ class ColorTemperatureEffect(Effect):
 
         return self.diff
 
+class FlareRemovalEffect(Effect):
+    """チャンネル別に黒浮き(ベーリンググレア)を引いて色の濁りを取る。
+
+    グレアは R/G/B へ均等には乗らないため、輝度一律の Level(Black) では色被りが
+    残る。ここでは各チャンネルの下限を個別に推定して減算し、白点を保ったまま
+    黒点だけを中立へ寄せる。彩度を触らないので、色が濃くならずにクリアになる。
+
+    推定値は「ズーム/クロップで効き方が変わらない」ことを最優先する。lv2 の時点で
+    efconfig.stable_upstream_hash は lv0 終了時の値(=クロップ前・ズーム非依存)で
+    固定されているので、これをキャッシュキーにする。ズーム中のプレビューは可視領域
+    しか受け取らないため、そこで作った推定は暫定扱いにし、全体表示か EXPORT の
+    安定フレームで必ず作り直す。
+    """
+    param_bindings = (
+        SwitchBinding('switch_flare_removal', True, "switch_flare_removal"),
+        SliderBinding('flare_removal', 0, "slider_flare_removal"),
+        SliderBinding('flare_neutral', 50, "slider_flare_neutral"),
+        SliderBinding('flare_range', 0.1, "slider_flare_range"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 推定はソース画像に紐づくので reeffect() では捨てない(捨てると
+        # スライダーを動かすたびに再推定が走り、効き方が微妙に揺れる)。
+        # ソースが変われば _source_key が変わるので自動的に作り直される。
+        self._estimate_key = None
+        self._estimate = None
+        self._estimate_provisional = True
+
+    @staticmethod
+    def _source_key(efconfig, flare_range):
+        key = getattr(efconfig, "stable_upstream_hash", None)
+        if key is None:
+            key = getattr(efconfig, "upstream_hash", None)
+        return hash((key, round(float(flare_range), 4)))
+
+    @staticmethod
+    def _is_stable_frame(efconfig):
+        # EXPORT はクロップ後の全体を処理するので、全体表示プレビューと同じ推定になる。
+        if getattr(efconfig, "mode", None) == EffectMode.EXPORT:
+            return True
+        return not bool(getattr(efconfig, "is_zoomed", False))
+
+    def _resolve_estimate(self, rgb, efconfig, flare_range):
+        key = self._source_key(efconfig, flare_range)
+        stable = self._is_stable_frame(efconfig)
+        if (self._estimate is not None
+                and self._estimate_key == key
+                and not (self._estimate_provisional and stable)):
+            return self._estimate
+
+        self._estimate = flare_removal.estimate_flare(rgb, percentile=flare_range)
+        self._estimate_key = key
+        self._estimate_provisional = not stable
+        return self._estimate
+
+    def make_diff(self, rgb, param, efconfig):
+        switch_flare_removal = self._get_param(param, 'switch_flare_removal')
+        amount = self._get_param(param, 'flare_removal')
+        neutral = self._get_param(param, 'flare_neutral')
+        flare_range = self._get_param(param, 'flare_range')
+        if switch_flare_removal == False or amount == 0:
+            self.diff = None
+            self.hash = None
+        else:
+            rgb = core.type_convert(rgb, np.ndarray)
+            offset, white = self._resolve_estimate(rgb, efconfig, flare_range)
+            # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
+            # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
+            param_hash = hash((
+                amount,
+                neutral,
+                flare_range,
+                tuple(float(v) for v in offset),
+                float(white),
+            ))
+            needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+            if needed:
+                self.diff = flare_removal.apply_flare_removal(
+                    rgb, offset, white,
+                    amount=amount / 100.0,
+                    neutral=neutral / 100.0,
+                )
+                self.hash = combined_hash
+
+        return self.diff
+
 class DehazeEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_precence', True, "switch_precence", widget_attr="enabled"),
@@ -4149,6 +4238,7 @@ class ColorSeparationEffect(Effect):
         SliderBinding('chroma_clarity', 0.0, "slider_chroma_clarity"),
         SliderBinding('color_density', 0.0, "slider_color_density"),
         SliderBinding('subtractive_saturation', 0.0, "slider_subtractive_saturation"),
+        SliderBinding('opponent_contrast', 0.0, "slider_opponent_contrast"),
         SliderBinding('detail_tonemap', 0.0, "slider_detail_tonemap"),
     )
 
@@ -4160,10 +4250,12 @@ class ColorSeparationEffect(Effect):
         clarity = self._get_param(param, 'chroma_clarity')
         density = self._get_param(param, 'color_density')
         subtractive_saturation = self._get_param(param, 'subtractive_saturation')
+        opponent_contrast = self._get_param(param, 'opponent_contrast')
         detail_tonemap = self._get_param(param, 'detail_tonemap')
         if switch_global == False or (shadow_clean == 0.0 and separation == 0.0
                                       and clarity == 0.0 and density == 0.0
                                       and subtractive_saturation == 0.0
+                                      and opponent_contrast == 0.0
                                       and detail_tonemap == 0.0):
             self.diff = None
             self.hash = None
@@ -4175,6 +4267,7 @@ class ColorSeparationEffect(Effect):
                 clarity,
                 density,
                 subtractive_saturation,
+                opponent_contrast,
                 detail_tonemap,
             ))
             needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
@@ -4185,9 +4278,11 @@ class ColorSeparationEffect(Effect):
                 clarity_core = clarity / 100.0
                 density_core = density / 100.0
                 subtractive_saturation_core = subtractive_saturation / 100.0
+                opponent_contrast_core = opponent_contrast / 100.0
                 detail_tonemap_core = detail_tonemap / 100.0
                 if (shadow_clean == 0.0 and separation == 0.0 and clarity == 0.0
-                        and density == 0.0 and subtractive_saturation == 0.0):
+                        and density == 0.0 and subtractive_saturation == 0.0
+                        and opponent_contrast == 0.0):
                     out = rgb
                 else:
                     out = color_separation.apply_color_separation(
@@ -4198,6 +4293,7 @@ class ColorSeparationEffect(Effect):
                         chroma_clarity=clarity_core,
                         color_density=density_core,
                         subtractive_saturation=subtractive_saturation_core,
+                        opponent_contrast=opponent_contrast_core,
                     )
                 if detail_tonemap != 0.0:
                     out = core.detail_preserving_tonemap(out, detail_tonemap_core)
@@ -4989,6 +5085,151 @@ class LUTEffect(Effect):
                     self.hash = None
 
         return self.diff
+
+def _opf_display_scale(efconfig):
+    """原寸ピクセル基準の長さを、現在のバッファ基準へ直す係数。
+
+    OrtonEffect / LensSimulatorEffect と同じ規約(disp_info[4])に、ドラッグ中の
+    half-res プレビュー係数を掛ける。これを掛けないとプレビューと書き出しで
+    拡散の広がりが変わる。
+    """
+    disp_info = getattr(efconfig, "disp_info", None)
+    if disp_info is None:
+        return 1.0
+    scale = float(disp_info[4]) * float(getattr(efconfig, "preview_res_scale", 1.0) or 1.0)
+    return scale if scale > 0.0 else 1.0
+
+
+def _opf_focal_35mm(param):
+    """EXIF から 35mm 判換算焦点距離を得る。取れなければ 0。
+
+    FocalLengthIn35mmFormat が 1 本あれば画角が決まるので、センサーサイズの
+    データベースは要らない。無い機種向けに FocalLength x ScaleFactor35efl も見る。
+    """
+    exif_data = param.get('exif_data') or {}
+    if not isinstance(exif_data, dict):
+        return 0.0
+    for key in ("FocalLengthIn35mmFormat", "FocalLength35efl"):
+        value = core._lensfun_number(exif_data.get(key), None)
+        if value is not None and value > 0.0:
+            return float(value)
+    focal = core._lensfun_number(exif_data.get("FocalLength"), None)
+    factor = core._lensfun_number(exif_data.get("ScaleFactor35efl"), None)
+    if focal is not None and factor is not None and focal > 0.0 and factor > 0.0:
+        return float(focal) * float(factor)
+    return 0.0
+
+
+def _opf_geometry(param, efconfig, focal_override=0.0):
+    """OPF の像高変調に渡す (光軸x, 光軸y, 像高係数, f35)。
+
+    フィルタはレンズ前面にあるので、ある画素に届く光が膜を通る角度は像高だけで
+    決まる。クロップされていても光軸は元画像の中心なので、disp_info でバッファ
+    座標へ戻す。取れないときは None を返し、呼び出し側は一様な行列に退化する。
+
+    既知の限界: lv0 の GeometryEffect による四点補正やメッシュ変形は disp_info に
+    現れないため、それらを掛けた画像では像高がずれる(中心まわりの回転は不変)。
+    """
+    disp_info = getattr(efconfig, "disp_info", None)
+    original_size = param.get('original_img_size')
+    if disp_info is None or original_size is None:
+        return None
+
+    focal = float(focal_override) if focal_override > 0.0 else _opf_focal_35mm(param)
+    if focal <= 0.0:
+        return None
+
+    scale = _opf_display_scale(efconfig)
+    width, height = float(original_size[0]), float(original_size[1])
+    half_diagonal = 0.5 * float(np.hypot(width, height))
+    if half_diagonal <= 0.0:
+        return None
+
+    center_x = (width * 0.5 - float(disp_info[0])) * scale
+    center_y = (height * 0.5 - float(disp_info[1])) * scale
+    return (center_x, center_y, 1.0 / (scale * half_diagonal), focal)
+
+
+class OpticalPresetFilterEffect(Effect):
+    """OPF (Optical Preset Filter) — ダイクロイック膜の色 + 拡散ガラスの滲み。
+
+    実行位置について
+    ----------------
+    この効果は lv2 の exposure より【前】、つまりクリッピングより手前で動く前提で
+    設計されている。実物の拡散はセンサーが飽和する前の放射輝度に対して起きるため、
+    クリップ済みの画素を広げても失われたエネルギーは戻らず、
+    「フィルタを掛けない」より実物から遠ざかる。create_effects() の登録順を
+    変えるときは tests/test_opf_backend.py の順序テストを確認すること。
+    """
+
+    param_bindings = (
+        SwitchBinding('switch_opf', True, "switch_opf"),
+        SpinnerTextBinding('opf_preset', 'None', "spinner_opf_preset"),
+        SliderBinding('opf_strength', 100, "slider_opf_strength"),
+        SliderBinding('opf_diffusion', 100, "slider_opf_diffusion"),
+        SliderBinding('opf_highlight_gain', 2.0, "slider_opf_highlight_gain"),
+        SliderBinding('opf_angle_shift', 100, "slider_opf_angle_shift"),
+        SliderBinding('opf_focal_35mm', 0, "slider_opf_focal_35mm"),
+    )
+
+    def _preset_label_to_key(self, label):
+        if label == 'None':
+            return None
+        for key, data in opf_adapter.presets().items():
+            if data['name'] == label:
+                return key
+        return None
+
+    def make_diff(self, rgb, param, efconfig):
+        switch_opf = self._get_param(param, 'switch_opf')
+        preset_label = self._get_param(param, 'opf_preset')
+        strength = float(self._get_param(param, 'opf_strength'))
+        diffusion = float(self._get_param(param, 'opf_diffusion'))
+        highlight_gain = float(self._get_param(param, 'opf_highlight_gain'))
+        angle_shift = float(self._get_param(param, 'opf_angle_shift'))
+        focal_override = float(self._get_param(param, 'opf_focal_35mm'))
+
+        preset_key = self._preset_label_to_key(preset_label)
+        color_on = preset_key is not None and strength > 0.0
+        diffusion_on = (
+            preset_key is not None
+            and opf_adapter.diffusion_amount(preset_key, diffusion / 100.0) > 1.0e-4
+        )
+        if switch_opf == False or preset_key is None or (not color_on and not diffusion_on):
+            self.diff = None
+            self.hash = None
+        else:
+            geometry = _opf_geometry(param, efconfig, focal_override)
+            scale = _opf_display_scale(efconfig)
+            # 像高マップはクロップとズームで変わるので geometry と scale をハッシュに含める。
+            # これを入れないとズーム後に古い放射マップの結果が再利用される。
+            param_hash = hash((
+                preset_key,
+                strength,
+                diffusion,
+                highlight_gain,
+                angle_shift,
+                focal_override,
+                geometry,
+                round(scale, 6),
+            ))
+            needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+            if needed:
+                rgb = core.type_convert(rgb, np.ndarray)
+                self.diff = opf_adapter.apply_preset(
+                    rgb,
+                    preset_key,
+                    strength=strength / 100.0,
+                    diffusion=diffusion / 100.0,
+                    highlight_gain=highlight_gain,
+                    angle_shift=angle_shift / 100.0,
+                    geometry=geometry,
+                    resolution_scale=scale,
+                )
+                self.hash = combined_hash
+
+        return self.diff
+
 
 class LensSimulatorEffect(Effect):
     param_bindings = (
@@ -6659,8 +6900,18 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv2 = effects[2]
     lv2['color_temperature'] = ColorTemperatureEffect()
 
+    # フレア(黒浮き)除去はホワイトバランス直後・露出より前。散乱光はセンサーに
+    # 届く前に足された量なので、トーンカーブを通した後に定数を引いても逆演算に
+    # ならない。ここで引いておくと auto exposure もクリアな画を基準に決まる。
+    lv2['flare_removal'] = FlareRemovalEffect()
+
     # 旧 lv2['auto_exposure'] = AutoExposureEffect() は input_lut(stage="input") に統合済み。
     lv2['input_lut'] = LUTEffect(stage="input")
+
+    # OPF はクリッピングより前(exposure より手前)で実行する。
+    # 実物の拡散はセンサー飽和前の放射輝度に効くため、ここより後ろへ移すと
+    # 失われたハイライトのエネルギーが戻らず、掛けない方が実物に近くなる。
+    lv2['opf'] = OpticalPresetFilterEffect()
 
     lv2['exposure'] = ExposureEffect()
     lv2['contrast'] = ContrastEffect()
