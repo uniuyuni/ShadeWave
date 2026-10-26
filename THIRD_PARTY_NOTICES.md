@@ -8,6 +8,27 @@ This notice file is not exhaustive for every transitive Python or conda package
 in a local development environment. Binary distributions should additionally
 include the license notices generated from the exact bundled environment.
 
+## Non-Commercial Components (Summary)
+
+Shade Wave itself is GPL-3.0-or-later, but **several AI model weights it uses
+are restricted to non-commercial use**. Shade Wave is therefore distributed for
+non-commercial use. These weights are fetched separately by `setup.sh` / on
+first use and are **not bundled** in the application, so that no additional
+restriction is placed on the GPL-licensed program itself.
+
+| Component | Used by | Why it is non-commercial |
+|---|---|---|
+| nagi_denoise weights (NagiV2-L) | `helpers/nagi_denoise_helper.py` | Weights are CC BY-NC 4.0 (trained on the PolyU Real-World Noisy Images Dataset) |
+| facer face parsing `farl/lapa/448` | `helpers/facer_helper.py` | Fine-tuned on the **LaPa** dataset, licensed for non-commercial purposes only |
+| facer face detector RetinaFace `mobilenet0.25` | `helpers/facer_helper.py` | Trained on **WIDER FACE**, commonly listed as CC BY-NC-ND (the official page could not be checked) |
+
+The source code of these projects is permissively licensed (Apache-2.0 / MIT);
+the restriction comes from the weights or from their training data. A
+commercial release would have to replace or retrain these models.
+
+Components that look restrictive but are **not** used in a restrictive way are
+listed under "External AI and Image Processing Projects" (Depth Pro, GFPGAN).
+
 ## RawTherapee
 
 Files:
@@ -107,14 +128,26 @@ license and must be included when those projects, model weights, or binaries
 are redistributed.
 
 - `checkpoints/sam3.1-mlx` (SAM 3.1 weights, converted by `mlx-community/sam3.1-bf16`
-  from `facebook/sam3.1`): Meta SAM License.
-- `external/depth_pro`: Apple license in `external/depth_pro/LICENSE`.
+  from `facebook/sam3.1`): Meta SAM License. Commercial use is permitted; the
+  license adds trade-control restrictions (no ITAR / military uses).
+- `external/depth_pro`: Apple sample-code license in
+  `external/depth_pro/LICENSE`. The upstream README states that **the model
+  weights are released under the same LICENSE**, and Shade Wave loads the
+  weights fetched by `external/depth_pro/get_pretrained_models.sh` from
+  `ml-site.cdn-apple.com` (`external/depth_pro/checkpoints/depth_pro.pt`).
+  **Note:** the Hugging Face copies (`apple/DepthPro`, `apple/DepthPro-hf`)
+  are distributed under the *Apple Machine Learning Research Model License*
+  (`apple-amlr`), which permits research purposes only. Do not switch the
+  weight source to Hugging Face without re-checking this notice.
 - `external/nagi_denoise`: Apache-2.0 for the source; the trained weights are
   **CC BY-NC 4.0** (non-commercial). See the nagi_denoise section below.
 - `external/radiance_codec`: see the upstream project notice.
 - `external/radiance_denoise`: see the upstream project notice.
-- `external/demosaicnet_torch`: research implementation; verify upstream
-  license and model-weight terms before redistribution.
+- `external/demosaicnet_torch`: PyTorch port by gfacciol of Gharbi et al.,
+  "Deep Joint Demosaicking and Denoising" (SIGGRAPH Asia 2016). The original
+  `mgharbi/demosaicnet` is **MIT**; the port repository itself carries **no
+  license file**, so its terms are unstated (not a non-commercial restriction,
+  but redistribution of the port code is not explicitly permitted).
 
 ## nagi_denoise (NagiV2)
 
@@ -140,6 +173,66 @@ weights as-is. `external/nagi_denoise/NOTICE` additionally attributes NAFNet
 comparators and are not part of the inference path.
 
 Upstream: https://github.com/uniuyuni/nagi_denoise
+
+## facer (face detection and face parsing)
+
+`helpers/facer_helper.py` (used by `cores/mask2/inference_runtime.py` for face
+masks) uses the **facer** library with two weight files in
+`./checkpoints/facer/`:
+
+- `face_parsing.farl.lapa.main_ema_136500_jit191.pt` — FaRL backbone
+  fine-tuned for face parsing on the **LaPa** dataset. LaPa is "made freely
+  available ... for non-commercial purposes such as academic research,
+  teaching, scientific publications, or personal experimentation".
+  **Treated as non-commercial.**
+- `mobilenet0.25_Final.pth` — RetinaFace detector (biubug6/Pytorch_Retinaface)
+  trained on **WIDER FACE**, which is commonly listed as CC BY-NC-ND.
+  **Treated as non-commercial.**
+
+Code licenses: facer (MIT), FaRL (MIT), Pytorch_Retinaface (MIT). FaRL's
+pre-training set LAION-Face is distributed as an ID list under CC BY 4.0.
+
+Upstreams:
+
+- https://github.com/FacePerceiver/facer
+- https://github.com/FacePerceiver/FaRL
+- https://github.com/biubug6/Pytorch_Retinaface
+- https://github.com/jd-opensource/lapa-dataset
+
+## Real-ESRGAN and GFPGAN
+
+`helpers/realesrgan_helper.py` (called from `utils/aiutils.py`) uses
+**Real-ESRGAN** (BSD-3-Clause) with weights from the xinntao/Real-ESRGAN
+releases.
+
+The same helper contains an optional **GFPGAN** face-enhancement path
+(`face_enhance=True`). GFPGAN's repository is Apache-2.0 overall, but it
+includes code under the **NVIDIA Source Code License** (StyleGAN2,
+non-commercial) and code derived from DFDNet (**CC BY-NC-SA 4.0**), and its
+weights are trained on FFHQ. **The application never enables this path**
+(`face_enhance` defaults to `False`; only the module's `__main__` demo sets it),
+and the `gfpgan` package is not part of the runtime environment. If the path is
+ever enabled, add GFPGAN to the non-commercial summary above.
+
+Upstreams:
+
+- https://github.com/xinntao/Real-ESRGAN
+- https://github.com/TencentARC/GFPGAN
+
+## nagi_inpaint2 (object removal, v2)
+
+`helpers/ri2_helper.py` uses the sibling **nagi_inpaint2** project
+(https://github.com/uniuyuni/nagi_inpaint2). Its components:
+
+- LaMa (big-lama) — **Apache-2.0** (see the LaMa section below)
+- YOEO (`unhzyx/yoeo`) — **Apache-2.0**
+- Stable Diffusion 1.5 inpainting VAE / text encoder / scheduler
+  (`stable-diffusion-v1-5/stable-diffusion-inpainting`) —
+  **CreativeML OpenRAIL-M**: commercial use is permitted, subject to the
+  use-based restrictions in Attachment A of that license, which must be passed
+  on to users.
+
+No non-commercial component is involved. Weights are not bundled.
 
 ## LaMa (big-lama)
 

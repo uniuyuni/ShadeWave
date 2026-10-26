@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -67,3 +68,59 @@ class LicenseNoticeFlowTest(unittest.TestCase):
         self.assertIn("BSD-3-Clause", read_text("effect_backends/colour_functions_cpu.c"))
         self.assertIn("BSD-3-Clause", read_text("effect_backends/colour_functions_capi.h"))
         self.assertIn("BSD-3-Clause", read_text("effect_backends/colour_functions_pybind.cpp"))
+
+
+class NonCommercialNoticeTest(unittest.TestCase):
+    """ライセンス監査 (2026-10) の結論を、**実際のコードと突き合わせて**守る。
+
+    NOTICES の記述は「コードが今こうなっている」ことを前提にしている。
+    コード側が変わって前提が崩れたら、ここが落ちて NOTICES の見直しを促す。
+    """
+
+    def setUp(self):
+        self.notices = read_text("THIRD_PARTY_NOTICES.md")
+        i = self.notices.index("## Non-Commercial Components (Summary)")
+        self.summary = self.notices[i:self.notices.index("\n## ", i + 1)]
+
+    def test_使われている非商用の重みが一覧に全部載っている(self):
+        facer = read_text("helpers/facer_helper.py")
+        # facer が LaPa 学習の顔パーツ分割を使う限り、LaPa は非商用一覧に要る
+        if "lapa" in facer:
+            self.assertIn("LaPa", self.summary)
+        # RetinaFace (WIDER FACE 学習) を使う限り、WIDER FACE も要る
+        if "mobilenet0.25" in facer:
+            self.assertIn("WIDER FACE", self.summary)
+        if (ROOT / "helpers/nagi_denoise_helper.py").exists():
+            self.assertIn("nagi_denoise", self.summary)
+            self.assertIn("CC BY-NC 4.0", self.summary)
+
+    def test_depth_pro_は商用可の配布経路から読んでいる(self):
+        """HF 版 (apple/DepthPro) は apple-amlr = 研究目的のみ。
+        CDN 版を読んでいる前提で「非商用ではない」と書いているので、
+        読み込み元が HF に変わったら NOTICES を直す必要がある。"""
+        helper = read_text("helpers/depth_pro_helper.py")
+        self.assertIn('"depth_pro", "checkpoints", "depth_pro.pt"', helper)
+        self.assertNotIn("apple/DepthPro", helper)
+        self.assertIn("apple-amlr", self.notices)
+
+    def test_gfpgan_はアプリから有効化されていない(self):
+        """GFPGAN は NVIDIA の非商用コードと CC BY-NC-SA 由来コードを含む。
+        「アプリは有効化していない」と書いているので、有効化されたら落とす。"""
+        offenders = []
+        for path in ROOT.rglob("*.py"):
+            rel = path.relative_to(ROOT).as_posix()
+            if rel.split("/")[0] in (".pixi", "build", "dist", "external", "tests"):
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            # `__main__` のデモは対象外 (引用符は ' でも " でもよい)
+            m = re.search(r"^if __name__ == ['\"]__main__['\"]", text, re.M)
+            body = text if m is None else text[:m.start()]
+            if "face_enhance=True" in body.replace(" ", ""):
+                offenders.append(rel)
+        self.assertEqual(offenders, [], "GFPGAN を有効化している。NOTICES の非商用一覧へ追加すること")
+
+    def test_nagi_inpaint2_の構成部品が記載されている(self):
+        if (ROOT / "helpers/ri2_helper.py").exists():
+            self.assertIn("nagi_inpaint2", self.notices)
+            for name in ("YOEO", "CreativeML OpenRAIL-M", "Apache-2.0"):
+                self.assertIn(name, self.notices)
