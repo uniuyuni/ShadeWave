@@ -19,6 +19,7 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `NAGI_DENOISE_BACKEND` | `coreml` | AI-NR（nagi_denoise）のバックエンド。`coreml` / `torch`。coremltools が無い場合は自動で `torch` に落ちる。 |
 | `NAGI_DENOISE_CHECKPOINT_DIR` | `checkpoints/nagi_denoise` | AI-NR の重み（`nagi_v2_l_ft2_final.pt` と `nagi_v2_l_ft2_t768_fp16.mlpackage`）の探索先。 |
 | `NAGI_DENOISE_WEIGHTS` | 未指定 | 上記に無い場合の nagi_denoise 側フォールバック（PyTorch checkpoint の明示パス）。 |
+| `NAGI_INPAINT2_MODELS` | `checkpoints/nagi_inpaint2` | AI 消去（nagi_inpaint2）の重みの置き場所。**ここだけを見る**（無ければ他を探さず、不足ファイル名と取得方法をエラーで出す）。 |
 | `NAGI_DENOISE_COREML_PACKAGE` | 未指定 | 同上（`.mlpackage` の明示パス）。 |
 | `NAGI_DENOISE_OFFLINE` | 未指定 | `1` で Hugging Face からのダウンロードを禁止する（ローカルキャッシュのみ）。 |
 
@@ -146,14 +147,6 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 
 | 変数 | 既定 | 用途 |
 | --- | --- | --- |
-| `RUNWARE_API_KEY` | 未指定 | Runware object eraser / inpaint 系API key。 |
-| `RUNWARE_API_URL` | `https://api.runware.ai/v1` | Runware API endpoint。 |
-| `RUNWARE_REQUEST_TIMEOUT` | `120` | Runware request timeout秒。 |
-| `RUNWARE_OBJECT_ERASER_MODEL` | `runware:300@1` | Object eraser model id。 |
-| `RUNWARE_OBJECT_ERASER_STEPS` | `4` | Object eraser steps。 |
-| `RUNWARE_OBJECT_ERASER_CFG` | `1` | Object eraser CFG scale。 |
-| `RUNWARE_OBJECT_ERASER_BLEND_DILATE` | `8` | Runware結果blend maskのdilate px。 |
-| `RUNWARE_OBJECT_ERASER_BLEND_BLUR` | `5` | Runware結果blend blur px。 |
 | `DASHSCOPE_API_KEY` | 未指定 | Qwen/DashScope image helper API key。 |
 | `DASHSCOPE_REQUEST_TIMEOUT` | `60` | DashScope request timeout秒。 |
 | `PLATYPUS_NANO_BANANA_MODEL` | `gemini-3.1-flash-image` | Nano Banana helper の通常model。 |

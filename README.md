@@ -21,7 +21,6 @@ The project is currently optimized for local desktop use on Apple Silicon macOS.
 | Compiler tools | Xcode Command Line Tools / Apple Clang |
 | Metadata tool | ExifTool CLI, e.g. `brew install exiftool` |
 | Network | Required during setup for external repositories, ICC profiles, and model weights |
-| Optional API key | `RUNWARE_API_KEY` for Runware-backed inpainting / object eraser features |
 
 Install pixi first, then run:
 
@@ -218,7 +217,7 @@ Important default settings live in `config.py` and are copied/migrated into `~/P
   Large weights are fetched with `aria2c` (installed by pixi) using multiple connections
   and resume, so re-running `./setup.sh` continues an interrupted download instead of
   starting over.
-- Runware-backed inpainting/object eraser features require `RUNWARE_API_KEY`; without it, that path is unavailable and may currently fail noisily.
+- AI Erase runs locally with nagi_inpaint2 (no API key, works offline). Its weights (about 4.5 GB) are fetched by setup.sh into `checkpoints/nagi_inpaint2/`. The first erase after launch takes 30–80 seconds to load the models.
 - PyTorch MPS may fall back to CPU for unsupported operators, which can make some AI paths slow.
 - Core ML tooling can lag behind the newest PyTorch releases; the project keeps compatibility through setup constraints and targeted install commands.
 - The macOS app build is unsigned and not notarized.

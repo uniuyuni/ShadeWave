@@ -784,10 +784,10 @@ if __name__ == '__main__':
                     self._schedule_ai_inpaint_ui_sync()
                 if inpaint_failed:
                     self._reset_ai_inpaint_processing_ui()
-                    # Show the failure verbatim (the Runware helper raises with the
-                    # real HTTP status/body, which names the actual problem) rather
-                    # than only logging it, so the user isn't left thinking Erase
-                    # silently did nothing.
+                    # Show the failure verbatim (the nagi_inpaint2 helper raises with
+                    # an actionable message, e.g. which weights are missing and how to
+                    # fetch them) rather than only logging it, so the user isn't left
+                    # thinking Erase silently did nothing.
                     self.show_warning_dialog(f"AI Erase (Inpaint) failed:\n\n{inpaint_error_msg}")
 
             if self.ai_job_manager:

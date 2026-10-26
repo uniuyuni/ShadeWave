@@ -378,6 +378,13 @@ def _kivy_pyinstaller_flags() -> list[str]:
     return extra
 
 
+def _diffusers_runtime_checked_packages() -> list[str]:
+    """diffusers が import 時にバージョンを照合する依存パッケージ名 ("python" は除く)。"""
+    from diffusers.dependency_versions_check import pkgs_to_check_at_runtime
+
+    return [p for p in pkgs_to_check_at_runtime if p != "python"]
+
+
 def _radiance_codec_binary_args(root: Path) -> list[str]:
     lib = root / "external" / "radiance_codec" / "codec" / "build" / "libradiance_codec.dylib"
     if not lib.is_file():
@@ -462,6 +469,15 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
         root / "external" / "nagi_denoise" / "nagi_denoise",
         "external/nagi_denoise/nagi_denoise",
     )
+    # AI 消去（helpers/nagi_inpaint2_helper.py）も同じく external/nagi_inpaint2 を
+    # sys.path に足して import する。重み (約 4.5GB) は checkpoints/nagi_inpaint2/ 側で、
+    # 上の checkpoints/ 一括同梱に含まれる。
+    _add_tree_files(
+        datas,
+        root,
+        root / "external" / "nagi_inpaint2" / "nagi_inpaint2",
+        "external/nagi_inpaint2/nagi_inpaint2",
+    )
 
     # 重複除去（同一ファイルの複数指定を防ぐ）
     seen: set[str] = set()
@@ -508,6 +524,7 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
         f"--paths={root / 'external' / 'libraw_enhanced'}",
         f"--paths={root / 'external' / 'depth_pro' / 'src'}",
         f"--paths={root / 'external' / 'nagi_denoise'}",
+        f"--paths={root / 'external' / 'nagi_inpaint2'}",
         "--noupx",
     ]
 
@@ -549,6 +566,23 @@ def _build_args(root: Path, name: str, bundle_id: str, icon: Path | None) -> lis
     args.extend(["--hidden-import", "radiance_codec"])
     for package in ("libraw_enhanced", "radiance_denoise", "depth_pro", "nagi_denoise", "coremltools"):
         args.extend(["--collect-all", package])
+
+    # AI 消去 (nagi_inpaint2)。helper は effects の関数内で import され、nagi_inpaint2 は
+    # sys.path 経由で読まれるので、静的解析が確実に辿れるよう明示する。
+    # diffusers は中身を _LazyModule で遅延 import するため、静的解析では
+    # スケジューラや AutoencoderKL の実体が漏れる。丸ごと (メタデータ込み) 集める。
+    for mod in ("helpers.nagi_inpaint2_helper", "nagi_inpaint2.api", "nagi_inpaint2.pipeline",
+                "nagi_inpaint2.removers", "nagi_inpaint2.lama", "nagi_inpaint2.stage_d",
+                "nagi_inpaint2.assets", "nagi_inpaint2.paths", "nagi_inpaint2.perceptual_space"):
+        args.extend(["--hidden-import", mod])
+    args.extend(["--collect-all", "diffusers"])
+    # diffusers は import 時に一部の依存のバージョンを importlib.metadata で照合する
+    # (dependency_versions_check.pkgs_to_check_at_runtime)。PyInstaller はコードは同梱しても
+    # dist-info を同梱しないことがあり、.app でだけ「No package metadata was found for requests」
+    # で AI 消去が落ちた (2026-10-26 に実機で発見)。一覧は diffusers 自身から読むので、
+    # diffusers を上げて照合対象が増えても追従する。
+    for pkg in _diffusers_runtime_checked_packages():
+        args.extend(["--copy-metadata", pkg])
 
     # SAM 3.1 は MLX で推論する。mlx は Metal シェーダライブラリ(.metallib)を
     # パッケージ内に持ち、mlx_vlm はモデル実装を動的 import するので collect-all が要る。

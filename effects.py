@@ -1373,11 +1373,12 @@ class InpaintEffect(Effect):
                     param['_mask1_restore_view_after_submit'] = True
                 return self.diff
 
-            import helpers.runware_object_eraser_helper as helper
-            #import helpers.sdxl_helper as helper
+            # AI 消去のエンジンは nagi_inpaint2 (external/nagi_inpaint2、ローカル実行)。
+            # モデルは helper がワーカープロセス内で使い回すので、setup() の読込みは初回だけ。
+            import helpers.nagi_inpaint2_helper as helper
 
             mask = self._build_mask_from_inpaint_list(img.shape)
-            client = helper.setup() # device=config.get_config('gpu_device'))
+            client = helper.setup()
 
             # 各バウンディングごとに渡す（predict_helper は image を in-place 更新して返す）
             img_work = img.copy()

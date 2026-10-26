@@ -120,7 +120,21 @@ class NonCommercialNoticeTest(unittest.TestCase):
         self.assertEqual(offenders, [], "GFPGAN を有効化している。NOTICES の非商用一覧へ追加すること")
 
     def test_nagi_inpaint2_の構成部品が記載されている(self):
-        if (ROOT / "helpers/ri2_helper.py").exists():
-            self.assertIn("nagi_inpaint2", self.notices)
-            for name in ("YOEO", "CreativeML OpenRAIL-M", "Apache-2.0"):
+        if (ROOT / "helpers/nagi_inpaint2_helper.py").exists():
+            self.assertIn("helpers/nagi_inpaint2_helper.py", self.notices)
+            for name in ("YOEO", "CreativeML OpenRAIL-M", "Apache-2.0", "checkpoints/nagi_inpaint2"):
                 self.assertIn(name, self.notices)
+
+    def test_重みを同梱するビルドなら_NOTICES_もそう書いている(self):
+        """**同梱しない、と書いていたのに実際は同梱していた** (2026-10-26 に発見)。
+        ビルドスクリプトが checkpoints/ を .app に入れる限り、NOTICES はそれを明記すること。"""
+        build = read_text("scripts/build_macos_app_pyinstaller.py")
+        if 'root / "checkpoints", "checkpoints"' in build:
+            self.assertNotIn("**not bundled**", self.notices)
+            self.assertIn("copies the whole `checkpoints/`", self.notices)
+
+    def test_消した_helper_を参照していない(self):
+        for gone in ("ri_helper.py", "ri2_helper.py", "sdxl_helper.py",
+                     "runware_object_eraser_helper.py"):
+            self.assertFalse((ROOT / "helpers" / gone).exists(), gone)
+            self.assertNotIn(f"helpers/{gone}", self.notices, gone)

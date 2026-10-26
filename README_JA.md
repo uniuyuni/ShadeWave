@@ -21,7 +21,6 @@ Shade Wave は、Python と Kivy で作られた macOS 向けの RAW/RGB フォ�
 | コンパイラ | Xcode Command Line Tools / Apple Clang |
 | メタデータツール | ExifTool CLI。例: `brew install exiftool` |
 | ネットワーク | セットアップ時に外部リポジトリ、ICCプロファイル、モデル重みの取得が必要 |
-| 任意APIキー | Runwareを使うインペイント/オブジェクト消去機能には `RUNWARE_API_KEY` が必要 |
 
 先に pixi をインストールしてから、以下を実行してください。
 
@@ -217,7 +216,7 @@ tests/                          パイプライン、UIフロー、ヘルパー�
 - セットアップは大きめです。SAM 3.1 と Depth Pro のチェックポイントだけで数GBになります。
   大きな重みは pixi が入れる `aria2c` で分割接続＋レジューム付きで取得するので、
   途中で切れても `./setup.sh` を再実行すれば続きから再開します。
-- Runwareを使うインペイント/オブジェクト消去機能には `RUNWARE_API_KEY` が必要です。未設定の場合、その経路は使えず、現状では派手に失敗する可能性があります。
+- AI 消去はローカルの nagi_inpaint2 で動きます（API キー不要・オフライン可）。重みは約 4.5GB で、setup.sh が `checkpoints/nagi_inpaint2/` に取得します。初回の消去はモデルの読込みに 30〜80 秒かかります。
 - PyTorch MPS は未対応演算でCPUフォールバックすることがあり、一部AI処理が遅くなる場合があります。
 - Core ML tooling は最新PyTorchへの追従が遅れることがあり、このプロジェクトではsetup制約と個別installコマンドで互換性を保っています。
 - macOSアプリビルドは未署名/未公証です。

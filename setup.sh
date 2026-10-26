@@ -220,6 +220,7 @@ ensure_external_repos() {
   clone_if_missing https://github.com/uniuyuni/radiance_denoise.git "$EXTERNAL_DIR/radiance_denoise"
   clone_if_missing https://github.com/gfacciol/demosaicnet_torch.git "$EXTERNAL_DIR/demosaicnet_torch"
   clone_if_missing https://github.com/uniuyuni/nagi_denoise.git "$EXTERNAL_DIR/nagi_denoise"
+  clone_if_missing https://github.com/uniuyuni/nagi_inpaint2.git "$EXTERNAL_DIR/nagi_inpaint2"
 }
 
 ensure_depth_pro() {
@@ -260,6 +261,17 @@ PY
     return 1
   fi
   echo "nagi_denoise の重みを配置しました: $dest"
+}
+
+# AI 消去（nagi_inpaint2）の重み 14 件（約 4.5GB）を checkpoints/nagi_inpaint2/ に取得する。
+# 一覧（リビジョン固定・sha256）は external/nagi_inpaint2/nagi_inpaint2/assets.py が持つので、
+# ここにはファイル名も URL も書かない（nagi_denoise と同じ流儀）。取得したものは sha256 で検証し、
+# 揃っていれば何もしない。Hugging Face からの取得は中断しても続きから再開する。
+ensure_nagi_inpaint2_weights() {
+  local dest="checkpoints/nagi_inpaint2"
+  PYTHONPATH="$EXTERNAL_DIR/nagi_inpaint2${PYTHONPATH:+:$PYTHONPATH}" \
+    pixi run python -m nagi_inpaint2.fetch --dest "$dest" || return 1
+  echo "nagi_inpaint2 の重みを配置しました: $dest"
 }
 
 # SAM 3.1 の重み（MLX 版）を checkpoints/sam3.1-mlx/ に取得する。
@@ -349,6 +361,8 @@ else
 fi
 
 retry ensure_nagi_denoise_weights
+
+retry ensure_nagi_inpaint2_weights
 
 retry ensure_sam3_mlx_weights
 

@@ -74,7 +74,7 @@
 | --- | --- |
 | `cores/` | Kivy非依存の画像処理コア、色変換、クロップ/変形、マスクアルゴリズム。 |
 | `widgets/` | Kivy UI部品。`mask_editor2.py` はMask2 UI実装の中心。 |
-| `helpers/` | 外部AI/ネイティブバックエンド接続。SAM 3.1(MLX)、Depth Pro、nagi_denoise、Runwareなど。 |
+| `helpers/` | 外部AI/ネイティブバックエンド接続。SAM 3.1(MLX)、Depth Pro、nagi_denoise、nagi_inpaint2（AI 消去）など。 |
 
 ## 2. 静的アーキテクチャ
 
@@ -858,7 +858,7 @@ config.py のデフォルト
 | `nagi_denoise` | AI-NR本体。既定はCoreML fp16 `.mlpackage`、無ければtorchへfallback。 |
 | `radiance_denoise` | native extension build、Metal availability。 |
 | `mediapipe` | NumPy 2維持のため `--no-deps` install。 |
-| `Runware` | `RUNWARE_API_KEY` が無いとRunware系inpaint/object eraserは使えない。 |
+| `nagi_inpaint2` | AI 消去本体（`external/nagi_inpaint2`）。重み 14 件 4.47GB は `checkpoints/nagi_inpaint2/`。不足時は読込み前にエラー。 |
 | `exiftool` | metadata読取/書込。未導入・異常metadataで差が出る。 |
 
 ### GPU/CPU
@@ -954,17 +954,19 @@ config.py のデフォルト
 - EXRはHDR/負値/シーンリニアを維持するためclipしない。
 - JPEG/TIFF/PNG/JXL/HEIFは出力profile transferを適用し、`[0,1]` clip後に量子化する。
 
-### Runware API key
+### AI 消去（nagi_inpaint2）の重みが無い
 
 再現:
 
-1. `RUNWARE_API_KEY` 未設定。
-2. Runware backed inpaint/object eraserを使う。
+1. `checkpoints/nagi_inpaint2/` に重みが揃っていない（setup.sh 未実行、取得失敗など）。
+2. AI 消去（InpaintEffect）を実行する。
 
-仕様/現状:
+仕様:
 
-- helperは未設定warningを出す。
-- UI経路ではクラッシュまたは派手な失敗になる可能性がある。READMEにも既知制約として記載。
+- helper は**読込み前に**重みを照合し、不足ファイル名と取得方法
+  （`python -m nagi_inpaint2.fetch --dest ...`）を載せた例外を出す。
+- その例外は InpaintEffect の失敗ダイアログにそのまま表示される（無言で何もしない、にはならない）。
+- `$NAGI_INPAINT2_MODELS` を設定するとそこだけを見る。無くても他の場所を探さない。
 
 ### PyInstaller/frozen app
 

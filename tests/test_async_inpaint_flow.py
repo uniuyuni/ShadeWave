@@ -59,10 +59,13 @@ class AsyncInpaintFlowTest(unittest.TestCase):
         self.assertTrue(worker.has_pending_effect("InpaintEffect"))
         self.assertFalse(worker.has_pending_effect("PatchmatchInpaintEffect"))
 
-    def test_inpaint_effect_uses_runware_helper(self):
+    def test_inpaint_effect_uses_nagi_inpaint2_helper(self):
+        """AI 消去のエンジンは nagi_inpaint2 (ローカル)。破棄したエンジンに戻っていないこと。"""
         source = (ROOT / "effects.py").read_text(encoding="utf-8")
 
-        self.assertIn("helpers.runware_object_eraser_helper", source)
+        self.assertIn("import helpers.nagi_inpaint2_helper as helper", source)
+        for gone in ("runware_object_eraser_helper", "sdxl_helper", "ri_helper", "ri2_helper"):
+            self.assertNotIn(f"helpers.{gone}", source)
         self.assertNotIn("import helpers.qwen_image_helper as qih", source)
 
     def test_inpaint_diff_reuses_cached_image_key(self):

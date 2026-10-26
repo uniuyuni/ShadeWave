@@ -12,9 +12,16 @@ include the license notices generated from the exact bundled environment.
 
 Shade Wave itself is GPL-3.0-or-later, but **several AI model weights it uses
 are restricted to non-commercial use**. Shade Wave is therefore distributed for
-non-commercial use. These weights are fetched separately by `setup.sh` / on
-first use and are **not bundled** in the application, so that no additional
-restriction is placed on the GPL-licensed program itself.
+non-commercial use.
+
+In a development checkout these weights are fetched separately by `setup.sh`
+into `checkpoints/`. **The macOS `.app` built by
+`scripts/build_macos_app_pyinstaller.py` copies the whole `checkpoints/`
+directory into the bundle**, so a packaged build *does* contain them. The
+weights are separate data files aggregated with the program (not part of the
+GPL-licensed source), and their own terms (CC BY-NC 4.0 etc.) apply to them:
+a packaged build may only be distributed non-commercially, with the
+attributions in this file.
 
 | Component | Used by | Why it is non-commercial |
 |---|---|---|
@@ -221,8 +228,13 @@ Upstreams:
 
 ## nagi_inpaint2 (object removal, v2)
 
-`helpers/ri2_helper.py` uses the sibling **nagi_inpaint2** project
-(https://github.com/uniuyuni/nagi_inpaint2). Its components:
+AI Erase (`effects.InpaintEffect`) runs locally through
+`helpers/nagi_inpaint2_helper.py`, which imports the **nagi_inpaint2** project
+cloned by `setup.sh` into `external/nagi_inpaint2`
+(https://github.com/uniuyuni/nagi_inpaint2, source under its own license).
+Its weights (14 files, 4.47 GB, listed with pinned revisions and sha256 in
+`external/nagi_inpaint2/nagi_inpaint2/assets.py`) are fetched into
+`checkpoints/nagi_inpaint2/`. Components:
 
 - LaMa (big-lama) — **Apache-2.0** (see the LaMa section below)
 - YOEO (`unhzyx/yoeo`) — **Apache-2.0**
@@ -232,21 +244,22 @@ Upstreams:
   use-based restrictions in Attachment A of that license, which must be passed
   on to users.
 
-No non-commercial component is involved. Weights are not bundled.
+No non-commercial component is involved. The weights are bundled in a
+packaged `.app` together with the rest of `checkpoints/`; include the
+OpenRAIL-M license text and its use restrictions when distributing such a build.
 
 ## LaMa (big-lama)
 
-The `helpers/ri_helper.py` inpainting / object-eraser path uses the **big-lama**
-model as its structure model, loaded from `./checkpoints/big-lama.pt`
-(TorchScript weights). LaMa ("Resolution-robust Large Mask Inpainting with
+nagi_inpaint2 (above) uses the **big-lama** model as one of its two removal
+engines, loaded from `./checkpoints/nagi_inpaint2/big-lama.pt` (TorchScript
+weights, distributed by enesmsahin/simple-lama-inpainting). LaMa ("Resolution-robust Large Mask Inpainting with
 Fourier Convolutions", Suvorov et al.) is published by advimman/lama under the
 **Apache License 2.0**. The model weights and the LaMa source carry their own
 Apache-2.0 terms; include them when redistributing the weights or a packaged
 build that bundles them. Upstream: https://github.com/advimman/lama
 
-The surrounding inference framework (40MP tiling, HDR tone mapping, harmonic
-tone correction, PatchMatch texture, ShadeWave integration) is the sibling
-`nagi_inpaint` project and is not part of big-lama.
+The surrounding framework (cropping, perceptual-space mapping, Poisson
+compositing, ShadeWave integration) is nagi_inpaint2 and is not part of big-lama.
 
 ## Packaging Notes
 
