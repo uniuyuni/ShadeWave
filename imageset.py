@@ -497,7 +497,9 @@ class ImageSet:
         perf_trace.event("rgb_load.enter")
         # RGB画像で読み込んでみる
         with pyvips.Image.new_from_file(file_path) as vips_image:
-            img_array = np.array(vips_image)
+            # EXIF Orientation を画素に反映する（new_from_file は自動回転しない）。
+            # libvips 自身が読んだ向きで回すので、デコーダ側で回転済みの形式 (HEIF 等) を二重回転しない。
+            img_array = np.array(vips_image.autorot())
             # 浮動小数点で保存された画像はシーン基準 (1.0 を超える HDR を持ちうる)、整数 (JPEG/PNG/8-16bit TIFF/HEIF 等) は
             # 表示基準 (白 = 1.0)。float32 へ変換する前のデコード結果の dtype で決める。
             source_is_float = img_array.dtype.kind == 'f'
@@ -538,8 +540,10 @@ class ImageSet:
             # 画像からホワイトバランスパラメータ取得
             params.set_temperature_to_param(param, *core.invert_RGB2TempTint((1.0, 1.0, 1.0)))
             
-            # クロップとexifデータの回転
-            self._delete_exif_orientation(exif_data)
+            # exif のサイズは回転後の実寸に合わせ、Orientation は適用済みなので削除する
+            height, width = img_array.shape[:2]
+            core.set_exif_image_size(exif_data, 0, 0, width, height)
+            exif_data.pop("Orientation", None)
 
             # 自動露出調整値を適当に設定する
             param['rgb_or_raw'] = 'rgb'
