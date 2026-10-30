@@ -24,6 +24,7 @@ import params
 from cores.dcp_profile import DCPReader, DCPProcessor
 import cores.bit_depth_expansion as bit_depth_expansion
 import cores.core as core
+import cores.icc_profile as icc_profile
 from effect_backends import colour_functions_adapter as colour_functions
 import cores.color as color
 from enums import ImageFidelity, LoadStage
@@ -511,26 +512,27 @@ class ImageSet:
             if img_array.ndim == 2 or img_array.shape[2] == 1:
                 img_array = cv2.cvtColor(img_array, cv2.COLOR_GRAY2RGB)
 
-            # 色空間変更
-            def get_icc_profile_name(vips_image):                
-                # ICCプロファイルバイナリ取得
+            # 色空間変更 (埋め込み ICC の TRC でデコードし、リニア ProPhoto RGB へ)
+            try:
+                icc_data = vips_image.get("icc-profile-data") if vips_image.get_typeof("icc-profile-data") != 0 else None
+            except Exception:
+                icc_data = None
+
+            def get_icc_profile_name(icc_data):
+                if icc_data is None:
+                    return "sRGB"
                 try:
-                    icc_data = vips_image.get("icc-profile-data")
-                    if icc_data is None:
-                        return "sRGB"
-                    
                     # Pillowでパース
                     profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_data))
                     profile_name = ImageCms.getProfileDescription(profile)
                     return profile_name.strip()
-                    
-                except Exception as e:
+                except Exception:
                     return "sRGB"
 
-            src_icc_profile_name = get_icc_profile_name(vips_image)
-            from effect_backends import colour_functions_adapter as colour_functions
-            img_array = colour_functions.RGB_to_RGB(img_array, core.ICC_PROFILE_TO_COLOR_SPACE.get(src_icc_profile_name, 'sRGB'), 'ProPhoto RGB', config.get_config('cat'),
-                                            apply_cctf_decoding=True, apply_gamut_mapping=False)
+            src_icc_profile_name = get_icc_profile_name(icc_data)
+            img_array = icc_profile.rgb_to_prophoto_linear(img_array, icc_data, src_icc_profile_name,
+                                                           core.ICC_PROFILE_TO_COLOR_SPACE, config.get_config('cat'),
+                                                           colour_functions)
             img_array = colour_functions.apply_RGB_gamut_mapping(img_array).astype(np.float32)
 
             # 画像からホワイトバランスパラメータ取得

@@ -16,6 +16,7 @@ import define
 from enums import ImageFidelity
 from imageset import ImageSet
 from cores import hue_clip, highlight_shoulder
+from cores import icc_profile as icc_parser
 import effects
 import pipeline
 import params
@@ -140,15 +141,7 @@ def _icc_tag_table(icc_profile):
     path = _icc_profile_path(icc_profile)
     with open(path, 'rb') as f:
         data = f.read()
-
-    count = struct.unpack('>I', data[128:132])[0]
-    tags = {}
-    for i in range(count):
-        offset = 132 + i * 12
-        signature = data[offset:offset + 4].decode('latin1')
-        tag_offset, tag_size = struct.unpack('>II', data[offset + 4:offset + 12])
-        tags[signature] = data[tag_offset:tag_offset + tag_size]
-    return tags
+    return icc_parser.parse_tag_table(data)
 
 
 def _icc_xyz_tag_value(tag):
