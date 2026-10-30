@@ -2352,35 +2352,6 @@
                                 VSeparator:
 
                                 HeadLabel:
-                                    id: switch_solid_color
-                                    text: ' Solid Color'
-                                    on_press: root.begin_history_effect_ctrl(2, 'solid_color')
-                                    on_active: root.apply_effects_lv(2, 'solid_color')
-                                    on_release: root.end_history_effect_ctrl(2, 'solid_color')
-
-                                ParamSlider:
-                                    id: slider_solid_color
-                                    text: "Opacity"
-                                    min: 0
-                                    max: 100
-                                    value: 0
-                                    step: 1
-                                    on_slider: root.apply_effects_lv(2, 'solid_color')
-                                    on_before_edit: root.begin_history_effect_ctrl(2, 'solid_color')
-                                    on_after_edit: root.end_history_effect_ctrl(2, 'solid_color')
-
-                                VSpacer:
-                                    ref_height: 4
-
-                                CWColorPicker:
-                                    id: cp_solid_color
-                                    on_current_color: root.apply_effects_lv(2, 'solid_color')
-                                    on_before_edit: root.begin_history_effect_ctrl(2, 'solid_color')
-                                    on_after_edit: root.end_history_effect_ctrl(2, 'solid_color')
-
-                                VSeparator:
-
-                                HeadLabel:
                                     id: switch_global
                                     text: ' Global Color'
                                     on_press: root.begin_history_effect_ctrl(2, 'color_separation')
@@ -2475,6 +2446,35 @@
                                     on_before_edit: root.begin_history_effect_ctrl(2, 'color_separation')
                                     on_slider: root.apply_effects_lv(2, 'color_separation')
                                     on_after_edit: root.end_history_effect_ctrl(2, 'color_separation')
+
+                                VSeparator:
+
+                                HeadLabel:
+                                    id: switch_solid_color
+                                    text: ' Solid Color'
+                                    on_press: root.begin_history_effect_ctrl(2, 'solid_color')
+                                    on_active: root.apply_effects_lv(2, 'solid_color')
+                                    on_release: root.end_history_effect_ctrl(2, 'solid_color')
+
+                                ParamSlider:
+                                    id: slider_solid_color
+                                    text: "Opacity"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'solid_color')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'solid_color')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'solid_color')
+
+                                VSpacer:
+                                    ref_height: 4
+
+                                CWColorPicker:
+                                    id: cp_solid_color
+                                    on_current_color: root.apply_effects_lv(2, 'solid_color')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'solid_color')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'solid_color')
 
                                 VSeparator:
 
