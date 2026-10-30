@@ -230,6 +230,7 @@ tests/                          パイプライン、UIフロー、ヘルパー�
 - パイプライン、マスク再生、Effectパラメータバインディング、エクスポート挙動、UIフローの回帰テストを重視します。
 - ダウンロード済みチェックポイントや生成されたビルド成果物はコミットしないでください。
 - リファクタリング指針は `docs/refactoring-guidelines.md` にあります。
+- LibRaw と lensfun DB の更新は `pixi run update-lensfun-libraw`（`--check` で確認のみ）。詳細は `docs/update-lensfun-libraw.md`。
 
 よく使うコマンド:
 

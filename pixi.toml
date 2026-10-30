@@ -13,6 +13,8 @@ scripts = ["scripts/pixi_env_libraw.sh"]
 build-macos-app = { cmd = "python scripts/build_macos_app_pyinstaller.py" }
 # GitHub から最新 LibRaw を取得して .pixi/libraw-install にビルドします
 build-libraw = { cmd = "bash scripts/build_libraw_from_external.sh" }
+# lensfun DB と LibRaw(master) を上流の最新へ更新（--check で確認のみ。--help で全オプション）
+update-lensfun-libraw = { cmd = "python scripts/update_lensfun_libraw.py" }
 # 拡張モジュールのみ再ビルド（ローカル LibRaw は .pixi/libraw-install を参照）
 install-libraw-enhanced = { cmd = "CC=/usr/bin/clang CXX=/usr/bin/clang++ python -m pip --disable-pip-version-check install -e external/libraw_enhanced --no-build-isolation --force-reinstall --no-deps --no-cache-dir" }
 install-radiance-codec = { cmd = "python -m pip --disable-pip-version-check install -e external/radiance_codec --no-build-isolation --force-reinstall --no-deps --no-cache-dir" }

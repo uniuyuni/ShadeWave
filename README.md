@@ -231,6 +231,7 @@ Important default settings live in `config.py` and are copied/migrated into `~/P
 - Prefer focused tests for pipeline, mask replay, effect parameter binding, export behavior, and UI flow regressions.
 - Do not commit downloaded checkpoints or generated build outputs.
 - Refactoring guidance lives in `docs/refactoring-guidelines.md`.
+- To update LibRaw and the lensfun database, run `pixi run update-lensfun-libraw` (`--check` only reports). See `docs/update-lensfun-libraw.md`.
 
 Useful commands:
 

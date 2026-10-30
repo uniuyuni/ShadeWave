@@ -188,14 +188,22 @@ ensure_libraw_enhanced() {
   local marker="$repo_dir/external/LibRaw-master/src/metadata/identify.cpp"
   if [ ! -f "$marker" ]; then
     mkdir -p "$repo_dir/external"
-    local ver="0.22.1"
+    # LibRaw は scripts/update_lensfun_libraw.py が更新するコミットに固定する（tag 名でも可）。
+    local libraw_ref="2caab57e269cc7fce17c3189e4d4d7e3e5861875"
     local t
     t="$(mktemp)"
-    download_file "https://github.com/LibRaw/LibRaw/archive/refs/tags/${ver}.tar.gz" "$t"
+    download_file "https://github.com/LibRaw/LibRaw/archive/${libraw_ref}.tar.gz" "$t"
     tar -xzf "$t" -C "$repo_dir/external"
     rm -f "$t"
     rm -rf "$repo_dir/external/LibRaw-master"
-    mv "$repo_dir/external/LibRaw-${ver}" "$repo_dir/external/LibRaw-master"
+    mv "$repo_dir/external/LibRaw-${libraw_ref}" "$repo_dir/external/LibRaw-master"
+    # 更新スクリプトが現在のコミットを判別できるようマーカーを書く（40桁 hex のときのみ sha を記録）
+    local libraw_sha=""
+    if [[ "$libraw_ref" =~ ^[0-9a-f]{40}$ ]]; then
+      libraw_sha="$libraw_ref"
+    fi
+    printf '{"ref": "%s", "sha": "%s"}\n' "$libraw_ref" "$libraw_sha" \
+      > "$repo_dir/external/LibRaw-master/.shadewave-libraw.json"
   fi
 
   local metal_src="$repo_dir/core/metal"

@@ -26,6 +26,7 @@ PyInstaller で macOS 用 .app をビルドする。
 from __future__ import annotations
 
 import argparse
+import datetime
 import importlib.util
 import os
 import plistlib
@@ -172,6 +173,55 @@ def _strip_lensfun_duplicate_dylibs(app_path: Path) -> None:
         if p.is_file():
             p.unlink()
             print("lensfunpy 重複除去:", p, file=sys.stderr)
+
+
+def _lensfun_user_db_dir() -> Path:
+    """update_lensfun_libraw.py が更新するユーザー lensfun DB（$XDG_DATA_HOME/lensfun/updates/version_N）。
+
+    N は liblensfun < 0.3.95 なら 1、以降は 2（更新スクリプトと同じ規則。互いに import せず独立させている）。
+    """
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    try:
+        import lensfunpy
+
+        n = 2 if tuple(lensfunpy.lensfun_version[:3]) >= (0, 3, 95) else 1
+    except Exception:
+        n = 1
+    return data_home / "lensfun" / "updates" / f"version_{n}"
+
+
+def _bundle_updated_lensfun_db(app_path: Path) -> None:
+    """更新済みのユーザー lensfun DB を .app 内の lensfunpy/db_files へ上書き同梱する。
+
+    wheel 同梱の DB は古い（lensfunpy 1.18.0 は 2023 年 7 月時点）。開発実行は起動時にユーザー DB を
+    読むが .app は読まないため、ビルド時に同梱 DB を差し替える。署名前に実行すること。
+    """
+    src = _lensfun_user_db_dir()
+    xmls = sorted(src.glob("*.xml")) if src.is_dir() else []
+    stamp = src / "timestamp.txt"
+    if not xmls or not stamp.is_file():
+        print(
+            "lensfun DB 更新なし: wheel 同梱の DB を使います（pixi run update-lensfun-libraw で更新できます）",
+            file=sys.stderr,
+        )
+        return
+    target = app_path / "Contents" / "Resources" / "lensfunpy" / "db_files"
+    if not target.is_dir():
+        # Frameworks 側は Resources への symlink なので実体を解決して書き込む
+        target = (app_path / "Contents" / "Frameworks" / "lensfunpy" / "db_files").resolve()
+    if not target.is_dir():
+        print("警告: .app 内に lensfunpy/db_files が見つからないため lensfun DB を同梱できません", file=sys.stderr)
+        return
+    for old in target.glob("*.xml"):
+        old.unlink()
+    for x in xmls:
+        shutil.copy2(x, target / x.name)
+    shutil.copy2(stamp, target / "timestamp.txt")
+    try:
+        ts_text = datetime.datetime.fromtimestamp(int(stamp.read_text().strip())).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        ts_text = "不明"
+    print(f"lensfun DB を同梱しました: {len(xmls)} ファイル（DB 日時 {ts_text}）-> {target}")
 
 
 def _create_framework_lib_symlinks(app_path: Path) -> None:
@@ -682,6 +732,7 @@ def main() -> None:
     app = distpath / f"{args.name}.app"
     if app.is_dir():
         _strip_lensfun_duplicate_dylibs(app)
+        _bundle_updated_lensfun_db(app)
         _replace_pil_harfbuzz(app)
         _patch_cv2_iconv_to_system(app)
         _create_framework_lib_symlinks(app)
