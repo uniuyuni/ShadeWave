@@ -1702,6 +1702,26 @@
                                 VSeparator:
 
                                 HeadLabel:
+                                    id: switch_capture_sharpening
+                                    text: ' Capture Sharpening'
+                                    on_press: root.begin_history_effect_ctrl(0, 'capture_sharpening')
+                                    on_active: root.apply_effects_lv(0, 'capture_sharpening')
+                                    on_release: root.end_history_effect_ctrl(0, 'capture_sharpening')
+
+                                ParamSlider:
+                                    id: slider_capture_sharpening_amount
+                                    text: "Amount"
+                                    min: 0
+                                    max: 100
+                                    value: 55
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'capture_sharpening')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'capture_sharpening')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'capture_sharpening')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_lens_modifier
                                     text: ' Lens Modifier'
                                     on_press: root.begin_history_effect_ctrl(0, 'lens_modifier')

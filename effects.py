@@ -14,6 +14,7 @@ import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
+import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
 import cores.flare_removal as flare_removal
@@ -1010,6 +1011,49 @@ class PSFRestorationEffect(Effect):
         if needed or self.diff is None:
             self.hash = combined_hash
             self.diff = psf_restoration.restore_diffraction(img, N, pitch, strength, ai_demosaic=ai_demosaic)
+        return self.diff
+
+
+# RAW キャプチャーシャープ（デモザイク直後の中域ディテール補償）
+class CaptureSharpeningEffect(Effect):
+    param_bindings = (
+        SwitchBinding('switch_capture_sharpening', True, "switch_capture_sharpening"),
+        SliderBinding('capture_sharpening_amount', capture_sharpening.DEFAULT_SLIDER, "slider_capture_sharpening_amount"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.execution_mode = ExecutionMode.ASYNC
+        self.keep_async_result = True
+
+    def make_diff(self, img, param, efconfig):
+        enabled = self._get_param(param, 'switch_capture_sharpening')
+        amount = self._get_param(param, 'capture_sharpening_amount')
+        # 撮って出し JPG/TIFF は既にシャープ済み。sigma はセンサー画素単位なのでフル解像度のみ。
+        if (
+            enabled == False
+            or amount is None
+            or amount <= 0
+            or param.get('rgb_or_raw') != 'raw'
+            or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
+            or not _full_fidelity_ready_for_lens_modifier(efconfig)
+        ):
+            if efconfig.processor is not None:
+                efconfig.processor.cancel_effect(self.__class__.__name__)
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        param_hash = hash(('capture_sharpening', amount))
+
+        handled, result = self.try_async_execution(img, param, efconfig, param_hash)
+        if handled:
+            return result
+
+        needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+        if needed or self.diff is None:
+            self.hash = combined_hash
+            self.diff = capture_sharpening.capture_sharpen(img, capture_sharpening.slider_to_amount(amount))
         return self.diff
 
 
@@ -6984,6 +7028,7 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0['bokeh_refine'] = BokehRefineEffect()
     lv0['psf_restoration'] = PSFRestorationEffect()
     lv0['remove_chromatic_aberration'] = RemoveChromaticAberrationEffect()
+    lv0['capture_sharpening'] = CaptureSharpeningEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)
     lv0['lens_character'] = LensCharacterEffect()
     lv0['subpixel_shift'] = SubpixelShiftEffect()

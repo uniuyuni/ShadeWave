@@ -4729,6 +4729,8 @@ if __name__ == '__main__':
             self._set_disabled_for_ids(
                 (
                     'switch_lens_modifier',
+                    'switch_capture_sharpening',
+                    'slider_capture_sharpening_amount',
                     'switch_lens_character',
                     'slider_lens_character_glare',
                     'slider_lens_character_rendering',

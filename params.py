@@ -173,6 +173,7 @@ def _sync_lensfun_from_loaded_primary(param):
 # スイッチだけは従来どおり param に（pmck に残り得る＝ユーザーがオフにした場合）
 _LENS_LIKE_DEFAULT_TRUE_KEYS = (
     "switch_lens_modifier",
+    "switch_capture_sharpening",
 )
 
 

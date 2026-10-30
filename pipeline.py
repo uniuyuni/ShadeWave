@@ -150,6 +150,7 @@ def _debug_pipeline_param_summary(effect_name, param, effect=None):
             "grain_color",
             "grain_seed",
         ),
+        "capture_sharpening": ("switch_capture_sharpening", "capture_sharpening_amount"),
         "vignette": (
             "switch_vignette",
             "vignette_intensity",
