@@ -290,11 +290,12 @@ class ToneEvBandsTest(unittest.TestCase):
 
 
 class _Efconfig(effects.EffectConfig):
-    def __init__(self, is_zoomed=False, mode=EffectMode.PREVIEW, stable=4321):
+    def __init__(self, is_zoomed=False, mode=EffectMode.PREVIEW, stable=4321, file_path="a.jpg"):
         super().__init__()
         self.is_zoomed = is_zoomed
         self.mode = mode
         self.stable_upstream_hash = stable
+        self.file_path = file_path
         self.disp_info = (0, 0, 64, 64, 1.0)
         self.resolution_scale = 1.0
 
@@ -331,6 +332,40 @@ class ToneWhitePointCacheTest(unittest.TestCase):
         self.assertFalse(eff._white_point_provisional)
         self.assertNotEqual(eff._white_point, provisional)
         self.assertEqual(eff._white_point, tone_adapter.estimate_white_point(full))
+
+    def test_zoomed_upstream_change_keeps_stable_white_point(self):
+        # 全体表示で作った白点があれば、ズーム中に上流(=キー)が変わっても
+        # 可視領域から作り直さず、全体の白点を使い続ける。
+        full = _smooth_image(64, 64, 41)
+        zoomed = full[:16, :16] * 0.2 + 0.05
+        self.assertNotEqual(tone_adapter.estimate_white_point(zoomed),
+                            tone_adapter.estimate_white_point(full))
+        eff = effects.ToneEffect()
+        eff.make_diff(full, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=1))
+        stable = eff._white_point
+        eff.make_diff(zoomed, dict(self.PARAM), _Efconfig(is_zoomed=True, stable=2))
+        self.assertEqual(eff._white_point, stable)
+        self.assertTrue(eff._white_point_provisional)
+
+    def test_stable_frame_after_zoomed_upstream_change_recomputes_white_point(self):
+        full = _smooth_image(64, 64, 43)
+        full2 = full * 2.5
+        zoomed = full[:16, :16] * 0.2 + 0.05
+        eff = effects.ToneEffect()
+        eff.make_diff(full, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=1))
+        eff.make_diff(zoomed, dict(self.PARAM), _Efconfig(is_zoomed=True, stable=2))
+        eff.make_diff(full2, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=2))
+        self.assertFalse(eff._white_point_provisional)
+        self.assertEqual(eff._white_point, tone_adapter.estimate_white_point(full2))
+
+    def test_zoomed_frame_of_another_image_does_not_reuse_stable_white_point(self):
+        full = _smooth_image(64, 64, 47)
+        zoomed = full[:16, :16] * 0.2 + 0.05
+        eff = effects.ToneEffect()
+        eff.make_diff(full, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=1, file_path="x.jpg"))
+        eff.make_diff(zoomed, dict(self.PARAM), _Efconfig(is_zoomed=True, stable=2, file_path="y.jpg"))
+        self.assertEqual(eff._white_point, tone_adapter.estimate_white_point(zoomed))
+        self.assertTrue(eff._white_point_provisional)
 
     def test_upstream_slider_change_invalidates_white_point(self):
         full = _smooth_image(64, 64, 17)

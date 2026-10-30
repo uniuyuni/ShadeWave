@@ -140,6 +140,42 @@ class ZoomStableEstimateFlowTest(unittest.TestCase):
         self.assertEqual(white_a, b.white)
         np.testing.assert_allclose(out_a, out_b, rtol=0, atol=1e-6)
 
+    def test_upstream_change_while_zoomed_keeps_whole_image_white_point(self):
+        # ズーム中に非同期の lv0 エフェクト完了や image_fidelity 切替で
+        # stable_upstream_hash が変わっても、可視領域だけから白点を作り直して
+        # プレビューが明るくなってはいけない(画素は変えない切替で検証する)。
+        s = self.session(image_fidelity='preview')
+        s.render()
+        fit_white = s.white
+        z1 = s.render(zoomed=True, click=ZOOM_CLICK, reuse=False)
+        self.assertEqual(s.white, fit_white)
+
+        s.param['image_fidelity'] = 'full'  # stable_upstream_hash が変わる(画素は同じ)
+        z2 = s.render(zoomed=True, click=ZOOM_CLICK, reuse=True)
+
+        self.assertEqual(s.white, fit_white)
+        self.assertAlmostEqual(float(z2.mean()) / float(z1.mean()), 1.0, delta=0.01)
+
+    def test_unzoom_after_upstream_change_recomputes_stable_white_point(self):
+        s = self.session(image_fidelity='preview')
+        s.render()
+        s.render(zoomed=True, click=ZOOM_CLICK, reuse=False)
+        s.param['image_fidelity'] = 'full'
+        s.render(zoomed=True, click=ZOOM_CLICK, reuse=True)
+        self.assertTrue(s.effects[2]['tone']._white_point_provisional)
+
+        # 全体表示へ戻す(ズーム用の disp_info は全体表示では使わない)
+        s.param.pop('disp_info', None)
+        out_a = s.render(reuse=False)
+
+        # 新しい上流状態で全体表示から始めた場合と同じ結果になる
+        b = self.session(image_fidelity='full')
+        out_b = b.render()
+        self.assertFalse(s.effects[2]['tone']._white_point_provisional)
+        self.assertEqual(s.white, b.white)
+        self.assertEqual(s.pivot, b.pivot)
+        np.testing.assert_allclose(out_a, out_b, rtol=0, atol=1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

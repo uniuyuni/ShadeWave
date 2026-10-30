@@ -128,11 +128,12 @@ class FlareRemovalCoreTest(unittest.TestCase):
 
 
 class _Efconfig(effects.EffectConfig):
-    def __init__(self, is_zoomed=False, mode=EffectMode.PREVIEW, stable=1234):
+    def __init__(self, is_zoomed=False, mode=EffectMode.PREVIEW, stable=1234, file_path="a.jpg"):
         super().__init__()
         self.is_zoomed = is_zoomed
         self.mode = mode
         self.stable_upstream_hash = stable
+        self.file_path = file_path
 
 
 class FlareRemovalEffectTest(unittest.TestCase):
@@ -207,6 +208,54 @@ class FlareRemovalEffectTest(unittest.TestCase):
 
         self.assertFalse(effect._estimate_provisional)
         self.assertGreater(float(np.max(np.abs(effect._estimate[0] - provisional[0]))), 1.0e-4)
+
+    @staticmethod
+    def _images(seed):
+        rng = np.random.default_rng(seed)
+        full = rng.random((64, 64, 3), dtype=np.float32) * 0.8
+        full[0, 0] = 0.0
+        full += np.array([0.01, 0.02, 0.05], dtype=np.float32)
+        return full, full[:16, :16] + 0.25
+
+    def test_zoomed_upstream_change_keeps_the_stable_estimate(self):
+        # 全体表示で作った推定があれば、ズーム中に上流(=キー)が変わっても
+        # 可視領域から作り直さず、全体の推定を使い続ける。
+        full, zoomed = self._images(41)
+        direct_zoomed = flare_removal.estimate_flare(zoomed, percentile=0.1)
+        effect = effects.FlareRemovalEffect()
+        effect.make_diff(full, self._param(), _Efconfig(is_zoomed=False, stable=1))
+        stable_estimate = effect._estimate
+        self.assertGreater(float(np.max(np.abs(stable_estimate[0] - direct_zoomed[0]))), 1.0e-4)
+
+        effect.make_diff(zoomed, self._param(), _Efconfig(is_zoomed=True, stable=2))
+
+        np.testing.assert_allclose(effect._estimate[0], stable_estimate[0])
+        self.assertEqual(effect._estimate[1], stable_estimate[1])
+        self.assertTrue(effect._estimate_provisional)
+
+    def test_stable_frame_after_zoomed_upstream_change_recomputes_the_estimate(self):
+        full, zoomed = self._images(43)
+        full2 = full * 0.5 + 0.1
+        effect = effects.FlareRemovalEffect()
+        effect.make_diff(full, self._param(), _Efconfig(is_zoomed=False, stable=1))
+        effect.make_diff(zoomed, self._param(), _Efconfig(is_zoomed=True, stable=2))
+        effect.make_diff(full2, self._param(), _Efconfig(is_zoomed=False, stable=2))
+
+        self.assertFalse(effect._estimate_provisional)
+        direct = flare_removal.estimate_flare(full2, percentile=0.1)
+        np.testing.assert_allclose(effect._estimate[0], direct[0])
+        self.assertEqual(effect._estimate[1], direct[1])
+
+    def test_zoomed_frame_of_another_image_does_not_reuse_the_stable_estimate(self):
+        full, zoomed = self._images(47)
+        effect = effects.FlareRemovalEffect()
+        effect.make_diff(full, self._param(), _Efconfig(is_zoomed=False, stable=1, file_path="x.jpg"))
+        effect.make_diff(zoomed, self._param(), _Efconfig(is_zoomed=True, stable=2, file_path="y.jpg"))
+
+        direct = flare_removal.estimate_flare(zoomed, percentile=0.1)
+        np.testing.assert_allclose(effect._estimate[0], direct[0])
+        self.assertEqual(effect._estimate[1], direct[1])
+        self.assertTrue(effect._estimate_provisional)
 
     def test_export_frame_counts_as_stable_even_though_is_zoomed_is_true(self):
         image = np.random.default_rng(31).random((32, 32, 3), dtype=np.float32) * 0.8

@@ -3804,8 +3804,9 @@ class FlareRemovalEffect(Effect):
     推定値は「ズーム/クロップで効き方が変わらない」ことを最優先する。lv2 の時点で
     efconfig.stable_upstream_hash は lv0 終了時の値(=クロップ前・ズーム非依存)で
     固定されているので、これをキャッシュキーにする。ズーム中のプレビューは可視領域
-    しか受け取らないため、そこで作った推定は暫定扱いにし、全体表示か EXPORT の
-    安定フレームで必ず作り直す。
+    しか受け取らないため、ズーム中は最後に安定フレームで作った推定を使い続け
+    (上流が変わっても可視領域から作り直さない)、全体表示か EXPORT の安定フレームで
+    必ず作り直す。
     """
     param_bindings = (
         SwitchBinding('switch_flare_removal', True, "switch_flare_removal"),
@@ -3819,9 +3820,21 @@ class FlareRemovalEffect(Effect):
         # 推定はソース画像に紐づくので reeffect() では捨てない(捨てると
         # スライダーを動かすたびに再推定が走り、効き方が微妙に揺れる)。
         # ソースが変われば _source_key が変わるので自動的に作り直される。
-        self._estimate_key = None
-        self._estimate = None
-        self._estimate_provisional = True
+        # 値は (offset, white) のタプル。
+        self._flare_estimate = _StableImageEstimate()
+
+    # 旧属性名との互換(テストや他コードが参照する)
+    @property
+    def _estimate(self):
+        return self._flare_estimate.value
+
+    @property
+    def _estimate_key(self):
+        return self._flare_estimate.key
+
+    @property
+    def _estimate_provisional(self):
+        return self._flare_estimate.provisional
 
     @staticmethod
     def _source_key(efconfig, flare_range):
@@ -3832,23 +3845,15 @@ class FlareRemovalEffect(Effect):
 
     @staticmethod
     def _is_stable_frame(efconfig):
-        # EXPORT はクロップ後の全体を処理するので、全体表示プレビューと同じ推定になる。
-        if getattr(efconfig, "mode", None) == EffectMode.EXPORT:
-            return True
-        return not bool(getattr(efconfig, "is_zoomed", False))
+        return _is_stable_frame(efconfig)
 
     def _resolve_estimate(self, rgb, efconfig, flare_range):
         key = self._source_key(efconfig, flare_range)
-        stable = self._is_stable_frame(efconfig)
-        if (self._estimate is not None
-                and self._estimate_key == key
-                and not (self._estimate_provisional and stable)):
-            return self._estimate
-
-        self._estimate = flare_removal.estimate_flare(rgb, percentile=flare_range)
-        self._estimate_key = key
-        self._estimate_provisional = not stable
-        return self._estimate
+        # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
+        return self._flare_estimate.resolve(
+            key, self._is_stable_frame(efconfig),
+            lambda: flare_removal.estimate_flare(rgb, percentile=flare_range),
+            source=_estimate_source_key(efconfig))
 
     def make_diff(self, rgb, param, efconfig):
         switch_flare_removal = self._get_param(param, 'switch_flare_removal')
@@ -4179,26 +4184,55 @@ def _make_upstream_estimate_key(efconfig, param, upstream_effects):
     return hash((key, upstream_param_key))
 
 
+def _estimate_source_key(efconfig):
+    """推定値の元になるソース画像の同一性。
+
+    画像を切り替えればズームも解除されるので通常は問題にならないが、
+    別画像が他の画像の推定値を使い回さないための安全網として持つ。
+    """
+    return getattr(efconfig, "file_path", None)
+
+
 class _StableImageEstimate:
     """画像から求めた推定値を、ズーム中も安定させるためのキャッシュ。
 
-    key が一致していれば推定値を使い回す。ズーム中(安定でないフレーム)に作った値は
-    暫定扱いにし、次の安定フレームで必ず作り直す。Effect.reeffect() では捨てない。
+    key が一致していれば推定値を使い回す。ズーム中(安定でないフレーム)は可視領域
+    しか来ないので、そこから作った値は全体とかけ離れる。そのため、安定フレームで
+    最後に作った推定値(stable_value)を source ごとに覚えておき、ズーム中に上流が
+    変わって key が食い違っても、可視領域から作り直さずそれを使い続ける(暫定扱い)。
+    暫定値は次の安定フレームで必ず作り直す。Effect.reeffect() では捨てない。
     """
 
     def __init__(self):
         self.key = None
         self.value = None
         self.provisional = True
+        # 最後に安定フレームで作った推定値と、その元になったソース画像の同一性
+        self.stable_value = None
+        self.stable_source = None
 
-    def resolve(self, key, stable, compute):
+    def resolve(self, key, stable, compute, source=None):
         if (self.value is not None
                 and self.key == key
                 and not (self.provisional and stable)):
             return self.value
+
+        if (not stable
+                and self.stable_value is not None
+                and self.stable_source == source):
+            # ズーム中は可視領域しか来ないので、そこから作り直すと全体とかけ離れた値になる。
+            # 上流が変わっても最後に全体から作った推定を使い続け、次の安定フレームで必ず作り直す。
+            self.key = key
+            self.value = self.stable_value
+            self.provisional = True
+            return self.value
+
         self.value = compute()
         self.key = key
         self.provisional = not stable
+        if stable:
+            self.stable_value = self.value
+            self.stable_source = source
         return self.value
 
 
@@ -4220,7 +4254,8 @@ class ContrastEffect(Effect):
         # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
         return self._pivot_estimate.resolve(
             key, _is_stable_frame(efconfig),
-            lambda: core.estimate_contrast_pivot(rgb))
+            lambda: core.estimate_contrast_pivot(rgb),
+            source=_estimate_source_key(efconfig))
 
     def make_diff(self, rgb, param, efconfig):
         switch_exposure_contrast = self._get_param(param, 'switch_exposure_contrast')
@@ -4353,7 +4388,8 @@ class ToneEffect(Effect):
         # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
         return self._white_estimate.resolve(
             key, self._is_stable_frame(efconfig),
-            lambda: tone_adapter.estimate_white_point(rgb))
+            lambda: tone_adapter.estimate_white_point(rgb),
+            source=_estimate_source_key(efconfig))
 
     def make_diff(self, rgb, param, efconfig):
         switch_tone = self._get_param(param, 'switch_tone')

@@ -161,11 +161,12 @@ class ContrastPivotEstimateTest(unittest.TestCase):
 
 
 class _Efconfig(effects.EffectConfig):
-    def __init__(self, is_zoomed=False, mode=EffectMode.PREVIEW, stable=4321):
+    def __init__(self, is_zoomed=False, mode=EffectMode.PREVIEW, stable=4321, file_path="a.jpg"):
         super().__init__()
         self.is_zoomed = is_zoomed
         self.mode = mode
         self.stable_upstream_hash = stable
+        self.file_path = file_path
         self.disp_info = (0, 0, 64, 64, 1.0)
         self.resolution_scale = 1.0
 
@@ -198,6 +199,40 @@ class ContrastPivotCacheTest(unittest.TestCase):
         self.assertFalse(eff._pivot_estimate.provisional)
         self.assertNotEqual(self._pivot(eff), provisional)
         self.assertEqual(self._pivot(eff), core.estimate_contrast_pivot(full))
+
+    def test_zoomed_upstream_change_keeps_stable_pivot(self):
+        # 全体表示で作ったピボットがあれば、ズーム中に上流(=キー)が変わっても
+        # 可視領域から作り直さず、全体のピボットを使い続ける。
+        full = _smooth_image(64, 64, 41)
+        zoomed = full[:16, :16] * 5.0 + 0.2
+        self.assertNotEqual(core.estimate_contrast_pivot(zoomed),
+                            core.estimate_contrast_pivot(full))
+        eff = effects.ContrastEffect()
+        eff.make_diff(full, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=1))
+        stable = self._pivot(eff)
+        eff.make_diff(zoomed, dict(self.PARAM), _Efconfig(is_zoomed=True, stable=2))
+        self.assertEqual(self._pivot(eff), stable)
+        self.assertTrue(eff._pivot_estimate.provisional)
+
+    def test_stable_frame_after_zoomed_upstream_change_recomputes_pivot(self):
+        full = _smooth_image(64, 64, 43)
+        full2 = full * 0.3
+        zoomed = full[:16, :16] * 5.0 + 0.2
+        eff = effects.ContrastEffect()
+        eff.make_diff(full, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=1))
+        eff.make_diff(zoomed, dict(self.PARAM), _Efconfig(is_zoomed=True, stable=2))
+        eff.make_diff(full2, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=2))
+        self.assertFalse(eff._pivot_estimate.provisional)
+        self.assertEqual(self._pivot(eff), core.estimate_contrast_pivot(full2))
+
+    def test_zoomed_frame_of_another_image_does_not_reuse_stable_pivot(self):
+        full = _smooth_image(64, 64, 47)
+        zoomed = full[:16, :16] * 5.0 + 0.2
+        eff = effects.ContrastEffect()
+        eff.make_diff(full, dict(self.PARAM), _Efconfig(is_zoomed=False, stable=1, file_path="x.jpg"))
+        eff.make_diff(zoomed, dict(self.PARAM), _Efconfig(is_zoomed=True, stable=2, file_path="y.jpg"))
+        self.assertEqual(self._pivot(eff), core.estimate_contrast_pivot(zoomed))
+        self.assertTrue(eff._pivot_estimate.provisional)
 
     def test_provisional_estimate_survives_reeffect(self):
         full = _smooth_image(64, 64, 19)
