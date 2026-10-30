@@ -937,6 +937,22 @@ class AsyncPipelineManager:
         return len(keys)
 
 
+def _stable_lv0_hash_component(effect_name, effect, param, efconfig):
+    """stable_upstream_hash に混ぜる lv0 エフェクトの値を返す。
+
+    Crop の hash は表示範囲 disp_info を含み、ズーム/パンで変わってしまう。
+    ズームに依存しない推定キーにするため、Crop だけは crop_rect と crop_editing を使う。
+    crop_editing は CropEditor 開閉で見える画像(未クロップ)が変わるのでキーに残す。
+    """
+    if effect_name == 'crop':
+        crop_rect = params.get_crop_rect(param)
+        return (
+            bool(getattr(efconfig, 'crop_editing', False)),
+            tuple(crop_rect) if crop_rect is not None else None,
+        )
+    return getattr(effect, 'hash', None)
+
+
 def process_pipeline(img, crop_image, is_zoomed, zoom_ratio, texture_width, texture_height, click_x, click_y, primary_effects, primary_param, mask_editor2, processor, pipeline_version, current_tab, loading_flag=-1, is_drag=False, center_pos=None, mask2_active=False, ai_image_cache=None, drag_quality=False):
     pipeline_drag_preview = bool(is_drag) and not preview_full_render_enabled(current_tab)
     timing = _new_pipeline_timing(is_drag)
@@ -1443,11 +1459,11 @@ def pipeline_lv0(img, effects, param, efconfig, processor=None):
         if _iter_t0 is not None:
             _t = time.perf_counter()
             efconfig.upstream_hash = hash((efconfig.upstream_hash, n, getattr(lv0[n], 'hash', None)))
-            efconfig.stable_upstream_hash = hash((efconfig.stable_upstream_hash, n, getattr(lv0[n], 'hash', None)))
+            efconfig.stable_upstream_hash = hash((efconfig.stable_upstream_hash, n, _stable_lv0_hash_component(n, lv0[n], param, efconfig)))
             overhead_components["upstream_hash_ms"] = (time.perf_counter() - _t) * 1000.0
         else:
             efconfig.upstream_hash = hash((efconfig.upstream_hash, n, getattr(lv0[n], 'hash', None)))
-            efconfig.stable_upstream_hash = hash((efconfig.stable_upstream_hash, n, getattr(lv0[n], 'hash', None)))
+            efconfig.stable_upstream_hash = hash((efconfig.stable_upstream_hash, n, _stable_lv0_hash_component(n, lv0[n], param, efconfig)))
 
         # Update upstream status if layer became preview
         if _iter_t0 is not None:
