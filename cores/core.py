@@ -426,72 +426,90 @@ def adjust_contrast(img, cf, c=0.5):
         
     return adjust_img
 
-def _median_sample(y, target_samples=250_000):
-    """median計算用の間引きビュー。
+# --- コントラスト(対数域ピボット + ソフトロールオフ) -------------------------
+# 以下の定数で効き方を調整する。
+CONTRAST_MID_GREY = 0.18                    # 18% グレー(ピボット推定の基準)
+CONTRAST_SLOPE_LOG2 = math.log2(1.5)        # +100 でピボット付近の傾きが 1.5 倍(-100 で 1/1.5)
+CONTRAST_RANGE_EV = 2.5                     # 傾きを変える範囲の半幅(EV)。外側は一定のずれに収束する
+CONTRAST_PIVOT_MIN_EV = -1.5                # ピボット推定値の下限 (18% グレー比の EV)
+CONTRAST_PIVOT_MAX_EV = 1.5                 # ピボット推定値の上限 (同上)
+CONTRAST_ANALYSIS_LONG_SIDE = 1024          # ピボット推定時の縮小後の長辺
+_CONTRAST_NORM_FLOOR = 1e-8                 # log に入れる前の n の下限
 
-    medianはソートが必要で画素数に対して非常に重い（40MP超で400ms超）。
-    ピボットは厳密な中央値である必要はない（外れ値に強い代表値が取れれば十分）ため、
-    格子状ストライドで target_samples 程度まで間引いてから計算する。
-    小さい画像（しきい値以下）はストライド1＝従来通り厳密な中央値になる。
+
+@lock_numba
+@njit(parallel=True, fastmath=True, cache=True)
+def _kernel_log_contrast(img, pivot, slope_m1, range_ev):
+    """n = 0.5*Y + 0.5*max(RGB) の対数 x = log2(n/pivot) をソフトに伸縮し、比で RGB に反映する。
+
+    x' = x + (s-1) * R * tanh(x / R)。ピボット付近の傾きは s、遠方では傾き 1 の一定ずれ。
+    ゲイン 2^(x'-x) を RGB に掛けるだけなので色の比は保たれ、0 は 0 のまま。
     """
-    h, w = y.shape[:2]
-    n = h * w
-    if n <= target_samples:
-        return y
-    stride = max(1, int(np.sqrt(n / target_samples)))
-    return y[::stride, ::stride]
+    h, w, c = img.shape
+    res = np.empty_like(img)
+    inv_pivot = 1.0 / pivot
+    inv_range = 1.0 / range_ev
+    for i in prange(h):
+        for j in range(w):
+            r = img[i, j, 0]
+            g = img[i, j, 1]
+            b = img[i, j, 2]
+            y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            m = max(r, max(g, b))
+            n = 0.5 * y + 0.5 * m
+            if n < _CONTRAST_NORM_FLOOR:
+                n = _CONTRAST_NORM_FLOOR
+            x = math.log2(n * inv_pivot)
+            gain = 2.0 ** (slope_m1 * range_ev * math.tanh(x * inv_range))
+            for k in range(c):
+                res[i, j, k] = img[i, j, k] * gain
+    return res
+
+
+def estimate_contrast_pivot(img):
+    """コントラストのピボット(線形値)を画像の n の中央値から推定する。
+
+    解析は長辺 CONTRAST_ANALYSIS_LONG_SIDE に縮小して行うので、プレビューと
+    フル解像度でほぼ同じ値になる。単発のホットピクセルにも引っ張られない。
+    """
+    src = np.asarray(img, dtype=np.float32)
+    h, w = src.shape[:2]
+    long_side = max(h, w)
+    if long_side > CONTRAST_ANALYSIS_LONG_SIDE:
+        f = CONTRAST_ANALYSIS_LONG_SIDE / long_side
+        src = cv2.resize(src, (max(1, round(w * f)), max(1, round(h * f))), interpolation=cv2.INTER_AREA)
+    if src.ndim == 2:
+        src = src[..., None]
+    if src.shape[-1] >= 3:
+        y = 0.2126 * src[..., 0] + 0.7152 * src[..., 1] + 0.0722 * src[..., 2]
+        n = 0.5 * y + 0.5 * np.max(src[..., :3], axis=-1)
+    else:
+        n = src[..., 0]
+    n = n[np.isfinite(n)]
+    pivot = float(np.median(n)) if n.size else CONTRAST_MID_GREY
+    lo = CONTRAST_MID_GREY * 2.0 ** CONTRAST_PIVOT_MIN_EV
+    hi = CONTRAST_MID_GREY * 2.0 ** CONTRAST_PIVOT_MAX_EV
+    return float(min(max(pivot, lo), hi))
+
 
 def adjust_luminance_contrast(img, cf, c=None):
-    """輝度ベースのコントラスト補正。
+    """対数域ピボットのコントラスト補正。
 
-    RGB に直接補正をかけず、輝度だけをピボット中心に拡大/縮小する。
-    ピボットは既定で画像の輝度中央値を使うため、暗め/明るめの画像でも
-    露出補正ではなく画像内の明暗差を広げる挙動になりやすい。
+    cf: スライダー値 -100〜100。c: ピボット(線形値)。None なら画像から推定する。
 
-    正の補正は RGB 比率を保つゲインで戻す。負の補正は YCbCr の Y だけを差し替え、
-    色差は軽く抑えることで、暗部持ち上げ時の彩度増幅と白っぽい浮きを避ける。
+    明るさ n を 18% グレー基準の EV で見て、ピボット付近だけ傾きを s 倍にし、
+    遠方(深い暗部・HDR ハイライト)は傾き 1 の一定ずれに収束させる。
+    傾きは常に min(1, s) 以上で単調、ずれは最大 ±(s-1)*R EV に収まる。
+    RGB には比(ゲイン)だけを掛けるので色相が保たれ、0 は 0 のまま・0 へ潰れない。
     """
     if cf == 0:
-        return img.copy()
+        return np.array(img, dtype=np.float32, copy=True)
 
-    img_f32 = np.asarray(img, dtype=np.float32)
-    y = cvtColorRGB2Gray(img_f32)
-    pivot = float(np.clip(np.median(np.clip(_median_sample(y), 0.0, 1.0)), 0.25, 0.75)) if c is None else c
-    effective_cf = float(cf)
-    if effective_cf < 0.0:
-        effective_cf *= 0.5
-    factor = np.float32(max(0.0, 1.0 + effective_cf / 100.0))
-    if effective_cf > 0.0:
-        shadow_weight = (0.2 + 0.8 * smoothstep(0.0, pivot, y)).astype(np.float32, copy=False)
-        local_factor = 1.0 + (factor - 1.0) * np.where(y < pivot, shadow_weight, 1.0)
-        adjusted_y = pivot + (y - pivot) * local_factor
-    else:
-        adjusted_y = pivot + (y - pivot) * factor
-    adjusted_y = np.maximum(adjusted_y, 0.0).astype(np.float32, copy=False)
-
-    if cf < 0:
-        lift = adjusted_y - y
-        shadow_lift_weight = (smoothstep(0.0, 0.055, y) * (0.25 + 0.75 * smoothstep(0.055, 0.24, y))).astype(np.float32, copy=False)
-        adjusted_y = np.where(lift > 0.0, y + lift * shadow_lift_weight, adjusted_y).astype(np.float32, copy=False)
-        ycbcr = hlsrgb.linear_rgb_to_ycbcr(img_f32)
-        _, cb, cr = cv2.split(ycbcr)
-        chroma_scale = (1.0 - min(1.0, -effective_cf / 100.0) * 0.12 * shadow_lift_weight).astype(np.float32, copy=False)
-        out_ycbcr = cv2.merge((
-            adjusted_y.astype(np.float32, copy=False),
-            (cb * chroma_scale).astype(np.float32, copy=False),
-            (cr * chroma_scale).astype(np.float32, copy=False),
-        ))
-        result = hlsrgb.linear_ycbcr_to_rgb(out_ycbcr).astype(np.float32, copy=False)
-        return np.maximum(result, np.minimum(img_f32, 0.0))
-
-    eps = np.float32(1e-6)
-    gain = np.divide(
-        adjusted_y,
-        y,
-        out=np.ones_like(y, dtype=np.float32),
-        where=np.abs(y) > eps,
-    )
-    return (img_f32 * gain[..., np.newaxis]).astype(np.float32, copy=False)
+    img_f32 = np.ascontiguousarray(img, dtype=np.float32)
+    if c is None:
+        c = estimate_contrast_pivot(img_f32)
+    slope = 2.0 ** (CONTRAST_SLOPE_LOG2 * float(cf) / 100.0)
+    return _kernel_log_contrast(img_f32, float(c), slope - 1.0, CONTRAST_RANGE_EV)
 
 def apply_level_adjustment(image, black_level=0, midtone_level=128, white_level=255):
     """

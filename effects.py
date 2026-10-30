@@ -4107,11 +4107,76 @@ class ExposureEffect(Effect):
 
         return self.diff
     
+def _is_stable_frame(efconfig):
+    """ズーム/クロップに依存しない推定を作れるフレームか。
+
+    EXPORT はクロップ後の全体を処理するので、全体表示プレビューと同じ推定になる。
+    """
+    if getattr(efconfig, "mode", None) == EffectMode.EXPORT:
+        return True
+    return not bool(getattr(efconfig, "is_zoomed", False))
+
+
+def _make_upstream_estimate_key(efconfig, param, upstream_effects):
+    """画像由来の推定値(白点・ピボット)のキャッシュキー。
+
+    stable_upstream_hash(無ければ upstream_hash)に、上流エフェクトのパラメータ値を混ぜる。
+    """
+    key = getattr(efconfig, "stable_upstream_hash", None)
+    if key is None:
+        key = getattr(efconfig, "upstream_hash", None)
+    upstream_param_key = hash(repr(tuple(
+        (k, param.get(k))
+        for e in upstream_effects
+        for b in getattr(e, 'param_bindings', ())
+        for k in [getattr(b, 'key', None)]
+        if k is not None
+    )))
+    return hash((key, upstream_param_key))
+
+
+class _StableImageEstimate:
+    """画像から求めた推定値を、ズーム中も安定させるためのキャッシュ。
+
+    key が一致していれば推定値を使い回す。ズーム中(安定でないフレーム)に作った値は
+    暫定扱いにし、次の安定フレームで必ず作り直す。Effect.reeffect() では捨てない。
+    """
+
+    def __init__(self):
+        self.key = None
+        self.value = None
+        self.provisional = True
+
+    def resolve(self, key, stable, compute):
+        if (self.value is not None
+                and self.key == key
+                and not (self.provisional and stable)):
+            return self.value
+        self.value = compute()
+        self.key = key
+        self.provisional = not stable
+        return self.value
+
+
 class ContrastEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_exposure_contrast', True, "switch_exposure_contrast", widget_attr="enabled"),
         SliderBinding('contrast', 0, "slider_contrast"),
     )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # ピボット推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # 推定はソース画像に紐づくので reeffect() では捨てない(ToneEffect の白点と同じ)。
+        self._pivot_estimate = _StableImageEstimate()
+
+    def _resolve_pivot(self, rgb, param, efconfig):
+        key = _make_upstream_estimate_key(efconfig, param, self.upstream_effects)
+        # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
+        return self._pivot_estimate.resolve(
+            key, _is_stable_frame(efconfig),
+            lambda: core.estimate_contrast_pivot(rgb))
 
     def make_diff(self, rgb, param, efconfig):
         switch_exposure_contrast = self._get_param(param, 'switch_exposure_contrast')
@@ -4120,14 +4185,14 @@ class ContrastEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((con))
+            rgb = core.type_convert(rgb, np.ndarray)
+            pivot = self._resolve_pivot(rgb, param, efconfig)
+            # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
+            # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
+            param_hash = hash((con, round(float(pivot), 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
-
-                rgb = core.type_convert(rgb, np.ndarray)
-                if con > 0:
-                    con *= 0.5
-                self.diff = core.adjust_luminance_contrast(rgb, con)
+                self.diff = core.adjust_luminance_contrast(rgb, con, c=pivot)
 
         return self.diff
 
@@ -4217,43 +4282,34 @@ class ToneEffect(Effect):
         # ここへ登録したエフェクトのパラメータから拾う。
         self.upstream_effects = []
         # 推定はソース画像に紐づくので reeffect() では捨てない(FlareRemovalEffect と同じ)。
-        self._white_point_key = None
-        self._white_point = None
-        self._white_point_provisional = True
+        self._white_estimate = _StableImageEstimate()
+
+    # 旧属性名との互換(テストや他コードが参照する)
+    @property
+    def _white_point(self):
+        return self._white_estimate.value
+
+    @property
+    def _white_point_key(self):
+        return self._white_estimate.key
+
+    @property
+    def _white_point_provisional(self):
+        return self._white_estimate.provisional
 
     def _make_white_point_key(self, efconfig, param):
-        key = getattr(efconfig, "stable_upstream_hash", None)
-        if key is None:
-            key = getattr(efconfig, "upstream_hash", None)
-        upstream_param_key = hash(repr(tuple(
-            (k, param.get(k))
-            for e in self.upstream_effects
-            for b in getattr(e, 'param_bindings', ())
-            for k in [getattr(b, 'key', None)]
-            if k is not None
-        )))
-        return hash((key, upstream_param_key))
+        return _make_upstream_estimate_key(efconfig, param, self.upstream_effects)
 
     @staticmethod
     def _is_stable_frame(efconfig):
-        # EXPORT はクロップ後の全体を処理するので、全体表示プレビューと同じ推定になる。
-        if getattr(efconfig, "mode", None) == EffectMode.EXPORT:
-            return True
-        return not bool(getattr(efconfig, "is_zoomed", False))
+        return _is_stable_frame(efconfig)
 
     def _resolve_white_point(self, rgb, param, efconfig):
         key = self._make_white_point_key(efconfig, param)
-        stable = self._is_stable_frame(efconfig)
-        if (self._white_point is not None
-                and self._white_point_key == key
-                and not (self._white_point_provisional and stable)):
-            return self._white_point
-
         # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
-        self._white_point = tone_adapter.estimate_white_point(rgb)
-        self._white_point_key = key
-        self._white_point_provisional = not stable
-        return self._white_point
+        return self._white_estimate.resolve(
+            key, self._is_stable_frame(efconfig),
+            lambda: tone_adapter.estimate_white_point(rgb))
 
     def make_diff(self, rgb, param, efconfig):
         switch_tone = self._get_param(param, 'switch_tone')
@@ -6970,6 +7026,10 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
 
     lv2['exposure'] = ExposureEffect()
     lv2['contrast'] = ContrastEffect()
+    # コントラストのピボットは上流(lv1 と、contrast より前に登録された lv2)の出力から推定する。
+    # stable_upstream_hash は lv0 終了時点の値しか持たないので、lv1/lv2 の上流エフェクトの
+    # パラメータ変化を推定キャッシュのキーに反映させるため、ここで参照を渡しておく。
+    lv2['contrast'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'contrast']
     lv2['tone'] = ToneEffect()
     # トーンの白点は上流(lv1 と、tone より前に登録された lv2)の出力から推定する。
     # stable_upstream_hash は lv0 終了時点の値しか持たないので、lv1/lv2 の上流エフェクトの
