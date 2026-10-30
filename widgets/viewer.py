@@ -2,13 +2,11 @@ import os
 import threading
 import concurrent.futures
 import base64
-import io
 import numpy as np
 import cv2
 from watchfiles import watch
 import time
 import pyvips
-from PIL import Image as PILImage, ImageOps as PILImageOps
 
 from kivy.app import App as KVApp
 from kivy.core.window import Window as KVWindow
@@ -35,6 +33,7 @@ import utils.kvutils as kvutils
 from utils import rating_utils
 from utils import rating_io
 from utils import viewer_query
+from utils import embedded_preview
 from utils.exiftool_safe import safe_get_metadata
 from widgets.draggable_widget import DraggableWidget
 from widgets.plain_card import PlainCard
@@ -1254,25 +1253,10 @@ class ViewerWidget(RecycleView, DraggableWidget):
         thumb = cv2.resize(thumb, thumb_size)
         thumb = core.convert_to_float32(thumb)
 
-        # Orientation
+        # Orientation（埋め込みプレビューは decode 時に向き補正済み）
         orientation = exif_data.get('Orientation')
         if orientation is not None and self._should_apply_parent_orientation(thumb_source_key):
-            if orientation == 'Rotate 180':
-                thumb = cv2.rotate(thumb, cv2.ROTATE_180)
-            elif orientation == 'Rotate 270 CW':
-                thumb = cv2.rotate(thumb, cv2.ROTATE_90_COUNTERCLOCKWISE)
-            elif orientation == 'Rotate 90 CW':
-                thumb = cv2.rotate(thumb, cv2.ROTATE_90_CLOCKWISE)
-            elif orientation == 'Mirror horizontal':
-                thumb = cv2.flip(thumb, 1)
-            elif orientation == 'Mirror vertical':
-                thumb = cv2.flip(thumb, 0)
-            elif orientation == 'Mirror horizontal and rotate 270 CW':
-                thumb = cv2.flip(thumb, 1)
-                thumb = cv2.rotate(thumb, cv2.ROTATE_90_COUNTERCLOCKWISE)
-            elif orientation == 'Mirror horizontal and rotate 90 CW':
-                thumb = cv2.flip(thumb, 1)
-                thumb = cv2.rotate(thumb, cv2.ROTATE_90_CLOCKWISE)
+            thumb = embedded_preview.apply_exif_orientation(thumb, orientation)
 
         return thumb, False
 
@@ -1286,12 +1270,10 @@ class ViewerWidget(RecycleView, DraggableWidget):
             encoded = encoded[7:]
         return base64.b64decode(encoded)
 
-    def _decode_embedded_preview(self, encoded):
+    def _decode_embedded_preview(self, encoded, parent_orientation=None):
         data = self._decode_embedded_bytes(encoded)
-        with PILImage.open(io.BytesIO(data)) as img:
-            img = PILImageOps.exif_transpose(img)
-            img = img.convert("RGB")
-            return np.array(img)
+        # PEF/ARW/NEF 等は埋め込み JPEG に Orientation が無いので RAW 本体の向きを使う
+        return embedded_preview.decode_embedded_preview(data, parent_orientation)
 
     def _decode_embedded_thumbnail_image(self, encoded):
         data = self._decode_embedded_bytes(encoded)
@@ -1313,7 +1295,7 @@ class ViewerWidget(RecycleView, DraggableWidget):
             if not encoded:
                 continue
             try:
-                return self._decode_embedded_preview(encoded), key
+                return self._decode_embedded_preview(encoded, exif_data.get('Orientation')), key
             except Exception:
                 # このキーのプレビューが壊れている等の場合は次候補キーへフォールバック
                 continue

@@ -28,6 +28,7 @@ from effect_backends import colour_functions_adapter as colour_functions
 import cores.color as color
 from enums import ImageFidelity, LoadStage
 from utils import perf_trace
+from utils import embedded_preview
 
 def _log_lre_info():
     try:
@@ -273,14 +274,13 @@ class ImageSet:
                     break
             if preview_base64 is not None:
                 decode = base64.b64decode(preview_base64[7:])
-                with PILImage.open(io.BytesIO(decode)) as img:
-                    img = PILImageOps.exif_transpose(img)
-                    img = img.convert("RGB")
-                    img_array = np.array(img)
+                # PEF/ARW/NEF 等は埋め込み JPEG に Orientation が無いので RAW 本体の向きを使う
+                img_array = embedded_preview.decode_embedded_preview(decode, exif_data.get("Orientation"))
+                img_size = [int(img_array.shape[1]), int(img_array.shape[0])]
 
                 t1 = time.perf_counter()
-                logging.info(f"PERF: Preview image decoded. {t1-t0:.4f}s Size: {img.size}")
-                perf_trace.event("raw_preview.jpeg_decoded", size=list(img.size))
+                logging.info(f"PERF: Preview image decoded. {t1-t0:.4f}s Size: {tuple(img_size)}")
+                perf_trace.event("raw_preview.jpeg_decoded", size=img_size)
             else:
                 img_array = None
                 #raise ValueError(f"Unsupported thumbnail format.")

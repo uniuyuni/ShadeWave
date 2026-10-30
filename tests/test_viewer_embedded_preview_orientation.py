@@ -23,15 +23,15 @@ def _load_class_function(class_name, function_name):
 
 
 class ViewerEmbeddedPreviewOrientationTest(unittest.TestCase):
-    def test_preview_sources_use_imageset_style_exif_transpose(self):
+    def test_preview_sources_use_shared_orientation_helper(self):
         source = _source()
         decode_source = _load_class_function("ViewerWidget", "_decode_embedded_thumbnail")
         preview_source = _load_class_function("ViewerWidget", "_decode_embedded_preview")
 
         self.assertIn('_EMBEDDED_PREVIEW_KEYS = ("PreviewImage", "JpgFromRaw", "PreviewTIFF", "OtherImage")', source)
         self.assertIn("for key in _EMBEDDED_PREVIEW_KEYS:", decode_source)
-        self.assertIn("PILImageOps.exif_transpose(img)", preview_source)
-        self.assertIn("return self._decode_embedded_preview(encoded), key", decode_source)
+        self.assertIn("embedded_preview.decode_embedded_preview(data, parent_orientation)", preview_source)
+        self.assertIn("return self._decode_embedded_preview(encoded, exif_data.get('Orientation')), key", decode_source)
 
     def test_parent_orientation_is_only_applied_to_thumbnail_or_fallback_sources(self):
         build_source = _load_class_function("ViewerWidget", "_build_thumbnail")
