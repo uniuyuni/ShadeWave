@@ -19,7 +19,7 @@ SIGMA_FINE = 0.6
 SIGMA_COARSE = 1.4
 HALO_LIMIT = 0.5                  # log 単位の振幅上限（tanh ソフトクリップ）
 AMOUNT_AT_100 = 2.0               # スライダー 100 = 撮って出し JPG 相当
-DEFAULT_SLIDER = 55               # Lightroom 相当(50)より少しだけ強い既定値
+DEFAULT_SLIDER = 40               # Lightroom 相当(50)より控えめ。55 では強調しすぎる部分があった
 
 
 def slider_to_amount(value) -> float:

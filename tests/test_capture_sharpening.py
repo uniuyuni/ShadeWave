@@ -126,9 +126,9 @@ class TestEffectGating:
     def test_preview_fidelity_is_noop(self):
         assert self.run({'rgb_or_raw': 'raw'}, make_efconfig(ImageFidelity.PREVIEW.value)) is None
 
-    def test_default_amount_is_55(self):
+    def test_default_amount_is_40(self):
         e = effects.CaptureSharpeningEffect()
-        assert e._get_param({}, 'capture_sharpening_amount') == 55
+        assert e._get_param({}, 'capture_sharpening_amount') == 40
 
 
 def test_registration():
