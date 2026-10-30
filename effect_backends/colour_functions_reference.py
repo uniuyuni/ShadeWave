@@ -1059,6 +1059,14 @@ def encode_display_output(rgb: ArrayLike, colourspace: Union[str, RGBColourspace
     return _encode_RGB_encoding(_as_float_array(rgb), _get_encoding(colourspace))
 
 
+def decode_display_output(rgb: ArrayLike, colourspace: Union[str, RGBColourspace]) -> np.ndarray:
+    """
+    Decode display-encoded RGB back to linear light (encode_display_output の逆)。
+    表示用 CCTF だけを戻す。ガマット変換はしない。
+    """
+    return _decode_RGB_encoding(_as_float_array(rgb), _get_encoding(colourspace))
+
+
 def display_color_transform_basis(input_colourspace: Union[str, RGBColourspace],
                                   output_colourspace: Union[str, RGBColourspace],
                                   chromatic_adaptation_transform: str = 'CAT02',

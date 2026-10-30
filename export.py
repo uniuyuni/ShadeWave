@@ -15,6 +15,7 @@ import cores.core as core
 import define
 from enums import ImageFidelity
 from imageset import ImageSet
+from cores import hue_clip
 import effects
 import pipeline
 import params
@@ -358,6 +359,30 @@ def _convert_to_profile_linear(img, icc_profile, apply_gamut_mapping=True):
     return rgb.reshape(img.shape).astype(np.float32)
 
 
+def _export_hue_preserving_clip_enabled():
+    # config の export_hue_preserving_clip (既定 True)。config 未初期化のときは従来の clip に揃えるため False。
+    try:
+        return bool(config.get_config('export_hue_preserving_clip'))
+    except Exception:
+        return False
+
+
+def _export_profile_rgb_to_xyz_d65(icc_profile):
+    """書き出しプロファイルの RGB→XYZ を Bradford で D65 に順応させた行列。取得できなければ None。"""
+    try:
+        colourspace_name = _profile_colourspace_name(icc_profile)
+        if colourspace_name in colour_functions.RGB_COLOURSPACES:
+            cs = colour_functions.RGB_COLOURSPACES[colourspace_name]
+            return hue_clip.adapt_rgb_to_xyz_to_d65(cs.RGB_to_XYZ_matrix, cs.whitepoint)
+        # ICC の colorant 行列は常に D50 (PCS) 基準で、RGB=(1,1,1) がその白 (wtpt タグの値ではない)。
+        # xy を丸めた D50 だと 1e-4 程度ずれるので、行列の行和 (= 実際の白) から xy を作る。
+        matrix, _white_xyz = _icc_profile_matrix_and_whitepoint(icc_profile)
+        return hue_clip.adapt_rgb_to_xyz_to_d65(matrix, _xy_from_xyz(np.asarray(matrix).sum(axis=1)))
+    except Exception:
+        logging.debug("export hue clip: no RGB->XYZ matrix for %s; use plain clip", icc_profile, exc_info=True)
+        return None
+
+
 def _convert_export_color(img, format, icc_profile):
     # EXR はシーンリニアの交換フォーマット。色域外・負値・HDR をそのまま保持するのが作法なので
     # ガマットマッピングを行わない（受け手アプリが chromaticities を見て表示変換する）。
@@ -365,6 +390,12 @@ def _convert_export_color(img, format, icc_profile):
     is_exr = (format == '.EXR')
     img = _convert_to_profile_linear(img, icc_profile, apply_gamut_mapping=not is_exr)
     if not is_exr:
+        if _export_hue_preserving_clip_enabled():
+            # 線形光で最大チャンネルが 1 を超える画素だけ、色相と輝度を保って [0,1] に収める (範囲内の画素は不変)。
+            # チャンネルごとの clip では 1 を超えたチャンネルだけ頭打ちになり色相がずれる。
+            matrix = _export_profile_rgb_to_xyz_d65(icc_profile)
+            if matrix is not None:
+                img = hue_clip.hue_preserving_clip_linear(img, matrix, inplace=True)
         img = _encode_profile_transfer(img, icc_profile)
         img = np.clip(img, 0, 1) # ここじゃないとダメ
     return img

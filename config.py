@@ -30,6 +30,12 @@ def init_config(widget):
         'cat': "cat16",
         'base_resolution_scale': [4096, 4096],
         'display_output_dither': False,
+        # プレビュー最終段の [0,1] clip を色相保存 (同輝度で無彩色へ寄せる) にする。
+        # False でチャンネルごとの clip (従来)。
+        'display_hue_preserving_clip': True,
+        # SDR 書き出し (EXR 以外) の [0,1] clip を色相保存にする。線形光で最大チャンネルが 1 を超える
+        # 画素だけを、同じ輝度のまま無彩色側へ寄せてから transfer を付与する。False で従来のチャンネルごとの clip。
+        'export_hue_preserving_clip': True,
         'display_output_downscale': False,
         'debug_nan_inf_check': False,
         # float32 画像を .pmck などへ保存する際の圧縮形式。

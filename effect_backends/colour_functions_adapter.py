@@ -121,6 +121,10 @@ def encode_display_output(rgb: np.ndarray, colourspace) -> np.ndarray:
     return reference.encode_display_output(rgb, colourspace)
 
 
+def decode_display_output(rgb: np.ndarray, colourspace) -> np.ndarray:
+    return reference.decode_display_output(rgb, colourspace)
+
+
 def _native_strict() -> bool:
     return _SELECTOR.native_strict()
 
@@ -135,6 +139,7 @@ __all__ = [
     "native_enabled",
     "encoding_code",
     "encode_display_output",
+    "decode_display_output",
     "display_color_transform_basis",
     "apply_display_color_transform",
     "display_color_transform",

@@ -1902,6 +1902,7 @@ if __name__ == '__main__':
                             overexposure=self.ids['toggle_overexposure'].state == 'down',
                             underexposure=self.ids['toggle_underexposure'].state == 'down',
                             hist_decimation=hist_decimation,
+                            display_colourspace=dst_space,
                         )
                         img_draw = display_frame.img_draw
                         _debug_display_stats("clipped", img_draw)
