@@ -4323,7 +4323,8 @@ class ToneEffect(Effect):
             self.hash = None
         else:
             white_point = None
-            if white != 0:
+            # 中間調・白・黒は白点 W 基準なので、いずれかが効く時に W を解決する。
+            if white != 0 or black != 0 or mt != 0:
                 rgb = core.type_convert(rgb, np.ndarray)
                 white_point = self._resolve_white_point(rgb, param, efconfig)
             # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に

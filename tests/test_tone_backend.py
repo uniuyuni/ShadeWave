@@ -46,7 +46,7 @@ class ToneBackendTest(unittest.TestCase):
         self.assertIs(actual, expected)
         patched.assert_called_once()
 
-    def test_tone_effect_passes_white_point_only_for_white(self):
+    def test_tone_effect_passes_white_point_for_white_black_and_midtone(self):
         image = np.full((6, 8, 3), 0.5, dtype=np.float32)
         efconfig = SimpleNamespace(disp_info=(0, 0, 8, 6, 1.0), resolution_scale=1.0,
                                    mode=EffectMode.PREVIEW, is_zoomed=False,
@@ -56,10 +56,12 @@ class ToneBackendTest(unittest.TestCase):
         with mock.patch.object(tone_adapter, "adjust_tone", return_value=image) as patched:
             ToneEffect().make_diff(image, dict(base), efconfig)
             self.assertIsNone(patched.call_args.kwargs["white_point"])
-            ToneEffect().make_diff(image, dict(base, white=20), efconfig)
-            self.assertIsInstance(patched.call_args.kwargs["white_point"], float)
-            ToneEffect().make_diff(image, dict(base, black=20), efconfig)
+            ToneEffect().make_diff(image, dict(base, highlight=20), efconfig)
             self.assertIsNone(patched.call_args.kwargs["white_point"])
+            # 白/黒/中間調は白点 W 基準なので、いずれも W を渡す
+            for name in ("white", "black", "midtone"):
+                ToneEffect().make_diff(image, dict(base, **{name: 20}), efconfig)
+                self.assertIsInstance(patched.call_args.kwargs["white_point"], float, name)
 
 
 if __name__ == "__main__":
