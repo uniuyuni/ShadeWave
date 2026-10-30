@@ -65,13 +65,6 @@ setup(
             extra_compile_args=["-O3"],
         ),
         Extension(
-            "effect_backends._tone_cpu",
-            ["tone_pybind.cpp", "tone_cpu.c"],
-            include_dirs=[pybind11.get_include()],
-            language="c++",
-            extra_compile_args=["-O3"],
-        ),
-        Extension(
             "effect_backends._film_process_cpu",
             ["film_process_pybind.cpp", "film_process_cpu.c"],
             include_dirs=[pybind11.get_include(), *_openmp_include_dirs],

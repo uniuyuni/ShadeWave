@@ -93,8 +93,6 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_LOW_FREQUENCY_TRANSFER_STRICT` | 無効 | Low Frequency Transfer native失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_SUBPIXEL_SHIFT_BACKEND` | `auto` | Subpixel shift backend。`reference` などで戻せる。 |
 | `PLATYPUS_SUBPIXEL_SHIFT_STRICT` | 無効 | Subpixel shift native失敗時にfallbackせず例外を投げる。 |
-| `PLATYPUS_TONE_BACKEND` | `auto` | Tone backend。`reference` などで戻せる。 |
-| `PLATYPUS_TONE_STRICT` | 無効 | Tone native失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_COLOUR_FUNCTIONS_BACKEND` | `auto` | colour functions backend。`reference` などで戻せる。 |
 | `PLATYPUS_COLOUR_FUNCTIONS_STRICT` | 無効 | colour functions native失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_COLOR_SEPARATION_BACKEND` | `auto` | Color Separation backend。`reference`, `python`, `off` などでreference実装へ戻せる。 |

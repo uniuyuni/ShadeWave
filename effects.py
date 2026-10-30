@@ -4210,6 +4210,51 @@ class ToneEffect(Effect):
         SliderBinding('black', 0, "slider_black"),
     )
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 白点の推定に影響する上流エフェクト。stable_upstream_hash は lv0 終了時点の
+        # 値しか含まないため、lv1/lv2 の上流スライダーの変化は create_effects() が
+        # ここへ登録したエフェクトのパラメータから拾う。
+        self.upstream_effects = []
+        # 推定はソース画像に紐づくので reeffect() では捨てない(FlareRemovalEffect と同じ)。
+        self._white_point_key = None
+        self._white_point = None
+        self._white_point_provisional = True
+
+    def _make_white_point_key(self, efconfig, param):
+        key = getattr(efconfig, "stable_upstream_hash", None)
+        if key is None:
+            key = getattr(efconfig, "upstream_hash", None)
+        upstream_param_key = hash(repr(tuple(
+            (k, param.get(k))
+            for e in self.upstream_effects
+            for b in getattr(e, 'param_bindings', ())
+            for k in [getattr(b, 'key', None)]
+            if k is not None
+        )))
+        return hash((key, upstream_param_key))
+
+    @staticmethod
+    def _is_stable_frame(efconfig):
+        # EXPORT はクロップ後の全体を処理するので、全体表示プレビューと同じ推定になる。
+        if getattr(efconfig, "mode", None) == EffectMode.EXPORT:
+            return True
+        return not bool(getattr(efconfig, "is_zoomed", False))
+
+    def _resolve_white_point(self, rgb, param, efconfig):
+        key = self._make_white_point_key(efconfig, param)
+        stable = self._is_stable_frame(efconfig)
+        if (self._white_point is not None
+                and self._white_point_key == key
+                and not (self._white_point_provisional and stable)):
+            return self._white_point
+
+        # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
+        self._white_point = tone_adapter.estimate_white_point(rgb)
+        self._white_point_key = key
+        self._white_point_provisional = not stable
+        return self._white_point
+
     def make_diff(self, rgb, param, efconfig):
         switch_tone = self._get_param(param, 'switch_tone')
         shadow = self._get_param(param, 'shadow')
@@ -4221,12 +4266,21 @@ class ToneEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((shadow, highlight, mt, white, black))
+            white_point = None
+            if white != 0:
+                rgb = core.type_convert(rgb, np.ndarray)
+                white_point = self._resolve_white_point(rgb, param, efconfig)
+            # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
+            # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
+            param_hash = hash((shadow, highlight, mt, white, black,
+                               None if white_point is None else round(float(white_point), 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
-
                 rgb = core.type_convert(rgb, np.ndarray)
-                self.diff = tone_adapter.adjust_tone(rgb, highlight, shadow, mt, white, black, disp_scale=efconfig.disp_info[4], resolution_scale=efconfig.resolution_scale)
+                self.diff = tone_adapter.adjust_tone(rgb, highlight, shadow, mt, white, black,
+                                                     disp_scale=efconfig.disp_info[4],
+                                                     resolution_scale=efconfig.resolution_scale,
+                                                     white_point=white_point)
 
         return self.diff
     
@@ -6917,6 +6971,10 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv2['exposure'] = ExposureEffect()
     lv2['contrast'] = ContrastEffect()
     lv2['tone'] = ToneEffect()
+    # トーンの白点は上流(lv1 と、tone より前に登録された lv2)の出力から推定する。
+    # stable_upstream_hash は lv0 終了時点の値しか持たないので、lv1/lv2 の上流エフェクトの
+    # パラメータ変化を推定キャッシュのキーに反映させるため、ここで参照を渡しておく。
+    lv2['tone'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'tone']
     lv2['level'] = LevelEffect()
     lv2['curves'] = CurvesEffect()
 
