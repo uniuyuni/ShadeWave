@@ -36,6 +36,16 @@ def init_config(widget):
         # SDR 書き出し (EXR 以外) の [0,1] clip を色相保存にする。線形光で最大チャンネルが 1 を超える
         # 画素だけを、同じ輝度のまま無彩色側へ寄せてから transfer を付与する。False で従来のチャンネルごとの clip。
         'export_hue_preserving_clip': True,
+        # 出力段 (プレビュー表示と SDR 書き出し) だけに掛ける Lightroom 風のハイライト肩。
+        # 1.0 を超える HDR の階調を白べた塗りにせず、線形光の輝度に対する比率保存のゲインで滑らかに圧縮する。
+        # 表示と書き出しの両方に効き、見たままを書き出す。編集パイプラインと EXR 書き出しは変えない。False で従来の単純な clip。
+        'highlight_shoulder': True,
+        # 肩の開始点 (knee) と、肩が出力 1.0 に達する入力 (white) を 0.18 を基準にした EV で指定する。
+        # knee は [-1, 2.3]、white は knee の 1EV 上〜6EV に丸められる。shape は肩の丸み (大きいほど角が立つ、[1.05, 4])。
+        # 既定値は Lightroom の既定レンダリングに合わせてフィットしたもの。
+        'highlight_shoulder_knee_ev': 0.17,
+        'highlight_shoulder_white_ev': 4.09,
+        'highlight_shoulder_shape': 1.2,
         'display_output_downscale': False,
         'debug_nan_inf_check': False,
         # float32 画像を .pmck などへ保存する際の圧縮形式。

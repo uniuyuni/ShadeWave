@@ -15,7 +15,7 @@ import cores.core as core
 import define
 from enums import ImageFidelity
 from imageset import ImageSet
-from cores import hue_clip
+from cores import hue_clip, highlight_shoulder
 import effects
 import pipeline
 import params
@@ -383,11 +383,17 @@ def _export_profile_rgb_to_xyz_d65(icc_profile):
         return None
 
 
-def _convert_export_color(img, format, icc_profile):
+def _convert_export_color(img, format, icc_profile, scene_referred=False):
     # EXR はシーンリニアの交換フォーマット。色域外・負値・HDR をそのまま保持するのが作法なので
     # ガマットマッピングを行わない（受け手アプリが chromaticities を見て表示変換する）。
     # 非 EXR は従来どおりガマット内に収めてから transfer 付与＋[0,1]クリップ。
     is_exr = (format == '.EXR')
+    if not is_exr:
+        # 作業空間 (線形 ProPhoto) の段階で、輝度ベースのハイライト肩を掛ける。ゲインは画素ごとのスカラーで
+        # 後段の色変換は線形行列なので、変換の後に掛けるのと同じ結果になる。プレビュー表示と同じカーブなので見たままを書き出す。
+        # これで 1.0 を超えた HDR がべた白にならない。EXR は触らない。
+        # シーン基準のソースだけが対象 (JPEG などの表示基準は白 = 1.0 なので掛けると灰色になる)。
+        img = highlight_shoulder.apply_highlight_shoulder_from_config(img, 'ProPhoto RGB', scene_referred)
     img = _convert_to_profile_linear(img, icc_profile, apply_gamut_mapping=not is_exr)
     if not is_exr:
         if _export_hue_preserving_clip_enabled():
@@ -640,7 +646,9 @@ class ExportFile():
             return False
 
         format = os.path.splitext(self.ex_path)[1].upper()
-        img = _convert_export_color(img, format, self.icc_profile)
+        # 書き出しに使う param 自身 (読み込み時に imageset が設定済み) から、シーン基準かどうかを決める。
+        img = _convert_export_color(img, format, self.icc_profile,
+                                    scene_referred=highlight_shoulder.source_is_scene_referred(self.param))
 
         if _export_cancel_requested(cancel_event):
             return False

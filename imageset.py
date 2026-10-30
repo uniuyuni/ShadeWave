@@ -321,6 +321,8 @@ class ImageSet:
             # 自動露出調整値を適当に設定する
             param['rgb_or_raw'] = 'rgb'
             param['auto_exposure'] = -2.0
+            # 埋め込み JPEG は表示基準 (白 = 1.0) なので、出力段のハイライト肩は掛けない。
+            param['scene_referred'] = False
 
             # 情報の設定
             params.set_image_param(param, img_array)
@@ -460,6 +462,8 @@ class ImageSet:
 
             param['rgb_or_raw'] = 'raw'
             param['auto_exposure'] = -Ev # 補正は逆方向
+            # RAW のフルデコードはシーン基準 (1.0 を超える HDR を持つ) なので出力段のハイライト肩の対象。
+            param['scene_referred'] = True
             
             # 情報の設定
             params.set_image_param(param, img_array)
@@ -493,6 +497,9 @@ class ImageSet:
         # RGB画像で読み込んでみる
         with pyvips.Image.new_from_file(file_path) as vips_image:
             img_array = np.array(vips_image)
+            # 浮動小数点で保存された画像はシーン基準 (1.0 を超える HDR を持ちうる)、整数 (JPEG/PNG/8-16bit TIFF/HEIF 等) は
+            # 表示基準 (白 = 1.0)。float32 へ変換する前のデコード結果の dtype で決める。
+            source_is_float = img_array.dtype.kind == 'f'
             perf_trace.event("rgb_load.vips_decoded", shape=list(img_array.shape))
             if img_array.ndim == 3 and img_array.shape[2] > 3:
                 img_array = img_array[:, :, :3]
@@ -535,6 +542,7 @@ class ImageSet:
             # 自動露出調整値を適当に設定する
             param['rgb_or_raw'] = 'rgb'
             param['auto_exposure'] = -2.5
+            param['scene_referred'] = bool(source_is_float)
 
             # 情報の設定
             params.set_image_param(param, img_array)
@@ -575,6 +583,8 @@ class ImageSet:
         # 自動露出調整値を適当に設定する
         param['rgb_or_raw'] = 'rgb'
         param['auto_exposure'] = -2.5
+        # EXR はシーンリニアの浮動小数点なので出力段のハイライト肩の対象。
+        param['scene_referred'] = True
 
         # 情報の設定
         params.set_image_param(param, img_array)

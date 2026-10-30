@@ -255,6 +255,8 @@ SPECIAL_PARAM = [
     # for effects.LUTEffect (input stage auto exposure)
     'rgb_or_raw',
     'auto_exposure',
+    # 出力段のハイライト肩の対象 (シーン基準) かどうか。読み込み時に imageset が決める (保存しない)。
+    'scene_referred',
 ]
 
 DO_NOT_COPY_SPECIAL_PARAM = {

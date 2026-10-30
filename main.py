@@ -250,6 +250,7 @@ import file_cache_system
 import memory_manager
 import preview_frame_gate
 import preview_display_post
+from cores import highlight_shoulder
 
 # ヒストグラム計算の間引き率(各軸)。2 なら画素数 1/4 で計算する。
 # 512bin のヒストグラム表示にはサンプル数として十分で、視認差は出ない。1 で無効化。
@@ -1883,6 +1884,15 @@ if __name__ == '__main__':
                         dst_space = self._effective_display_color_gamut()
                         cat = config.get_config('cat')
                         color_t0 = time.perf_counter() if (debug_mask_geom or display_timing) else None
+                        # 出力段のハイライト肩 (Lightroom 風)。表示色変換の前、作業空間の線形光で掛ける
+                        # (ゲインは画素ごとのスカラーで色変換は線形行列なので、変換後に掛けるのと同じ結果)。
+                        # 書き出し (SDR) と同じカーブ。以降のヒストグラム元画像 (display_frame.hist_src) もこの後の画像から
+                        # 作られるので、ヒストグラムは肩を通した表示基準の値になる (Lightroom と同じ)。
+                        # 肩の白 (Yw) を超えた画素は 1.0 を超えたままなので、過露光警告と色相保存 clip は変わらず働く。
+                        # シーン基準のソース (RAW フルデコード / 浮動小数点画像) だけが対象。JPEG などの表示基準 (白 = 1.0) や
+                        # RAW の埋め込みプレビューに掛けると白が灰色になる。
+                        img = highlight_shoulder.apply_highlight_shoulder_from_config(
+                            img, src_space, highlight_shoulder.source_is_scene_referred(self.primary_param))
                         if effective_fast_display:
                             img = self._fast_display_color_transform(img, src_space, dst_space, cat)
                         else:
@@ -3820,6 +3830,8 @@ if __name__ == '__main__':
                         self.primary_param['exif_data'] = param['exif_data']
                     self.primary_param['rgb_or_raw'] = param['rgb_or_raw']
                     self.primary_param['auto_exposure'] = param['auto_exposure']
+                    # プレビュー段 (表示基準) から RAW フルデコード (シーン基準) へ切り替わるので、肩の対象フラグも更新する。
+                    self.primary_param['scene_referred'] = param.get('scene_referred', True)
                     # プレビュー段階で入った original_img_size / img_size のままだと
                     # フル解像バッファとずれて crop_image が空領域になり黒画面になる。
                     # FULL_DECODEは履歴外で来るため、ユーザー編集値 crop_rect 自体は上書きしない。
