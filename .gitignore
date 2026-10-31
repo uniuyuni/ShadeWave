@@ -3,6 +3,7 @@
 .png
 .profiles/
 presets/
+!/assets/presets/
 checkpoints/
 icc/
 dcp/

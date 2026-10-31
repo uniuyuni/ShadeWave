@@ -17,6 +17,7 @@ import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
 import cores.color_harmony as color_harmony
+import cores.chiaroscuro as chiaroscuro
 import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
@@ -3734,6 +3735,127 @@ class ColorHarmonyEffect(Effect):
 
         return self.diff
 
+def _crop_ratio_to_image_px(cx, cy, radius_ratio, disp_info, crop_rect, offset):
+    """crop 矩形に対する比率の中心・半径を、現在の入力画像の画素座標へ写す。
+
+    VignetteEffect / backend_vignette.create_vignette_mask と同じ変換:
+        center_x = (x1 + (x2 - x1) * cx - dx) * scale + offset_x      (Vignette は cx = 0.5)
+    半径は crop の短辺に対する比率。ズームしても、プレビューと書き出しでも、画像上の同じ位置に載る。
+    返り値は (cx_px, cy_px, radius_px)。
+    """
+    dx, dy, _, _, scale = disp_info
+    x1, y1, x2, y2 = crop_rect
+    offset_x, offset_y = offset
+    cx_px = (x1 + (x2 - x1) * cx - dx) * scale + offset_x
+    cy_px = (y1 + (y2 - y1) * cy - dy) * scale + offset_y
+    radius_px = radius_ratio * min(x2 - x1, y2 - y1) * scale
+    return float(cx_px), float(cy_px), float(radius_px)
+
+
+class ChiaroscuroEffect(Effect):
+    """背景の照明を EV で落とし、被写体だけに光を残す（painted look の明暗法）。
+
+    光の中心から半径までを明るく保ち、外側を Falloff EV まで暗くする画素ごとのスカラーゲイン。
+    深度マップ（Mask2 側で作成済みのもの）があれば、中心付近の被写体より奥の領域を余計に落とす。
+    スカラーなので色相・彩度比は変わらず、露出不変で、HDR の値もそのまま保つ。
+    光の中心は crop の (0.5, 0.4)。chiaroscuro_center_x/_y が param に
+    あればそれを使う（UI は持たない。将来のプレビュー上のドラッグ配置用）。座標は crop 矩形に対する比率。
+    """
+    param_bindings = (
+        SwitchBinding('switch_chiaroscuro', True, "switch_chiaroscuro"),
+        SliderBinding('chiaroscuro_falloff', 0, "slider_chiaroscuro_falloff"),
+        SliderBinding('chiaroscuro_radius', 45, "slider_chiaroscuro_radius"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 被写体の深度の推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # 推定はソース画像に紐づくので reeffect() では捨てない(ContrastEffect のピボットと同じ)。
+        self._center_estimate = _StableImageEstimate()
+        self._light_key = None
+        self._light = None
+        # 光マップのキーに使った深度への参照。持っておけば id が別の配列に使い回されない
+        self._light_depth = None
+
+    @staticmethod
+    def _peek_depth(efconfig):
+        """Mask2 側で作成済みの深度を peek だけで取る（ここでは計算しない）。無ければ None。"""
+        getter = getattr(efconfig, "get_ai_depth_map", None)
+        if not callable(getter):
+            return None
+        try:
+            depth = getter(space="current", allow_compute=False)
+        except Exception:
+            logging.exception("Chiaroscuro: AI depth map の取得に失敗")
+            return None
+        if depth is None:
+            return None
+        depth = np.asarray(depth)
+        if depth.ndim == 3:
+            depth = depth[..., 0]
+        return depth
+
+    def _resolve_subject(self, depth, radius, param, efconfig):
+        """光の中心と被写体の深度 (cx, cy, d_s, spread) を、ズームしていない画像全体から求める。"""
+        cx = param.get('chiaroscuro_center_x')
+        cy = param.get('chiaroscuro_center_y')
+        manual = (float(cx), float(cy)) if cx is not None and cy is not None else None
+        # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
+        # 被写体の深度が半径と中心に依るので、それらもキーに入れる。
+        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), depth is not None,
+                    round(radius, 2), None if manual is None else (round(manual[0], 4), round(manual[1], 4))))
+        cx, cy, d_s, spread = self._center_estimate.resolve(
+            key, _is_stable_frame(efconfig),
+            lambda: chiaroscuro.estimate_subject(depth, radius / 100.0, manual),
+            source=_estimate_source_key(efconfig))
+        if manual is not None:
+            # 中心だけはズーム中に動かされても追従する
+            cx, cy = manual
+        return cx, cy, d_s, spread
+
+    def make_diff(self, rgb, param, efconfig):
+        switch = self._get_param(param, 'switch_chiaroscuro')
+        falloff = float(self._get_param(param, 'chiaroscuro_falloff'))
+        radius = float(self._get_param(param, 'chiaroscuro_radius'))
+        if switch == False or falloff <= 0:
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        rgb = core.type_convert(rgb, np.ndarray)
+        h, w = rgb.shape[0], rgb.shape[1]
+        depth = self._peek_depth(efconfig)
+        cx, cy, d_s, spread = self._resolve_subject(depth, radius, param, efconfig)
+
+        if efconfig.mode == EffectMode.EXPORT:
+            offset_x, offset_y = 0, 0
+        else:
+            _, _, offset_x, offset_y = core.crop_size_and_offset_from_texture(config.get_config('preview_width'), config.get_config('preview_height'), efconfig.disp_info)
+        crop_rect = params.get_crop_rect(param)
+        if crop_rect is None:
+            ow, oh = param.get('original_img_size', (w, h))
+            crop_rect = (0, 0, ow, oh)
+        disp_info = tuple(float(v) for v in efconfig.disp_info)
+        crop_rect = tuple(float(v) for v in crop_rect)
+        offset = (float(offset_x), float(offset_y))
+        cx_px, cy_px, radius_px = _crop_ratio_to_image_px(cx, cy, radius / 100.0, disp_info, crop_rect, offset)
+
+        depth_key = None if depth is None else (id(depth), tuple(depth.shape))
+        light_key = (h, w, round(cx_px, 2), round(cy_px, 2), round(radius_px, 2), depth_key,
+                     None if d_s != d_s else round(d_s, 5), round(spread, 5))
+        param_hash = hash((falloff, light_key, round(cx, 4), round(cy, 4), radius,
+                           disp_info, crop_rect, offset, getattr(efconfig, 'upstream_hash', None)))
+        if self.hash != param_hash:
+            self.hash = param_hash
+            if self._light_key != light_key or self._light is None:
+                self._light = chiaroscuro.build_light_map(h, w, (cx_px, cy_px), radius_px, depth, d_s, spread)
+                self._light_key = light_key
+                self._light_depth = depth
+            self.diff = chiaroscuro.apply_chiaroscuro(rgb, self._light, falloff)
+
+        return self.diff
+
 class AiryGlowEffect(Effect):
     """ハイライトだけを抽出してぼかし、スクリーンで戻す澄んだブルーム。
 
@@ -7439,6 +7561,14 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     # 実物の拡散はセンサー飽和前の放射輝度に効くため、ここより後ろへ移すと
     # 失われたハイライトのエネルギーが戻らず、掛けない方が実物に近くなる。
     lv2['opf'] = OpticalPresetFilterEffect()
+
+    # 明暗法（背景の減光）は照明の当たり方を変える処理なので、トーンカーブより前のシーン線形で掛ける。
+    # 暗くした背景も後段の Tone/Curves を通り、本当に暗く撮ったのと同じ階調になる
+    # （カーブの後で掛けると、背景のシャドウが潰れるか浮くかのどちらかになる）。
+    # 被写体の深度は深度マップから求める。上流(lv1 と、chiaroscuro より前に登録された lv2)の変化を
+    # 推定キャッシュのキーに反映させるため、ここで参照を渡しておく。
+    lv2['chiaroscuro'] = ChiaroscuroEffect()
+    lv2['chiaroscuro'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'chiaroscuro']
 
     lv2['exposure'] = ExposureEffect()
     lv2['contrast'] = ContrastEffect()

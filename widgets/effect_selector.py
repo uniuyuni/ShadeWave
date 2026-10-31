@@ -68,6 +68,7 @@ _SWITCH_LABELS = {
     "switch_orton_effect": "Orton",
     "switch_glow_effect": "Glow",
     "switch_grain": "Grain",
+    "switch_chiaroscuro": "Chiaroscuro",
     "switch_cross_filter": "Cross filter",
 }
 
@@ -157,6 +158,7 @@ _SWITCH_SELECTION_SECTIONS = (
             "switch_orton_effect",
             "switch_glow_effect",
             "switch_grain",
+            "switch_chiaroscuro",
             "switch_cross_filter",
         ),
     ),

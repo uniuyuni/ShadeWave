@@ -2,7 +2,7 @@
 
 作成日: 2026-10-30  
 対象バージョン: `define.VERSION = 3.10.1` 時点の `main`  
-状態: A (色彩統一) は v3.15.0 で実装済み。B・C は未実装
+状態: A (色彩統一) は v3.15.0、B (明暗法と Old Master プリセット) は v3.16.0 で実装済み。C は未実装
 
 ## 0. 目的と範囲
 
@@ -191,15 +191,21 @@ lv2 の `opf` の後、`exposure` の前。
 
 ```
 gain(x) = 2^(−falloff_ev · (1 − light(x)))
-light(x) = clamp(subject(x) · focus(x), 0, 1)
+focus(x) = 1 − smoothstep(0.4R, R, dist)            (光の中心からの距離。R は半径)
+深度なし: light = focus
+深度あり: light = max(edge · wide, halo · focus)
+  wide  = 1 − smoothstep(0.4·2R, 2R, dist)          (被写体には半径の 2 倍まで光を届かせる)
+  edge  = gauss(subject, 0.05R)                      (被写体の輪郭だけなじませる)
+  halo  = gauss(subject, 0.6R)                       (被写体の周りに少し光が回る)
 ```
 
-- `subject(x)`: 被写体らしさ (0–1)。
-  1. Mask2 側で作成済みの AI 深度マップがあれば使う (`efconfig.get_ai_depth_map(space="current", allow_compute=False)`。LensSimulator と同じく peek のみで、ここでは計算しない)。被写体の深度は焦点位置付近の中央値から決め、深度差に対して smoothstep で 0–1 にする。
-  2. 深度がなければ 1 とみなし、`focus(x)` だけで決める。
-- `focus(x)`: 光の中心 (cx, cy) からの距離による楕円の減衰 (smoothstep)。中心と半径は crop 矩形に対する比率で持ち、Vignette と同じ `disp_info` / `crop_rect` 変換でプレビュー座標へ写す。ズーム中も位置がずれない。
-- 光の中心は自動で決める。深度マップがあれば被写体 (手前側) 領域の重心、なければ crop の (0.5, 0.4) (肖像画で顔が来やすい位置)。推定は A と同じく `_StableImageEstimate` で crop 全体から求める。手動で動かす手段は第2段階のプレビュー上ドラッグで提供し、そのとき `chiaroscuro_center_x/_y` を param に保存する (UI スライダーは作らない)。
-- 境界のなじみ: `light` に半径の 60% のガウスぼかしを掛ける (固定)。半径は `efconfig.resolution_scale` / `disp_info[4]` でプレビューと書き出しを合わせる。
+- 被写体 `subject(x)`: Mask2 側で作成済みの AI 深度マップ (近=1 / 遠=0) があれば使う (`get_ai_depth_map(space="current", allow_compute=False)`。peek のみで、ここでは計算しない)。被写体の深度 d_s は光の中心から 0.4R 以内の深度の中央値、δ = 0.08 × (p95 − p5)。subject = smoothstep(d_s − 2δ, d_s − δ, depth) (被写体と同じか手前は 1、奥ほど 0)。
+- d_s と δ は `_StableImageEstimate` で crop 全体から求め、ズームしても変わらない。
+- 当初は light = focus × subject (中心の 0.4R だけが完全に明るい) だったが、実写真で顔が中心から少し外れると暗く沈んだため、被写体全体に光を残して背景だけを落とす今の形にした。
+- 光の中心: 手動の値 (`chiaroscuro_center_x/_y`、第2段階のドラッグ配置用) があればそれ、無ければ crop の (0.5, 0.4) に固定。当初は深度の手前側の重心を自動の中心にしたが、手前の小物 (宇宙飛行士の写真ではヘルメット) に引っ張られて顔が暗くなったため廃止した。
+- 座標: 中心と半径は crop 比率で持ち、Vignette と同じ `disp_info` / `crop_rect` / offset の変換で現在の画像の画素へ写す (`_crop_ratio_to_image_px`)。ズームしても位置がずれない。
+- 光マップは長辺 512px で計算してから拡大する。6000×4000 で約 0.24 秒。
+- 既知の制限: ズーム中、画面外の被写体から回り込む光 (halo) は、その位置の深度が画面に無いので反映されない。画面の端で書き出しより少し暗く見えることがある。
 - 暗部の色: 専用の操作は持たない。茶色の闇は、プリセット側で Color Grading のシャドウ (アンバー) と A の Glaze で作る。
 
 ### B-4. パラメータ (UI は 2 つ)
@@ -209,42 +215,44 @@ light(x) = clamp(subject(x) · focus(x), 0, 1)
 | `switch_chiaroscuro` | (見出しのスイッチ) | True | |
 | `chiaroscuro_falloff` | Falloff | 0 | 0–4 EV (0 で no-op) |
 | `chiaroscuro_radius` | Radius | 45 | crop 短辺に対する % |
-| `chiaroscuro_center_x` / `_y` | (UI なし) | 自動 | 第2段階のドラッグ配置でだけ保存 |
+| `chiaroscuro_center_x` / `_y` | (UI なし) | (0.5, 0.4) | 第2段階のドラッグ配置でだけ保存 |
 
 UI から外して固定・自動にした値:
 
 | 項目 | 扱い | 外した理由 |
 | --- | --- | --- |
-| 中心位置 | 深度の重心 / (0.5, 0.4) を自動 | X/Y の2本のスライダーは操作しにくい。手動はプレビュー上のドラッグ (第2段階、`LensGhostCanvas` の CP 方式を流用) の方が直感的 |
-| 境界のぼかし | 半径の 60% | 半径と別に動かす場面が少ない |
+| 中心位置 | (0.5, 0.4) に固定 | X/Y の2本のスライダーは操作しにくい。手動はプレビュー上のドラッグ (第2段階、`LensGhostCanvas` の CP 方式を流用) の方が直感的 |
+| 境界のぼかし | 輪郭 0.05R・回り込み 0.6R | 半径と別に動かす場面が少ない |
 | 深度を使うか | 深度があれば常に使う | 使える情報を使わない理由がない |
 | 暗部の暖色 | 削除 | Color Grading のシャドウと Glaze で同じことができる |
 
 ### B-5. 同梱プリセット「Old Master」
 
-既存のプリセット (`utils/preset_utils.py` の部分 param 辞書) の形式で `assets/presets/Old Master.json` を作り、初回起動時にユーザーのプリセットディレクトリへ無ければコピーする。値は実画像で調整して決めるが、出発点は次のとおり。
+`assets/presets/Old Master.json` (既存のプリセット形式)。起動時に `install_bundled_presets()` が、ユーザーのプリセットディレクトリに同名ファイルが無いときだけコピーする (ユーザーが編集したものは上書きしない)。`.gitignore` の `presets/` に `!/assets/presets/` の例外を足した。値:
 
 ```
 chiaroscuro_falloff 1.5, radius 40
-tone: シャドウ 0 (持ち上げない)、ハイライト −10、中間調 −15 相当
-hls: 青・水色・緑の彩度 −40、水色の色相を緑寄りへ
-grading: シャドウをアンバー寄り (暗部を茶色の闇に)
-harmony: Custom 40°, unify 30, glaze 20
+tone: highlight −10, midtone −15, shadow 0 (持ち上げない)
+hls: 緑の彩度 −30、水色・青の彩度 −40
+harmony: Custom (Hue 40 = アンバー), unify 30, glaze 25   (暗部の茶色もこの Glaze で作る。Color Grading はカーブ付きでプリセットにしにくいため使わない)
 clarity −15, texture −10
-vignette 35
+vignette −35 (マイナスが周辺を暗くする)
 ```
 
 ### B-6. テスト (合格条件)
 
 | テスト | 合格条件 |
 | --- | --- |
-| 被写体は変わらない | 深度マスクで被写体=1 の領域 (feather の外側) のゲインが 1.0 ± 0.5% |
-| 背景の減光量 | 被写体=0 かつ focus=0 の領域のゲインが 2^−falloff ± 1% |
+| 被写体を照らす | 深度ありで、被写体の 0.8R の点のゲインが 0.99 以上、1.2R の点は同じ距離の背景の 2 倍以上明るい |
+| 背景の減光量 | 深度なし: 1.6R より外が 2^−falloff ± 1%。深度あり: 被写体から離れた背景が 2^−falloff ± 2% |
 | 単調 | 中心から外へ向かう直線上でゲインが単調に非増加 |
 | 色相保存 | 全画素で RGB 比が 1e-5 以内で不変 (スカラーゲインのみ) |
 | 露出不変 | f(4·img) = 4·f(img) |
 | 深度なしでも動く | `get_ai_depth_map` が None を返しても例外なく、focus だけの結果になる |
-| 座標の一致 | 同じ crop で、プレビュー (縮小) と書き出し (等倍) のゲインマップを同じ大きさに縮めたときの差が 1% 以内 |
+| 座標の一致 | 書き出しとプレビュー (縮小・ズーム) の光マップの差が 0.02 以下 |
+| ズームで変わらない | 背景の隅にズームしても、被写体の深度は全体から求めた値のままで、光マップが全体の該当部分と 0.02 以内で一致 |
+| 中心が引っ張られない | 右上に手前の物があっても、中心は (0.5, 0.4) のまま |
+| プリセット | 全キーが実在のパラメータ名、Vignette の符号が周辺を暗くする、同梱プリセットは既存ファイルを上書きしない |
 
 ---
 
@@ -417,7 +425,7 @@ lv4 の最後 (`vignette` → `grain` → `paper_print`)。グレインはフィ
 | 段階 | 内容 | バージョン |
 | --- | --- | --- |
 | 1 | `ColorHarmonyEffect` (A) | 3.15.0 (実装済み) |
-| 2 | `ChiaroscuroEffect` (B) + Old Master プリセット | 次のマイナー |
+| 2 | `ChiaroscuroEffect` (B) + Old Master プリセット | 3.16.0 (実装済み) |
 | 3 | `PaperPrintEffect` (C) と肩の逆関数 | その次のマイナー |
 | 4 (任意) | 光源点のドラッグ配置 UI、ICC ソフトプルーフ、Metal 化 | 都度 |
 

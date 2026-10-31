@@ -36,12 +36,21 @@ class EffectPipelineOrderTest(unittest.TestCase):
         self.assertGreater(lv2_keys.index("color_harmony"), lv2_keys.index("clean_highlight"))
         self.assertLess(lv2_keys.index("color_harmony"), lv2_keys.index("look_lut"))
 
+    def test_chiaroscuro_runs_after_opf_and_before_exposure(self):
+        effect_layers = effects.create_effects()
+        lv2_keys = list(effect_layers[2].keys())
+
+        self.assertIn("chiaroscuro", lv2_keys)
+        self.assertGreater(lv2_keys.index("chiaroscuro"), lv2_keys.index("opf"))
+        self.assertLess(lv2_keys.index("chiaroscuro"), lv2_keys.index("exposure"))
+
     def test_switch_targets_follow_pipeline_levels(self):
         targets = switch_reset_map.build_switch_reset_targets()
 
         self.assertEqual(targets["switch_lut"], (2, ["input_lut", "look_lut"], None))
         self.assertEqual(targets["switch_orton_effect"], (2, "orton", None))
         self.assertEqual(targets["switch_color_harmony"], (2, "color_harmony", None))
+        self.assertEqual(targets["switch_chiaroscuro"], (2, "chiaroscuro", None))
 
 
 if __name__ == "__main__":

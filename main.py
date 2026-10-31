@@ -555,6 +555,10 @@ if __name__ == '__main__':
             self._preview_min_h = 0
             self._debug_resize_label = None
             preset_utils.ensure_preset_dir()
+            try:
+                preset_utils.install_bundled_presets()
+            except Exception:
+                logging.exception("同梱プリセットの配置に失敗")
 
             KVWindow.bind(on_key_down=self.on_key_down)
             KVWindow.bind(on_key_up=self.on_key_up)

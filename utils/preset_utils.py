@@ -2,6 +2,7 @@ import copy
 import json
 import logging
 import os
+import shutil
 from datetime import datetime as dt
 
 import numpy as np
@@ -40,6 +41,34 @@ def ensure_preset_dir():
     path = get_preset_dir()
     os.makedirs(path, exist_ok=True)
     return path
+
+
+def get_bundled_preset_dir():
+    # frozen アプリでも assets は sys._MEIPASS 配下に同梱される(paths.repo_root() がそこを指す)
+    return str(paths.internal_resource_path("assets", "presets"))
+
+
+def install_bundled_presets(dst_dir=None, src_dir=None):
+    """同梱プリセット(assets/presets/*.json)を、ユーザーのプリセットディレクトリへ入れる。
+
+    同名のファイルが既にあるときは上書きしない(ユーザーが編集したものを守る)。
+    戻り値はコピーしたファイル名のリスト。
+    """
+    src_dir = src_dir or get_bundled_preset_dir()
+    dst_dir = dst_dir or ensure_preset_dir()
+    if not os.path.isdir(src_dir):
+        return []
+    os.makedirs(dst_dir, exist_ok=True)
+    copied = []
+    for file_name in sorted(os.listdir(src_dir)):
+        if not file_name.lower().endswith(".json"):
+            continue
+        dst = os.path.join(dst_dir, file_name)
+        if os.path.exists(dst):
+            continue
+        shutil.copy2(os.path.join(src_dir, file_name), dst)
+        copied.append(file_name)
+    return copied
 
 
 def preset_path_for_name(name):

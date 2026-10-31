@@ -3419,6 +3419,38 @@
                                 VSeparator:
 
                                 HeadLabel:
+                                    id: switch_chiaroscuro
+                                    text: ' Chiaroscuro'
+                                    on_press: root.begin_history_effect_ctrl(2, 'chiaroscuro')
+                                    on_active: root.apply_effects_lv(2, 'chiaroscuro')
+                                    on_release: root.end_history_effect_ctrl(2, 'chiaroscuro')
+
+                                ParamSlider:
+                                    id: slider_chiaroscuro_falloff
+                                    text: "Falloff"
+                                    min: 0
+                                    max: 4
+                                    value: 0
+                                    step: 0.05
+                                    for_float: True
+                                    on_slider: root.apply_effects_lv(2, 'chiaroscuro')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'chiaroscuro')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'chiaroscuro')
+
+                                ParamSlider:
+                                    id: slider_chiaroscuro_radius
+                                    text: "Radius"
+                                    min: 10
+                                    max: 100
+                                    value: 45
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'chiaroscuro')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'chiaroscuro')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'chiaroscuro')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_cross_filter
                                     text: ' Cross Filter'
                                     on_press: root.begin_history_effect_ctrl(0, 'cross_filter')

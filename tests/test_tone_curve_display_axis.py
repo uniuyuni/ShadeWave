@@ -770,8 +770,9 @@ class MigrationTest(unittest.TestCase):
                 params.deserialize(_serialized(version, tone=tone), param, Editor(), load_heavy=False)
             self.assertEqual(param["tonecurve"] != tone, converted, version)
         import define
-        self.assertEqual(define.VERSION, "3.14.0")
-        self.assertEqual(curve_migration.CURVE_AXIS_VERSION, define.VERSION)
+        # 現在のアプリ版が曲線軸の変更版より古いと、新しく保存したデータがまた変換されてしまう
+        self.assertGreaterEqual(curve_migration.parse_version(define.VERSION),
+                                curve_migration.parse_version(curve_migration.CURVE_AXIS_VERSION))
 
 
 if __name__ == "__main__":

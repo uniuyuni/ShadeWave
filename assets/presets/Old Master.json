@@ -1,0 +1,32 @@
+{
+  "make": "Platypus",
+  "date": "2026/10/31",
+  "version": "3.16.0",
+  "preset_version": 1,
+  "primary_param": {
+    "switch_chiaroscuro": true,
+    "chiaroscuro_falloff": 1.5,
+    "chiaroscuro_radius": 40,
+    "switch_tone": true,
+    "highlight": -10,
+    "midtone": -15,
+    "shadow": 0,
+    "switch_color_mixer": true,
+    "hls_green_sat": -30,
+    "hls_cyan_sat": -40,
+    "hls_blue_sat": -40,
+    "switch_color_harmony": true,
+    "harmony_key": "Custom",
+    "harmony_hue": 40,
+    "harmony_unify": 30,
+    "harmony_glaze": 25,
+    "switch_precence": true,
+    "clarity": -15,
+    "texture": -10,
+    "switch_vignette": true,
+    "vignette_intensity": -35,
+    "vignette_radius_percent": 80,
+    "vignette_softness": 80
+  },
+  "mask2": null
+}
