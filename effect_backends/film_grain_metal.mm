@@ -118,11 +118,25 @@ static inline float layer_noise(int x, int y, float grain_size, uint seed, uint 
     return lerpf(nx0, nx1, wy);
 }
 
+static inline float fg_smoothstep01(float x) {
+    float t = fg_clamp(x, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// 非有限値を安全に扱う: NaN/-inf -> 0, +inf -> 大きな有限値、負値 -> 0。
+static inline float fg_safe_channel(float v) {
+    if (!isfinite(v)) {
+        return v > 0.0f ? 1.0e6f : 0.0f;
+    }
+    return max(v, 0.0f);
+}
+
 static inline float safe_luma(float r, float g, float b) {
-    r = isfinite(r) ? r : (r > 0.0f ? 1.0f : 0.0f);
-    g = isfinite(g) ? g : (g > 0.0f ? 1.0f : 0.0f);
-    b = isfinite(b) ? b : (b > 0.0f ? 1.0f : 0.0f);
-    return fg_clamp(FG_KR * r + FG_KG * g + FG_KB * b, 0.0f, 1.0f);
+    return fg_clamp(
+        FG_KR * fg_safe_channel(r) + FG_KG * fg_safe_channel(g) + FG_KB * fg_safe_channel(b),
+        1.0e-6f,
+        1.0e6f
+    );
 }
 
 kernel void fg_mono(
@@ -160,30 +174,34 @@ kernel void fg_apply(
     float g0 = input[base + 1];
     float b0 = input[base + 2];
 
+    // 乗算グレイン: 対数(EV)空間で振幅を決め、2**ΔEV をゲインとして掛ける。
     float luma = safe_luma(r0, g0, b0);
-    float shadow_w = pow(1.0f - luma, 1.55f);
-    float highlight_w = pow(luma, 1.75f);
-    float midtone_w = 1.0f - pow(fabs(luma * 2.0f - 1.0f), 1.65f);
-    float response = 0.50f * midtone_w
-        + 0.42f * p.shadow_gain * shadow_w
-        + 0.32f * p.highlight_gain * highlight_w;
-    float headroom = fmin(luma, 1.0f - luma);
-    float protect = 0.45f + 0.55f * fg_clamp(headroom * 5.0f, 0.0f, 1.0f);
-    float amplitude = p.amount_scale * response * protect;
+    float ev = log2(luma / 0.18f);
+    float bell = 0.55f + 0.45f * exp(-0.5f * (ev / 3.0f) * (ev / 3.0f));
+    float shadow_w = fg_smoothstep01(ev / -6.0f);
+    float highlight_w = fg_smoothstep01(ev / 4.0f);
+    float response = bell
+        * (1.0f + 0.6f * p.shadow_gain * shadow_w)
+        * (1.0f + 0.8f * p.highlight_gain * highlight_w);
+    float amplitude = p.amount_scale * response;
     float m = (mono[gid] - p.mean) * p.inv_std;
 
-    float r = r0 + m * amplitude;
-    float g = g0 + m * amplitude;
-    float b = b0 + m * amplitude;
+    float er = m * amplitude;
+    float eg = m * amplitude;
+    float eb = m * amplitude;
 
     if (p.color_gain > 0.0f) {
         float u = layer_noise(x, y, p.base_size * 1.35f, p.seed, 0x85EBCA6Bu);
         float v = layer_noise(x, y, p.base_size * 1.75f, p.seed, 0x27D4EB2Fu);
         float c_amp = amplitude * p.color_gain * 0.42f;
-        r += (u * 0.82f + v * 0.28f) * c_amp;
-        g += (u * -0.45f + v * 0.42f) * c_amp;
-        b += (u * -0.37f + v * -0.70f) * c_amp;
+        er += (u * 0.82f + v * 0.28f) * c_amp;
+        eg += (u * -0.45f + v * 0.42f) * c_amp;
+        eb += (u * -0.37f + v * -0.70f) * c_amp;
     }
+
+    float r = r0 * exp2(er);
+    float g = g0 * exp2(eg);
+    float b = b0 * exp2(eb);
 
     output[base] = r;
     output[base + 1] = g;
@@ -320,7 +338,7 @@ py::array_t<float> apply_film_grain(
     params.fine_w = 0.25f + 0.55f * rough;
     params.mid_w = 0.70f;
     params.coarse_w = 0.55f * (1.0f - rough);
-    params.amount_scale = (amount_clamped / 100.0f) * 0.045f;
+    params.amount_scale = (amount_clamped / 100.0f) * 0.208f;  // 中間調で旧実装の相対 std 0.072 に較正
     params.shadow_gain = 0.35f + clampf(shadow, 0.0f, 100.0f) / 100.0f * 1.35f;
     params.highlight_gain = 0.15f + clampf(highlight, 0.0f, 100.0f) / 100.0f * 1.10f;
     params.color_gain = clampf(color, 0.0f, 100.0f) / 100.0f;

@@ -1,6 +1,5 @@
 
 import numpy as np
-from scipy.interpolate import splprep, splev
 from kivy.app import App as KVApp
 from kivy.uix.widget import Widget as KVWidget
 from kivy.uix.label import Label as KVLabel
@@ -13,6 +12,7 @@ from kivy.properties import StringProperty as KVStringProperty
 import logging
 
 import utils.kvutils as kvutils
+import cores.core as core
 
 KR = 0.2126
 KG = 0.7152
@@ -104,6 +104,10 @@ class CurveWidget(KVBoxLayout):
     background_source = KVStringProperty("")
     background_texture = KVObjectProperty(None, allownone=True)
     background_opacity = KVNumericProperty(1.0)
+    # 描画する曲線の補間方式(main.kv で指定)。画像に効くカーブと同じ形を描くために、エンジンと同じ
+    # core.eval_curve で評価する。
+    #   'spline': トーンカーブ(not-a-knot スプライン。旧名 'natural' も同じ扱い) / 'pchip': グレーディング・vs 系(core.calc_point_list_to_lut と同じ)
+    interpolation = KVStringProperty("pchip")
 
     def __init__(self, **kwargs):
         super(CurveWidget, self).__init__(**kwargs)
@@ -254,28 +258,11 @@ class CurveWidget(KVBoxLayout):
             pts = sorted([(p.x, p.y) for p in self.points])
 
             Color(1, 1, 1)
-            try:
-                x, y = zip(*pts)
-                x = np.array(x, dtype=np.float32)*width
-                y = np.array(y, dtype=np.float32)*height
-                tck, u = splprep([x, y], k=min(3, len(x)-1), s=0)  # Adjust `k` appropriately
-                unew = np.linspace(0, 1.0, 100)
-                out = splev(unew, tck)
-
-                # Clipping processing
-                points = []
-                for i in range(len(out[0])):
-                    x_coord, y_coord = out[0][i], out[1][i]
-                    x_coord = np.clip(x_coord, 0, width)
-                    y_coord = np.clip(y_coord, 0, height)
-                    points.append((x_coord, y_coord))
-
-                points_flat = [coord for point in points for coord in point]  # Flatten points
-                if points_flat:
-                    Line(points=points_flat, width=1.5)
-
-            except ValueError as e:
-                logging.error(f"Error during spline math: {e}")
+            # エンジンと同じ関数で評価する(単一の情報源)。tone は表示軸、vs 系はエンジンの軸なので
+            # どれも描いた形がそのまま効く
+            xs, ys = core.curve_polyline(pts, self.interpolation)
+            points_flat = np.stack([xs * width, ys * height], axis=1).ravel().tolist()
+            Line(points=points_flat, width=1.5)
 
             for point in self.points:
                 Ellipse(pos=(point.x*width - point.get_width()/2, point.y*height - point.get_height()/2), size=(point.get_width(), point.get_height()))

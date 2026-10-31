@@ -70,7 +70,13 @@ def _estimate_atmospheric_light(img, depth_map, top_percent=0.001):
     num_pixels = int(size * top_percent)
 
     # 深度マップに基づいてピクセルをソート
-    indices = np.argsort(depth_map.flatten())[-num_pixels:]
+    flat_depth = depth_map.flatten()
+    if num_pixels <= 0:
+        num_pixels = 1
+    if num_pixels < size:
+        indices = np.argpartition(flat_depth, size - num_pixels)[size - num_pixels:]
+    else:
+        indices = np.arange(size)
     depth_pixels = np.zeros((size), dtype=bool)
     depth_pixels[indices] = True
     depth_pixels = depth_pixels.reshape(depth_map.shape)
@@ -170,12 +176,34 @@ def _desaturate_negatives(rgb):
     return np.maximum(out, 0.0).astype(np.float32, copy=False)
 
 
-def dehaze_image(img, strength=0.5):
+def estimate_atmospheric_light(img):
+    """画像（可視領域）から大気光 A（長さ3, float32）を推定する。
+
+    深度マップ上位の画素の平均色。ズーム時は可視領域しか見えないため、
+    呼び出し側は全体像から推定した値をキャッシュして dehaze_image に渡す。
+    """
+    img_f32 = np.ascontiguousarray(img, dtype=np.float32)
+    depth_map = _estimate_depth_map(img_f32)
+    return _estimate_atmospheric_light(img_f32, depth_map)
+
+
+def resolve_atmospheric_light(atmospheric_light):
+    """有効な A（長さ3で全て >= 0）を float32 配列で返す。無効なら None。"""
+    if atmospheric_light is None:
+        return None
+    a = np.asarray(atmospheric_light, dtype=np.float32).reshape(-1)
+    if a.size != 3 or not np.all(np.isfinite(a)) or np.any(a < 0.0):
+        return None
+    return a
+
+
+def dehaze_image(img, strength=0.5, atmospheric_light=None):
     """
     色線形変換先行法を使用した霞除去・霧追加 (Numba Optimized)
 
     img: float32 RGB（線形プロファイル想定）。SDR/HDR のいずれでも可。
     strength: 霞除去（正の値）または霧追加（負の値）の強さ、-1〜1 の範囲
+    atmospheric_light: 大気光 A（長さ3）。None または A<0 を含む場合は img から推定する。
     """
     img_f32 = np.ascontiguousarray(img, dtype=np.float32)
 
@@ -184,7 +212,9 @@ def dehaze_image(img, strength=0.5):
         # 深度マップの推定
         depth_map = _estimate_depth_map(img_f32)
         # 大気光の推定
-        A = _estimate_atmospheric_light(img_f32, depth_map)
+        A = resolve_atmospheric_light(atmospheric_light)
+        if A is None:
+            A = _estimate_atmospheric_light(img_f32, depth_map)
 
         effective_strength = strength
         # 透過率の推定

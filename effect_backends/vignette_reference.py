@@ -62,8 +62,8 @@ def apply_vignette(image, intensity, radius_percent, disp_info, crop_rect, offse
                 if c == 3:
                     for k in range(3):
                         v = image[y, x, k]
-                        res[y, x, k] = v + (1.0 - v) * (1.0 - vig)
+                        res[y, x, k] = v + max(1.0 - v, 0.0) * (1.0 - vig)
                 else:
                     v = image[y, x]
-                    res[y, x] = v + (1.0 - v) * (1.0 - vig)
+                    res[y, x] = v + max(1.0 - v, 0.0) * (1.0 - vig)
     return res

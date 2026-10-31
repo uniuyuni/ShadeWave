@@ -14,6 +14,7 @@ import numpy as np
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from effects import CurvesEffect, EffectConfig
+from cores import curve_migration
 from effect_backends import color_separation_reference as cs_ref
 from effect_backends import dehaze_reference
 
@@ -31,7 +32,10 @@ except ImportError:  # pragma: no cover
     dehaze_metal = None
 
 
-S_CURVE = [[0.03, 0.0], [0.12, 0.05], [0.21, 0.13], [0.5, 0.49], [0.73, 0.72], [1.0, 1.0]]
+# 旧(3.13.0 より前)のリニア軸で置いた S 字を、知覚軸へ移行したもの。
+# カーブの軸が知覚軸になったので、リニアで 0.12 -> 0.05 に落とす意図のカーブは移行後の点で表す。
+_S_CURVE_LINEAR_AXIS = [[0.03, 0.0], [0.12, 0.05], [0.21, 0.13], [0.5, 0.49], [0.73, 0.72], [1.0, 1.0]]
+S_CURVE = curve_migration.migrate_tone_points(_S_CURVE_LINEAR_AXIS, curve_migration.MODEL_LINEAR, None)
 
 
 def _hue_deg(rgb):

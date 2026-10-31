@@ -260,6 +260,7 @@ class EffectParamBindingTest(unittest.TestCase):
         widget.ids["lut_spinner"].hovered_item = SimpleNamespace(text="hovered.cube")
         widget.ids["slider_lut_intensity"].value = 55
         widget.ids["lut_to_log_spinner"].text = "None"
+        widget.ids["lut_output_spinner"].text = "sRGB"
 
         param = {"lut_name": "input.cube"}
         effect.set2param(param, widget)
@@ -271,6 +272,7 @@ class EffectParamBindingTest(unittest.TestCase):
                 "switch_lut": True,
                 "lut_intensity": 55,
                 "lut_to_log": "None",
+                "lut_output": "sRGB",
             },
         )
         self.assertIsNone(effect.lut)

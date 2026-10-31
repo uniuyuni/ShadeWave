@@ -53,22 +53,15 @@ static inline int reflect101(int p, int len) {
     return p;
 }
 
-kernel void rgb_to_gray601(
-    const device float* input [[buffer(0)]],
-    device float* gray [[buffer(1)]],
-    constant LocalContrastParams& p [[buffer(2)]],
-    uint2 gid [[thread_position_in_grid]]
-) {
-    int x = int(gid.x);
-    int y = int(gid.y);
-    if (x >= p.width || y >= p.height) {
-        return;
-    }
-    int base = (y * p.width + x) * 3;
-    gray[y * p.width + x] = input[base] * 0.299f + input[base + 1] * 0.587f + input[base + 2] * 0.114f;
+constant float kLumaFloor = 1e-4f;
+constant float kMaxDeltaEv = 2.0f;
+
+static inline float luma709(float r, float g, float b) {
+    return r * 0.2126f + g * 0.7152f + b * 0.0722f;
 }
 
-kernel void rgb_to_y709(
+// log2 輝度(Rec.709)。輝度が下限以下の画素は下限でクランプする。
+kernel void rgb_to_log2_y709(
     const device float* input [[buffer(0)]],
     device float* y_plane [[buffer(1)]],
     constant LocalContrastParams& p [[buffer(2)]],
@@ -80,7 +73,8 @@ kernel void rgb_to_y709(
         return;
     }
     int base = (y * p.width + x) * 3;
-    y_plane[y * p.width + x] = input[base] * 0.2126f + input[base + 1] * 0.7152f + input[base + 2] * 0.0722f;
+    float lum = luma709(input[base], input[base + 1], input[base + 2]);
+    y_plane[y * p.width + x] = log2(max(lum, kLumaFloor));
 }
 
 kernel void square_plane(
@@ -150,6 +144,20 @@ kernel void add_detail_from_guided(
     detail[gid] += source[gid] - base;
 }
 
+static inline void apply_log_gain(const device float* input, device float* output, int pixel, float delta_ev) {
+    int base = pixel * 3;
+    float r = input[base];
+    float g = input[base + 1];
+    float b = input[base + 2];
+    float gain = 1.0f;
+    if (luma709(r, g, b) > kLumaFloor) {
+        gain = exp2(clamp(delta_ev, -kMaxDeltaEv, kMaxDeltaEv));
+    }
+    output[base] = r * gain;
+    output[base + 1] = g * gain;
+    output[base + 2] = b * gain;
+}
+
 kernel void compose_delta_rgb(
     const device float* input [[buffer(0)]],
     const device float* detail [[buffer(1)]],
@@ -161,11 +169,7 @@ kernel void compose_delta_rgb(
     if (int(gid) >= count) {
         return;
     }
-    float delta = detail[gid] * p.strength * p.factor;
-    int base = int(gid) * 3;
-    output[base] = input[base] + delta;
-    output[base + 1] = input[base + 1] + delta;
-    output[base + 2] = input[base + 2] + delta;
+    apply_log_gain(input, output, int(gid), detail[gid] * p.strength * p.factor);
 }
 
 kernel void gaussian_horizontal(
@@ -220,11 +224,7 @@ kernel void compose_texture(
     if (int(gid) >= count) {
         return;
     }
-    float delta = (blur_small[gid] - blur_large[gid]) * p.strength * p.factor;
-    int base = int(gid) * 3;
-    output[base] = input[base] + delta;
-    output[base + 1] = input[base + 1] + delta;
-    output[base + 2] = input[base + 2] + delta;
+    apply_log_gain(input, output, int(gid), (blur_small[gid] - blur_large[gid]) * p.strength * p.factor);
 }
 )METAL";
 
@@ -346,8 +346,7 @@ struct MetalPipelines {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     id<MTLLibrary> library;
-    id<MTLComputePipelineState> rgb_to_gray601;
-    id<MTLComputePipelineState> rgb_to_y709;
+    id<MTLComputePipelineState> rgb_to_log2_y709;
     id<MTLComputePipelineState> square_plane;
     id<MTLComputePipelineState> box_horizontal;
     id<MTLComputePipelineState> box_vertical;
@@ -393,8 +392,7 @@ MetalPipelines& metal_pipelines() {
                 return;
             }
             try {
-                state.rgb_to_gray601 = make_pipeline(state.device, state.library, @"rgb_to_gray601");
-                state.rgb_to_y709 = make_pipeline(state.device, state.library, @"rgb_to_y709");
+                state.rgb_to_log2_y709 = make_pipeline(state.device, state.library, @"rgb_to_log2_y709");
                 state.square_plane = make_pipeline(state.device, state.library, @"square_plane");
                 state.box_horizontal = make_pipeline(state.device, box_library, @"box_horizontal");
                 state.box_vertical = make_pipeline(state.device, box_library, @"box_vertical");
@@ -592,7 +590,6 @@ void encode_guided_detail(
 py::array_t<float> apply_guided_delta(
     py::array_t<float, py::array::c_style | py::array::forcecast> image,
     float strength,
-    bool use_y709,
     const std::vector<int>& radii,
     const std::vector<float>& eps_values,
     float factor
@@ -614,7 +611,7 @@ py::array_t<float> apply_guided_delta(
         LocalContrastParams params{img.width, img.height, 1, strength, 0.0f, factor};
         id<MTLBuffer> params_buffer = make_params(pipelines.device, params);
         id<MTLCommandBuffer> command_buffer = [pipelines.queue commandBuffer];
-        encode_plane_kernel(command_buffer, use_y709 ? pipelines.rgb_to_y709 : pipelines.rgb_to_gray601, input, source, params_buffer, img.width, img.height, input_binding.offset);
+        encode_plane_kernel(command_buffer, pipelines.rgb_to_log2_y709, input, source, params_buffer, img.width, img.height, input_binding.offset);
         encode_plane_kernel(command_buffer, pipelines.square_plane, source, source_sq, params_buffer, img.width, img.height);
 
         for (size_t i = 0; i < radii.size(); ++i) {
@@ -698,29 +695,37 @@ bool metal_available() {
     }
 }
 
-py::array_t<float> apply_clarity(py::array_t<float, py::array::c_style | py::array::forcecast> image, float strength) {
-    py::buffer_info in = image.request();
-    int width = static_cast<int>(in.shape[1]);
-    int height = static_cast<int>(in.shape[0]);
-    int radius = std::max(8, static_cast<int>(std::max(width, height) * 0.02f));
-    return apply_guided_delta(image, strength, false, {radius}, {0.005f}, 1.0f);
+// 半径計算に使う長辺。reference_long_side<=0 なら画像自身の長辺。
+double effective_long_side(int width, int height, float reference_long_side) {
+    if (reference_long_side > 0.0f) {
+        return static_cast<double>(reference_long_side);
+    }
+    return static_cast<double>(std::max(width, height));
 }
 
-py::array_t<float> apply_microcontrast(py::array_t<float, py::array::c_style | py::array::forcecast> image, float strength) {
+py::array_t<float> apply_clarity(py::array_t<float, py::array::c_style | py::array::forcecast> image, float strength, float reference_long_side) {
     py::buffer_info in = image.request();
     int width = static_cast<int>(in.shape[1]);
     int height = static_cast<int>(in.shape[0]);
-    float radius_scale = static_cast<float>(std::max(width, height)) / 4096.0f;
-    int r1 = std::max(2, static_cast<int>(std::round(8.0f * radius_scale)));
-    int r2 = std::max(3, static_cast<int>(std::round(20.0f * radius_scale)));
+    int radius = std::max(8, static_cast<int>(effective_long_side(width, height, reference_long_side) * 0.02));
+    return apply_guided_delta(image, strength, {radius}, {0.25f}, 1.0f);
+}
+
+py::array_t<float> apply_microcontrast(py::array_t<float, py::array::c_style | py::array::forcecast> image, float strength, float reference_long_side) {
+    py::buffer_info in = image.request();
+    int width = static_cast<int>(in.shape[1]);
+    int height = static_cast<int>(in.shape[0]);
+    double radius_scale = effective_long_side(width, height, reference_long_side) / 4096.0;
+    int r1 = std::max(2, static_cast<int>(std::round(8.0 * radius_scale)));
+    int r2 = std::max(3, static_cast<int>(std::round(20.0 * radius_scale)));
     r1 |= 1;
     r2 |= 1;
-    return apply_guided_delta(image, strength, true, {r1, r2}, {0.01f, 0.02f}, 1.4f);
+    return apply_guided_delta(image, strength, {r1, r2}, {0.25f, 0.5f}, 1.4f);
 }
 
-py::array_t<float> apply_texture(py::array_t<float, py::array::c_style | py::array::forcecast> image, float strength) {
+py::array_t<float> apply_texture(py::array_t<float, py::array::c_style | py::array::forcecast> image, float strength, float reference_long_side) {
     ImageBinding img = prepare_image(image);
-    float radius_scale = static_cast<float>(std::max(img.width, img.height)) / 4096.0f;
+    float radius_scale = static_cast<float>(effective_long_side(img.width, img.height, reference_long_side) / 4096.0);
     float sigma_small = std::max(0.3f, radius_scale);
     float sigma_large = std::max(0.6f, 4.0f * radius_scale);
     std::vector<float> kernel_small = gaussian_kernel(sigma_small);
@@ -745,7 +750,7 @@ py::array_t<float> apply_texture(py::array_t<float, py::array::c_style | py::arr
         LocalContrastParams params{img.width, img.height, 1, strength, 0.0f, 1.5f};
         id<MTLCommandBuffer> command_buffer = [pipelines.queue commandBuffer];
         id<MTLBuffer> luma_params = make_params(pipelines.device, params);
-        encode_plane_kernel(command_buffer, pipelines.rgb_to_gray601, input, luma, luma_params, img.width, img.height, input_binding.offset);
+        encode_plane_kernel(command_buffer, pipelines.rgb_to_log2_y709, input, luma, luma_params, img.width, img.height, input_binding.offset);
 
         LocalContrastParams small_params{img.width, img.height, static_cast<int>(kernel_small.size() / 2), strength, 0.0f, 1.5f};
         LocalContrastParams large_params{img.width, img.height, static_cast<int>(kernel_large.size() / 2), strength, 0.0f, 1.5f};
@@ -774,7 +779,7 @@ py::array_t<float> apply_texture(py::array_t<float, py::array::c_style | py::arr
 
 PYBIND11_MODULE(_local_contrast_metal, m) {
     m.def("metal_available", &metal_available);
-    m.def("apply_clarity", &apply_clarity);
-    m.def("apply_texture", &apply_texture);
-    m.def("apply_microcontrast", &apply_microcontrast);
+    m.def("apply_clarity", &apply_clarity, py::arg("image"), py::arg("strength"), py::arg("reference_long_side") = 0.0f);
+    m.def("apply_texture", &apply_texture, py::arg("image"), py::arg("strength"), py::arg("reference_long_side") = 0.0f);
+    m.def("apply_microcontrast", &apply_microcontrast, py::arg("image"), py::arg("strength"), py::arg("reference_long_side") = 0.0f);
 }

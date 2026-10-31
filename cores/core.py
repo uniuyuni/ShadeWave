@@ -394,11 +394,12 @@ def blend_overlay(base, over):
     return result
 
 # スクリーン合成
-def blend_screen(base, over):
+def blend_screen(base, over, white=1.0):
     # Reinhard 領域 (f(x)=x/(1+x)) で screen を取って戻すと a+b+ab に帰着する。
     # 標準 screen 1-(1-a)(1-b) は HDR (>1) で破綻して負値や色ズレを生むのに対し、
     # この式は全域 C∞・単調・非負・常に >=max(a,b) で破綻しない。
-    return base + over + base * over
+    # white は画像の白点: 二次項を white で正規化し、HDR (白点>>1) でも二次爆発させない。
+    return base + over + base * over / white
 
 #--------------------------------------------------
 # 露出補正
@@ -594,11 +595,40 @@ def calc_saturation(hsl_s, sat, vib):
 
 #--------------------------------------------------
 
+def _normalize_curve_points(point_list, dtype=np.float32):
+    """コントロールポイントを x 昇順・x 重複なし (同じ x は最後の点を優先) の (n, 2) 配列にする。
+
+    None・空・有限でない点だけの場合は None を返す(恒等カーブ扱い)。
+    """
+    if point_list is None:
+        return None
+    points = np.asarray(point_list, dtype=dtype)
+    if points.size == 0:
+        return None
+
+    points = points.reshape(-1, 2)
+    points = points[np.isfinite(points).all(axis=1)]
+    if len(points) == 0:
+        return None
+
+    order = np.argsort(points[:, 0], kind="stable")
+    points = points[order]
+
+    # 同じX位置の点は最後に追加/移動された点を優先する。
+    unique_x = np.unique(points[:, 0])
+    if len(unique_x) != len(points):
+        last_indices = []
+        for x_value in unique_x:
+            last_indices.append(np.flatnonzero(points[:, 0] == x_value)[-1])
+        points = points[np.array(last_indices, dtype=np.int64)]
+    return points
+
+
 def calc_point_list_to_lut(point_list, max_value=1.0):
     from scipy.interpolate import PchipInterpolator
     """
-    コントロールポイントから1D LUTを生成する関数
-    
+    コントロールポイントから1D LUT(PCHIP: 局所的で単調)を生成する関数
+
     Parameters:
     -----------
     point_list : list of tuples
@@ -614,25 +644,9 @@ def calc_point_list_to_lut(point_list, max_value=1.0):
     lut_size = 65536
     input_range = np.linspace(0, max_value, lut_size, dtype=np.float32)
 
-    points = np.asarray(point_list, dtype=np.float32)
-    if points.size == 0:
+    points = _normalize_curve_points(point_list, np.float32)
+    if points is None:
         return input_range.copy()
-
-    points = points.reshape(-1, 2)
-    points = points[np.isfinite(points).all(axis=1)]
-    if len(points) == 0:
-        return input_range.copy()
-
-    order = np.argsort(points[:, 0], kind="stable")
-    points = points[order]
-
-    # 同じX位置の点は最後に追加/移動された点を優先する。
-    unique_x = np.unique(points[:, 0])
-    if len(unique_x) != len(points):
-        last_indices = []
-        for x_value in unique_x:
-            last_indices.append(np.flatnonzero(points[:, 0] == x_value)[-1])
-        points = points[np.array(last_indices, dtype=np.int64)]
 
     x = points[:, 0]
     y = points[:, 1]
@@ -653,6 +667,62 @@ def calc_point_list_to_lut(point_list, max_value=1.0):
         lut[-1] = y[-1]
     
     return lut
+
+
+# カーブの補間方式。UI の描画とエンジンが同じ関数 eval_curve を使うための名前。
+#   'spline': not-a-knot 境界の3次スプライン(関数 y(x))。トーンカーブ。非単調も許す(出力は [0,1] に切る)
+#             自然境界(端の2階微分=0)だと端が直線的になりハイライトが鈍いので、端の3次項を保つ not-a-knot にしている
+#   'pchip' : calc_point_list_to_lut と同じ PCHIP(局所的・単調)。グレーディングの選択重み
+#   'natural': 旧名。'spline' と同じ(後方互換のためだけに受け付ける)
+CURVE_INTERP_SPLINE = 'spline'
+CURVE_INTERP_NATURAL = 'natural'
+CURVE_INTERP_PCHIP = 'pchip'
+
+
+def eval_curve(point_list, x, interpolation=CURVE_INTERP_SPLINE):
+    """コントロールポイントの曲線 y(x) を x (0..1 想定) で評価し、[0,1] に切って float64 で返す。
+
+    UI(CurveWidget)の描画とエンジン(トーンカーブ表・グレーディング重み表)が共通で使う唯一の関数。
+    x が最初/最後の点の外側なら端の y を保つ。点が1つなら定数、2つなら直線。
+    None・空は恒等(y=x)。
+    """
+    x = np.asarray(x, dtype=np.float64)
+    if interpolation == CURVE_INTERP_PCHIP:
+        lut = calc_point_list_to_lut(point_list)
+        axis = np.linspace(0.0, 1.0, lut.shape[0])
+        return np.clip(np.interp(x, axis, lut.astype(np.float64)), 0.0, 1.0)
+    if interpolation not in (CURVE_INTERP_SPLINE, CURVE_INTERP_NATURAL):
+        raise ValueError(f"unknown curve interpolation: {interpolation}")
+
+    points = _normalize_curve_points(point_list, np.float64)
+    if points is None:
+        return np.clip(x, 0.0, 1.0)
+    px = points[:, 0]
+    py = points[:, 1]
+    if len(px) == 1:
+        y = np.full(x.shape, py[0], dtype=np.float64)
+    elif len(px) == 2:
+        y = np.interp(x, px, py)
+    else:
+        from scipy.interpolate import CubicSpline
+        # 3点でも scipy は not-a-knot を放物線として扱える
+        spline = CubicSpline(px, py, bc_type='not-a-knot')
+        # 外側は端の値で一定(スプラインの外挿はしない)
+        y = spline(np.clip(x, px[0], px[-1]))
+    return np.clip(y, 0.0, 1.0)
+
+def curve_polyline(point_list, interpolation=CURVE_INTERP_SPLINE, samples=1025):
+    """UI が曲線を描くための折れ線 (xs, ys) (どちらも 0..1, float64)。
+
+    エンジンと同じ eval_curve で評価するので、描いた形がそのまま画像に効く。
+    コントロールポイントの x も必ず含め、点の上を通る。
+    """
+    xs = np.linspace(0.0, 1.0, int(samples))
+    points = _normalize_curve_points(point_list, np.float64)
+    if points is not None:
+        xs = np.unique(np.concatenate([xs, np.clip(points[:, 0], 0.0, 1.0)]))
+    return xs, eval_curve(point_list, xs, interpolation)
+
 
 @lock_numba
 @njit(parallel=True, fastmath=True, cache=True)
@@ -713,6 +783,308 @@ def apply_lut(img, lut, max_value=1.0, overrange="clip"):
             result[high_mask] = img[high_mask] * gain
     
     return result
+
+#--------------------------------------------------
+# 知覚軸(sRGBエンコード軸)のカーブ適用
+#
+# トーンカーブ系のコントロールポイントは「リニア光」ではなく sRGB OETF 後の知覚値で
+# 置く。リニアのまま置くと 18% グレーが x=0.18(画面の下 1/5)に来てしまい、見た目で
+# 置いた S 字がミッドトーンを暗くする。LUT は従来どおり calc_point_list_to_lut で
+# 作るが、参照だけは u=OETF(x) → LUT(u)(線形補間) → EOTF にする。
+
+_SRGB_LIN_THRESHOLD = 0.0031308
+_SRGB_ENC_THRESHOLD = 0.04045
+
+
+def srgb_oetf(x):
+    """sRGB OETF(リニア→エンコード)。0以下はリニア区間を延長(負値も連続)。"""
+    x = np.asarray(x, dtype=np.float64)
+    return np.where(
+        x <= _SRGB_LIN_THRESHOLD,
+        x * 12.92,
+        1.055 * np.power(np.maximum(x, _SRGB_LIN_THRESHOLD), 1.0 / 2.4) - 0.055,
+    )
+
+
+def srgb_eotf(v):
+    """sRGB EOTF(エンコード→リニア)。OETFの厳密な逆関数。"""
+    v = np.asarray(v, dtype=np.float64)
+    return np.where(
+        v <= _SRGB_ENC_THRESHOLD,
+        v / 12.92,
+        np.power((np.maximum(v, _SRGB_ENC_THRESHOLD) + 0.055) / 1.055, 2.4),
+    )
+
+
+@njit(cache=True, inline='always')
+def _srgb_oetf_scalar(x):
+    if x <= 0.0031308:
+        return x * 12.92
+    return 1.055 * x ** (1.0 / 2.4) - 0.055
+
+
+@njit(cache=True, inline='always')
+def _srgb_eotf_scalar(v):
+    if v <= 0.04045:
+        return v / 12.92
+    return ((v + 0.055) / 1.055) ** 2.4
+
+
+@njit(cache=True, inline='always')
+def _lut_interp_scalar(u, lut):
+    """u(0..1)でLUTを線形補間する。"""
+    n = lut.shape[0] - 1
+    pos = u * n
+    i0 = np.int64(pos)
+    if i0 < 0:
+        i0 = 0
+    elif i0 > n - 1:
+        i0 = n - 1
+    f = pos - i0
+    return np.float64(lut[i0]) * (1.0 - f) + np.float64(lut[i0 + 1]) * f
+
+
+@lock_numba
+@njit(parallel=True, cache=True)
+def _sample_lut_perceptual_kernel(x, lut):
+    out = np.empty(x.shape[0], dtype=np.float32)
+    for i in prange(x.shape[0]):
+        v = np.float64(x[i])
+        if v != v:
+            out[i] = np.float32(v)
+            continue
+        if v < 0.0:
+            v = 0.0
+        elif v > 1.0:
+            v = 1.0
+        out[i] = np.float32(_lut_interp_scalar(_srgb_oetf_scalar(v), lut))
+    return out
+
+
+# ---- 表示軸のカーブ表(log2(Y) 上の1次元表) ----
+#
+# トーンカーブは「ユーザーが画面で見ている表示値」を軸にする(cores/curve_axis.py)。
+# 軸の変換(出力段の肩 S と sRGB OETF)とカーブ f の合成写像
+#   out = S^-1(EOTF(f(OETF(S(Y)))))
+# は画素ごとに計算すると重いので、log2(Y) を -24..+16 EV に等間隔で並べた表にして
+# 線形補間で引く。表の値は log2(out/Y)(ゲイン)。表の末尾にもう1つ「Y<=下限のときに足す量」を持つ。
+AXIS_LOG2_MIN = -24.0
+AXIS_LOG2_MAX = 16.0
+AXIS_TABLE_SIZE = 16384
+_AX_LO = AXIS_LOG2_MIN
+_AX_N1 = AXIS_TABLE_SIZE - 1
+_AX_SCALE = (AXIS_TABLE_SIZE - 1) / (AXIS_LOG2_MAX - AXIS_LOG2_MIN)
+_AX_YMIN = 2.0 ** AXIS_LOG2_MIN
+
+
+def axis_table_grid():
+    """表の各エントリの log2(Y) と Y を返す(float64)。"""
+    log2y = np.linspace(AXIS_LOG2_MIN, AXIS_LOG2_MAX, AXIS_TABLE_SIZE)
+    return log2y, np.exp2(log2y)
+
+
+@njit(cache=True, inline='always')
+def _table_interp_log2(v, tbl):
+    """v(>0)を log2 して表を線形補間する。範囲外は端の値。"""
+    pos = (np.log2(v) - _AX_LO) * _AX_SCALE
+    if pos <= 0.0:
+        return np.float64(tbl[0])
+    if pos >= _AX_N1:
+        return np.float64(tbl[_AX_N1])
+    i0 = np.int64(pos)
+    f = pos - i0
+    return np.float64(tbl[i0]) * (1.0 - f) + np.float64(tbl[i0 + 1]) * f
+
+
+@njit(cache=True, inline='always')
+def _tone_map_scalar(v, tbl):
+    """トーン表で値 v を写す。tbl[:N] = log2 ゲイン、tbl[N] = Y<=下限(0以下を含む)に足す量。
+
+    v>Yw 以降は表の端のゲイン一定(HDR の階調を保つ)。NaN はそのまま。
+    """
+    if v != v:
+        return v
+    if v <= _AX_YMIN:
+        return v + np.float64(tbl[_AX_N1 + 1])
+    return v * np.exp2(_table_interp_log2(v, tbl))
+
+
+@lock_numba
+@njit(parallel=True, cache=True)
+def _apply_tone_table_kernel(x, tbl):
+    out = np.empty(x.shape[0], dtype=np.float32)
+    for i in prange(x.shape[0]):
+        out[i] = np.float32(_tone_map_scalar(np.float64(x[i]), tbl))
+    return out
+
+
+def apply_tone_table(x, tbl):
+    """トーン表 tbl(curve_axis.build_tone_table)を値 x の各要素に適用する(チャンネルごとのカーブ用)。
+
+    恒等カーブの表なら全域で入力と一致する。x<=0 は x + (カーブ(0)の持ち上げ量)で 0 で連続。
+    """
+    x = np.asarray(x, dtype=np.float32)
+    flat = np.ascontiguousarray(x).reshape(-1)
+    tbl = np.ascontiguousarray(tbl, dtype=np.float32)
+    return _apply_tone_table_kernel(flat, tbl).reshape(x.shape)
+
+def sample_lut_perceptual(x, lut):
+    """リニア値 x を知覚軸 u=sRGB_OETF(clip(x,0,1)) に変換して LUT を線形補間で引く(EOTFは掛けない)。
+
+    vs 系カーブ(LumvsLum / LumvsSat)の輝度 index 用。出力の意味は LUT 側が決める。
+    HDR(>1)は u=1 の端の値になる。(トーンカーブ・グレーディングは表示軸の表を使う: curve_axis)
+    """
+    x = np.asarray(x, dtype=np.float32)
+    flat = np.ascontiguousarray(x).reshape(-1)
+    lut = np.ascontiguousarray(lut, dtype=np.float32)
+    return _sample_lut_perceptual_kernel(flat, lut).reshape(x.shape)
+
+# cv2.cvtColor(RGB2GRAY) と同じ重み(float 画像では 0.299/0.587/0.114)
+_GRAY_WR = np.float32(0.299)
+_GRAY_WG = np.float32(0.587)
+_GRAY_WB = np.float32(0.114)
+
+
+@njit(cache=True, inline='always')
+def _gray_cv(r, g, b):
+    """cv2.cvtColor(RGB2GRAY) とビット単位で同じ輝度(float32)。
+
+    cv2 は fma(b, wb, fma(g, wg, r*wr)) で計算する。float32 同士の積は float64 で厳密なので、
+    float64 で積和してから float32 に丸めれば fma と一致する(負値混じりの桁落ちでも cv2 と揃う)。
+    """
+    t = np.float32(np.float64(g) * np.float64(_GRAY_WG) + np.float64(r * _GRAY_WR))
+    return np.float32(np.float64(b) * np.float64(_GRAY_WB) + np.float64(t))
+
+
+@lock_numba
+@njit(parallel=True, fastmath={'contract', 'arcp', 'nsz'}, cache=True)
+def _apply_luminance_tone_kernel(rgb, tbl):
+    """輝度(cv2 RGB2GRAY と同じ重み)にトーン表を掛け、その比率を RGB に掛ける融合カーネル。
+
+    輝度→トーン表(_tone_map_scalar)→ゲイン→RGB乗算を1画素1パスで行う。
+    y <= 1e-6 の画素は比率が定義できないので無彩色(カーブ出力)にする。
+    """
+    h = rgb.shape[0]
+    w = rgb.shape[1]
+    out = np.empty((h, w, 3), dtype=np.float32)
+    eps = np.float32(1e-6)
+    for i in prange(h):
+        for j in range(w):
+            r = rgb[i, j, 0]
+            g = rgb[i, j, 1]
+            b = rgb[i, j, 2]
+            y = _gray_cv(r, g, b)
+            y_out = np.float32(_tone_map_scalar(np.float64(y), tbl))
+            if y > eps:
+                gain = y_out / y
+                out[i, j, 0] = r * gain
+                out[i, j, 1] = g * gain
+                out[i, j, 2] = b * gain
+            else:
+                out[i, j, 0] = y_out
+                out[i, j, 1] = y_out
+                out[i, j, 2] = y_out
+    return out
+
+
+def apply_luminance_tone_table(rgb, tbl):
+    """トーン表を輝度に適用し、その比率を RGB に掛ける(色相・彩度の比率を保つ)。
+
+    apply_tone_table(cvtColorRGB2Gray(rgb)) から作ったゲインを RGB に掛けるのと
+    等価な融合版(numpy の一時配列を作らない)。HDR(>1)もゲインとして保持される。
+    """
+    rgb = np.ascontiguousarray(rgb, dtype=np.float32)
+    tbl = np.ascontiguousarray(tbl, dtype=np.float32)
+    return _apply_luminance_tone_kernel(rgb, tbl)
+
+
+@lock_numba
+@njit(parallel=True, fastmath={'contract', 'arcp', 'nsz'}, cache=True)
+def _apply_grading_fused_kernel(rgb, luts, log_colors, log_lums, luma_w):
+    """グレーディングの選択重み→対数ゲイン合算→適用を1画素1パスで行う融合カーネル。
+
+    各ホイール k について blend_k = clip(重み表_k(log2(gray)), 0, 1) を求め(重み表は
+    curve_axis.build_weight_table。表示軸 D(gray) で引くのと等価)、
+    log_color = sum(blend_k * log_colors[k]), log_lum = sum(blend_k * log_lums[k]) とする
+    (ホイール間で順序に依存しない)。tinted = rgb*exp(log_color) の輝度を元の輝度へ戻し
+    (y_src, y_dst がともに 1e-8 超のときのみ)、最後に exp(log_lum) を掛ける。
+    """
+    h = rgb.shape[0]
+    w = rgb.shape[1]
+    nk = luts.shape[0]
+    out = np.empty((h, w, 3), dtype=np.float32)
+    zero = np.float32(0.0)
+    one = np.float32(1.0)
+    thr = np.float32(1e-8)
+    wr = luma_w[0]
+    wg = luma_w[1]
+    wb = luma_w[2]
+    for i in prange(h):
+        for j in range(w):
+            r = rgb[i, j, 0]
+            g = rgb[i, j, 1]
+            b = rgb[i, j, 2]
+            gray = _gray_cv(r, g, b)
+            v = np.float64(gray)
+            lc0 = zero
+            lc1 = zero
+            lc2 = zero
+            ll = zero
+            # 選択重みは gray だけで決まり、表(ホイールごと)の引き位置は共通。log2 は画素あたり1回
+            i0 = 0
+            f = 0.0
+            if v == v and v > _AX_YMIN:
+                pos = (np.log2(v) - _AX_LO) * _AX_SCALE
+                if pos >= _AX_N1:
+                    i0 = _AX_N1
+                elif pos > 0.0:
+                    i0 = np.int64(pos)
+                    f = pos - i0
+            for k in range(nk):
+                if v != v:
+                    blend = np.float32(v)
+                else:
+                    if f > 0.0:
+                        blend = np.float32(np.float64(luts[k, i0]) * (1.0 - f) + np.float64(luts[k, i0 + 1]) * f)
+                    else:
+                        blend = luts[k, i0]
+                    if blend < zero:
+                        blend = zero
+                    elif blend > one:
+                        blend = one
+                lc0 += blend * log_colors[k, 0]
+                lc1 += blend * log_colors[k, 1]
+                lc2 += blend * log_colors[k, 2]
+                ll += blend * log_lums[k]
+            tr = r * np.exp(lc0)
+            tg = g * np.exp(lc1)
+            tb = b * np.exp(lc2)
+            y_src = r * wr + g * wg + b * wb
+            y_dst = tr * wr + tg * wg + tb * wb
+            ratio = one
+            if y_src > thr and y_dst > thr:
+                ratio = y_src / y_dst
+            el = np.exp(ll)
+            out[i, j, 0] = tr * ratio * el
+            out[i, j, 1] = tg * ratio * el
+            out[i, j, 2] = tb * ratio * el
+    return out
+
+
+def apply_grading_fused(rgb, luts, log_colors, log_lums, luma_weights):
+    """GradingEffect.compute_log_gains + apply_log_gains の融合版。
+
+    luts: 有効なホイールの選択重み表(curve_axis.build_weight_table, 長さ AXIS_TABLE_SIZE)のリスト。
+    log_colors / log_lums は同順。
+    """
+    rgb = np.ascontiguousarray(rgb, dtype=np.float32)
+    luts = np.ascontiguousarray(np.stack([np.asarray(l, dtype=np.float32) for l in luts]))
+    log_colors = np.ascontiguousarray(
+        np.stack([np.asarray(c, dtype=np.float32).reshape(3) for c in log_colors]))
+    log_lums = np.ascontiguousarray(
+        np.array([float(l) for l in log_lums], dtype=np.float32))
+    return _apply_grading_fused_kernel(
+        rgb, luts, log_colors, log_lums, np.asarray(luma_weights, dtype=np.float32))
 
 #--------------------------------------------------
 # マスクイメージの適用
@@ -832,6 +1204,13 @@ def _blend_mode_composite(backdrop, source, mode):
     return source  # Normal
 
 
+def _hdr_blend_mode_composite(base, effect_img, mode):
+    """HDR(>1)の下地を保つブレンド。画素ごとの最大チャンネルで割って [0,1] で合成し戻す。
+    base<=1 では従来(clip)と完全に一致する。"""
+    base = np.asarray(base, dtype=np.float32)
+    s = np.maximum(np.max(base, axis=-1, keepdims=True), np.float32(1.0))
+    return s * _blend_mode_composite(np.clip(base / s, 0.0, 1.0), np.clip(effect_img, 0.0, 1.0), mode)
+
 def apply_mask_draw_effects(base, msk, layer_img, mask2_param, resolution_scale=1.0):
     """Mask2 の Photoshop 風 Draw Effects を適用してからマスク合成する。
 
@@ -859,7 +1238,7 @@ def apply_mask_draw_effects(base, msk, layer_img, mask2_param, resolution_scale=
     if not mask2_param.get("switch_mask2_draw_effects", True):
         if blend_mode == "Normal":
             return base * (1.0 - mask_alpha) + effect_img * mask_alpha
-        blended = _blend_mode_composite(np.clip(base, 0.0, 1.0), np.clip(effect_img, 0.0, 1.0), blend_mode)
+        blended = _hdr_blend_mode_composite(base, effect_img, blend_mode)
         return base * (1.0 - mask_alpha) + blended * mask_alpha
 
     backdrop = np.clip(np.asarray(base, dtype=np.float32), 0.0, 1.0)
@@ -906,7 +1285,7 @@ def apply_mask_draw_effects(base, msk, layer_img, mask2_param, resolution_scale=
 
     if blend_mode == "Normal":
         return base * (1.0 - mask_alpha) + effect_img * mask_alpha
-    blended = _blend_mode_composite(np.clip(base, 0.0, 1.0), np.clip(effect_img, 0.0, 1.0), blend_mode)
+    blended = _hdr_blend_mode_composite(base, effect_img, blend_mode)
     return base * (1.0 - mask_alpha) + blended * mask_alpha
 
 #--------------------------------------------------
@@ -2421,25 +2800,79 @@ def _kernel_unsharp_mask_apply(img, blurred, amount):
                 res[i, j, k] = val + amount * (val - blur_val)
     return res
 
+@lock_numba
+@njit(parallel=True, fastmath=True, cache=True)
+def _kernel_log_luma(img):
+    h, w, c = img.shape
+    ly = np.empty((h, w), dtype=np.float32)
+    for i in prange(h):
+        for j in range(w):
+            y = 0.2126 * img[i, j, 0] + 0.7152 * img[i, j, 1] + 0.0722 * img[i, j, 2]
+            if y < 1e-4:
+                y = 1e-4
+            ly[i, j] = np.log2(y)
+    return ly
+
+
+@lock_numba
+@njit(parallel=True, fastmath=True, cache=True)
+def _kernel_unsharp_mask_log_apply(img, ly, ly_blur, ly_lo, ly_hi, amount):
+    h, w, c = img.shape
+    res = np.empty_like(img)
+    floor = np.float32(np.log2(1e-4))
+    for i in prange(h):
+        for j in range(w):
+            if ly[i, j] <= floor + 1e-6:
+                g = 1.0
+            else:
+                d = amount * (ly[i, j] - ly_blur[i, j])
+                if d > 2.0:
+                    d = 2.0
+                elif d < -2.0:
+                    d = -2.0
+                # オーバーシュート制御: 結果を近傍 3x3 の輝度範囲 ±USM_OVERSHOOT_EV に収める
+                # (log 領域の USM は明るい HDR エッジで大きなハローになるため)。
+                t = ly[i, j] + d
+                if t > ly_hi[i, j]:
+                    d = ly_hi[i, j] - ly[i, j]
+                elif t < ly_lo[i, j]:
+                    d = ly_lo[i, j] - ly[i, j]
+                g = 2.0 ** d
+            for k in range(c):
+                if k < 3:
+                    res[i, j, k] = img[i, j, k] * g
+                else:
+                    res[i, j, k] = img[i, j, k]
+    return res
+
+
+# USM の出力輝度が近傍 3x3 の範囲を超えてよい量(EV)。
+USM_OVERSHOOT_EV = 0.5
+
+
 def unsharp_mask(rgb_image, amount=1.0, sigma=1.0):
     """
-    RGB画像にアンシャープマスク処理を適用 (Numba Optimized)
-    
+    RGB画像にアンシャープマスクを適用する (HDR 対応: log2 輝度のゲインとして作用)。
+
+    線形領域で val + amount*(val-blur) とすると HDR のエッジで大きな負値が出る。
+    そこで log2 輝度の高域 (ly - blur(ly)) をゲインとして RGB に掛ける。
+    ゲインは 2^[-2,2] に制限され、露出に対して不変、色相も変えず、負値も出さない。
+
     引数:
-        rgb_image (numpy.ndarray): RGB形式の入力画像 (float32, 0.0-1.0)
-        amount (float): マスクの適用強度（デフォルト: 1.0）
-        sigma (float): ガウシアンブラーの標準偏差（デフォルト: 1.0）
-        
-    戻り値:
-        numpy.ndarray: シャープニングされたRGB画像 (float32)
+        rgb_image (numpy.ndarray): RGB形式の入力画像 (float32, 線形, HDR可)
+        amount (float): 強度
+        sigma (float): ガウシアンブラーの標準偏差(px)
     """
-    # ガウシアンフィルタでぼかした画像を生成
-    blurred = gaussian_blur_cv(rgb_image, (0, 0), sigma)
-    
-    # Numbaカーネルで適用
-    sharpened = _kernel_unsharp_mask_apply(rgb_image, blurred, amount)
-    
-    return sharpened
+    img = np.ascontiguousarray(rgb_image, dtype=np.float32)
+    if img.ndim != 3 or img.shape[2] < 3:
+        return img.copy()
+    sigma = max(float(sigma), 0.1)
+    ly = _kernel_log_luma(img)
+    ly_blur = cv2.GaussianBlur(ly, (0, 0), sigma)
+    k3 = np.ones((3, 3), np.uint8)
+    ly_lo = cv2.erode(ly, k3) - np.float32(USM_OVERSHOOT_EV)
+    ly_hi = cv2.dilate(ly, k3) + np.float32(USM_OVERSHOOT_EV)
+    return _kernel_unsharp_mask_log_apply(img, ly, ly_blur, ly_lo, ly_hi, np.float32(amount))
 
 
 def smoothstep(e0, e1, x):

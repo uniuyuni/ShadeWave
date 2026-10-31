@@ -101,13 +101,35 @@ def shoulder_params(knee_ev=DEFAULT_KNEE_EV, white_ev=DEFAULT_WHITE_EV, shape=DE
 _LUT_SIZE = 2048
 
 
-def shoulder_curve(y, knee_ev=DEFAULT_KNEE_EV, white_ev=DEFAULT_WHITE_EV, shape=DEFAULT_SHAPE):
-    """S(Y) を float64 で直接評価する参照実装 (補間表を使わない)。Y は線形光の輝度。"""
-    k, a, p, yw, slope = shoulder_params(knee_ev, white_ev, shape)
+def shoulder_eval(y, params):
+    """shoulder_params の戻り値 (k, a, p, yw, slope) から S(Y) を float64 で評価する。"""
+    k, a, p, yw, slope = params
     y = np.asarray(y, dtype=np.float64)
     t = np.maximum(y - k, 0.0) / a
     mid = k + (y - k) * (1.0 + t ** p) ** (-1.0 / p)
     return np.where(y <= k, y, np.where(y <= yw, mid, 1.0 + slope * (y - yw)))
+
+
+def shoulder_inverse(s, params):
+    """S の逆関数 S^-1(s) を float64 で返す。定義域は s <= 1 (Y <= Yw の区間)。
+
+    s' = S - k, d = Y - k とすると s' = d (1 + (d/a)^p)^(-1/p) より s'^-p = d^-p + a^-p なので
+    d = (s'^-p - a^-p)^(-1/p)。k 以下は恒等。S は狭義単調なので逆関数は一意に決まる。
+    """
+    k, a, p, yw, slope = params
+    s = np.asarray(s, dtype=np.float64)
+    above = s > k
+    ds = np.where(above, s - k, 1.0)   # k 以下は使わない値を入れて冪乗のオーバーフローを避ける
+    inner = np.maximum(ds ** (-p) - a ** (-p), 1e-300)
+    y = k + inner ** (-1.0 / p)
+    # 数値誤差で S(Yw)=1 を超えないよう肩の白で止める (s <= 1 の範囲のみ使う)
+    y = np.minimum(y, yw)
+    return np.where(above, y, s)
+
+
+def shoulder_curve(y, knee_ev=DEFAULT_KNEE_EV, white_ev=DEFAULT_WHITE_EV, shape=DEFAULT_SHAPE):
+    """S(Y) を float64 で直接評価する参照実装 (補間表を使わない)。Y は線形光の輝度。"""
+    return shoulder_eval(y, shoulder_params(knee_ev, white_ev, shape))
 
 
 def _build_lut(k, a, p, yw):

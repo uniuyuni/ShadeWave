@@ -109,7 +109,7 @@ static void vignette_apply_rows(const VignetteWorkerArgs* args) {
                 const float vig = 1.0f - intensity * mask;
                 for (int c = 0; c < channels; ++c) {
                     const float v = src_row[base + c];
-                    dst_row[base + c] = v + (1.0f - v) * (1.0f - vig);
+                    dst_row[base + c] = v + fmaxf(1.0f - v, 0.0f) * (1.0f - vig);
                 }
             }
         }
@@ -193,7 +193,7 @@ static void vignette_apply_mask_rows(const VignetteApplyMaskWorkerArgs* args) {
                 const float vig = 1.0f - intensity * mask_value;
                 for (int c = 0; c < channels; ++c) {
                     const float v = src_row[base + c];
-                    dst_row[base + c] = v + (1.0f - v) * (1.0f - vig);
+                    dst_row[base + c] = v + fmaxf(1.0f - v, 0.0f) * (1.0f - vig);
                 }
             }
         }

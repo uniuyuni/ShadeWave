@@ -8,6 +8,8 @@ from datetime import datetime as dt
 
 import cores.core as core
 from cores import pmck_store
+from cores import curve_migration
+from cores import highlight_shoulder
 import config
 import define
 import effects
@@ -683,7 +685,28 @@ def serialize(param, mask_editor2, file_path=None):
 
     return _msgpack_safe_value(ser)
 
-def deserialize(ser, param, mask_editor2, load_heavy=True):
+def _source_scene_referred_hint(file_path, param):
+    """読み込み先のソースが(最終的に)シーン基準かの推定。カーブ移行の表示軸の決定用。
+
+    RAW は埋め込みプレビューの段階では表示基準だが、フルデコードでシーン基準になる。
+    移行は最初の読み込み(プレビュー段階)で一度だけ行うので、拡張子が RAW なら True とみなす。
+    RGB 画像は読み込み時に param['scene_referred'] が確定している。
+    """
+    if file_path and not rating_utils.is_rgb_path(file_path):
+        return True
+    return highlight_shoulder.source_is_scene_referred(param)
+
+
+def deserialize(ser, param, mask_editor2, load_heavy=True, scene_referred=None):
+    # 3.14.0 より前に保存したトーンカーブ / グレーディングのポイント(リニア軸・知覚軸)を
+    # 表示軸(出力段の肩 + sRGB)のカーブへ移行する。scene_referred は読み込み先のソースがシーン基準か
+    # (None なら param の scene_referred / rgb_or_raw)。
+    # 入力 dict は変更せず変換済みのコピーを使う(同じ dict を再度読んでも二重変換にならない)。
+    # 履歴のスナップショットは serialize 直後で現バージョンなので変換されない。
+    if scene_referred is None:
+        scene_referred = highlight_shoulder.source_is_scene_referred(param)
+    ser = curve_migration.migrate_serialized(ser, scene_referred=scene_referred)
+
     set_ai_image_cache = getattr(mask_editor2, "set_serialized_ai_image_cache", None)
     if callable(set_ai_image_cache):
         set_ai_image_cache(ser.get("ai_image_cache"))
@@ -824,7 +847,8 @@ def load_json(file_path, param, mask_editor2, load_heavy=True):
     except (KeyError, TypeError):
         # tuple化に失敗しても後続の deserialize は元の形式のまま処理を続行できる
         pass
-    deserialize(dict_, param, mask_editor2, load_heavy=load_heavy)
+    deserialize(dict_, param, mask_editor2, load_heavy=load_heavy,
+                scene_referred=_source_scene_referred_hint(file_path, param))
     param.pop("rating", None)  # 旧 pmck
     return dict_
 

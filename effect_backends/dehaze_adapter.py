@@ -55,16 +55,28 @@ def _metal_compatible(image) -> bool:
     return arr.dtype == np.float32 and arr.ndim == 3 and arr.shape[-1] == 3
 
 
-def dehaze_image(img, strength=0.5):
+def estimate_atmospheric_light(img):
+    """画像から大気光 A（float32[3]）を推定する。"""
+    return dehaze_reference.estimate_atmospheric_light(img)
+
+
+def dehaze_image(img, strength=0.5, atmospheric_light=None):
     # Fog addition is a trivial full-frame blend; keeping it on CPU is faster
     # than paying the Metal command/buffer overhead in the current NumPy pipeline.
+    # atmospheric_light: 与えられればそれを使う（ズーム間で A を固定するため）。
+    # None / A<0 を含む場合は従来通り img から推定する。
     if float(strength) >= 0.0 and native_enabled() and _metal_compatible(img):
         try:
-            return _metal_backend.dehaze_image(np.ascontiguousarray(img, dtype=np.float32), float(strength))
+            a = dehaze_reference.resolve_atmospheric_light(atmospheric_light)
+            return _metal_backend.dehaze_image(
+                np.ascontiguousarray(img, dtype=np.float32),
+                float(strength),
+                None if a is None else [float(v) for v in a],
+            )
         except Exception:
             if _metal_strict():
                 raise
-    return dehaze_reference.dehaze_image(img, strength)
+    return dehaze_reference.dehaze_image(img, strength, atmospheric_light)
 
 
 __all__ = [
@@ -73,4 +85,5 @@ __all__ = [
     "native_available",
     "native_enabled",
     "dehaze_image",
+    "estimate_atmospheric_light",
 ]

@@ -11,7 +11,8 @@ from effects import CurvesEffect, EffectConfig, GradingEffect
 
 
 ALL_RANGE = [[0.0, 1.0], [1.0, 1.0]]          # 全輝度で blend=1
-SHADOWS = [[0.0, 1.0], [0.5, 0.0], [1.0, 0.0]]  # 暗部ほど blend=1
+# 暗部ほど blend=1。x は知覚軸(sRGBエンコード後)で、0.2 まで(=リニア約0.033まで)は blend=1 の平らな区間
+SHADOWS = [[0.0, 1.0], [0.2, 1.0], [0.6, 0.0], [1.0, 0.0]]
 LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
 
 

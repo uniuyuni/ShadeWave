@@ -51,8 +51,11 @@ class HistoryRuntimeSpecialFlowTest(unittest.TestCase):
         make_diff = _load_class_function(EFFECTS_PATH, "ColorTemperatureEffect", "make_diff")
         source = ast.get_source_segment(EFFECTS_PATH.read_text(), make_diff)
 
-        self.assertIn("param['color_temperature_reset']", source)
-        self.assertIn("param['color_tint_reset']", source)
+        # reset キー欠落時は KeyError ではなく get_param_dict の既定値(5000/0)で基準白色点を解決する
+        self.assertIn("self._get_param(param, 'color_temperature_reset')", source)
+        self.assertIn("self._get_param(param, 'color_tint_reset')", source)
+        # 欠落を黙って握りつぶさない(警告を残す)
+        self.assertIn("logging.warning", source)
 
     def test_effect_history_snapshots_mutable_values(self):
         source = HISTORY_PATH.read_text()

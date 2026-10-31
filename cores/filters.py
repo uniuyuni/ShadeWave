@@ -57,6 +57,26 @@ def lensblur_filter(image, radius):
     blurred_image = cv2.filter2D(np.array(image), -1, kernel)
     return blurred_image
 
+# 巨大半径のディスクぼかしは cv2.filter2D が O(N*r^2) で極端に遅い（24MP r=600 で数秒）。
+# 「縮小 → 小半径のディスクぼかし → 拡大」で近似する。ボケ用途ではEV差 p99 < 0.05 程度。
+_FAST_DISC_BLUR_TARGET = 32.0
+
+
+def fast_disc_blur(image, radius, target=_FAST_DISC_BLUR_TARGET):
+    """lensblur_filter の高速近似。radius が大きいときだけ縮小して処理する。"""
+    if radius <= target * 1.5:
+        return lensblur_filter(image, radius)
+    # lensblur_filter は半径を int に丸めて円を描くため、縮小側の半径は整数にしておく
+    # （非整数だとカーネル中心とアンカーが 1px ずれ、拡大後に画像が f px ずれる）。
+    # 縮小率 f は丸めた半径に合わせて決め直し、実効半径を元の radius に揃える。
+    r_small = max(1, int(round(float(target))))
+    f = float(radius) / r_small
+    h, w = image.shape[:2]
+    small = cv2.resize(image, (max(1, int(round(w / f))), max(1, int(round(h / f)))),
+                       interpolation=cv2.INTER_AREA)
+    small = lensblur_filter(small, r_small)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+
 # apply_lensblur は effect_backends.lens_blur_adapter（Metal 優先 / CPU reference フォールバック）へ移植。
 # CPU reference 実装は effect_backends/lens_blur_reference.py を参照。
 
@@ -286,7 +306,12 @@ def _orton_blend_kernel(base, blurred, opacity, intensity):
                     bc = b if b > 0.0 else np.float32(0.0)
                     one_minus = np.float32(1.0) - bc
                     screen = np.float32(1.0) - one_minus * one_minus
-                mult = screen * blurred[i, j, k]
+                bl = blurred[i, j, k]
+                if bl < 0.0:
+                    bl = np.float32(0.0)
+                if bl > 1.0:
+                    bl = np.float32(1.0)
+                mult = screen * bl
                 result = screen * inv_opacity + mult * opacity
                 out[i, j, k] = b * inv_intensity + result * intensity
     return out

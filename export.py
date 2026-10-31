@@ -236,7 +236,7 @@ def _encode_profile_transfer(linear, icc_profile):
     return linear
 
 
-def _resize_export_image(img, resize_str):
+def _resize_export_image(img, resize_str, format=None):
     if not resize_str:
         return img
 
@@ -265,7 +265,12 @@ def _resize_export_image(img, resize_str):
 
         if scale != 1.0:
             target_size = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
-            img = cv2.resize(img, target_size, interpolation=cv2.INTER_LANCZOS4)
+            if format == '.EXR':
+                # Linear HDR: Lanczos rings badly on bright edges.
+                interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+            else:
+                interp = cv2.INTER_LANCZOS4
+            img = cv2.resize(img, target_size, interpolation=interp)
 
     except ValueError:
         print(f"Export: Invalid resize string {resize_str}")
@@ -273,12 +278,17 @@ def _resize_export_image(img, resize_str):
     return img
 
 
-def _sharpen_export_image(img, sharpen):
+def _sharpen_export_image(img, sharpen, format=None):
     if sharpen <= 0:
         return img
 
     blurred = cv2.GaussianBlur(img, (0, 0), sigmaX=float(sharpen), sigmaY=float(sharpen))
-    return img + (img - blurred)
+    out = img + (img - blurred)
+    if format == '.EXR':
+        # Linear HDR: keep the result inside the local 3x3 range (no overshoot/ringing).
+        kernel = np.ones((3, 3), np.uint8)
+        out = np.minimum(np.maximum(out, cv2.erode(img, kernel)), cv2.dilate(img, kernel))
+    return out
 
 
 def _quantize_export_image(img, format, dithering):
@@ -296,17 +306,17 @@ def _quantize_export_image(img, format, dithering):
     else:
         match format:
             case '.JPG' | '.JPEG' | '.JXL' | '.HEIF' | '.PNG':
-                return (img * 255).astype(np.uint8)
+                return np.round(img * 255).astype(np.uint8)
             case '.TIF' | '.TIFF':
-                return (img * 65535).astype(np.uint16)
+                return np.round(img * 65535).astype(np.uint16)
 
-    return (img * 255).astype(np.uint8)
+    return np.round(img * 255).astype(np.uint8)
 
 
 def _prepare_output_array(img, format, resize_str, sharpen, dithering):
     img = img.astype(np.float32, copy=False)
-    img = _resize_export_image(img, resize_str)
-    img = _sharpen_export_image(img, sharpen)
+    img = _resize_export_image(img, resize_str, format)
+    img = _sharpen_export_image(img, sharpen, format)
     return _quantize_export_image(img, format, dithering)
 
 
@@ -338,7 +348,7 @@ def _convert_to_profile_linear(img, icc_profile, apply_gamut_mapping=True):
             apply_gamut_mapping=False,
         )
         if apply_gamut_mapping:
-            out = colour_functions.apply_RGB_gamut_mapping(out)
+            out = colour_functions.compress_negative_display_gamut(out)
         return out.astype(np.float32)
 
     matrix, _white_xyz = _icc_profile_matrix_and_whitepoint(icc_profile)

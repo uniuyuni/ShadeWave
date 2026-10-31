@@ -9,7 +9,9 @@ import numpy as np
 import define
 import params
 from cores import pmck_store
+from cores import curve_migration
 from utils import paths
+from utils import rating_utils
 from widgets.switch_reset_map import build_switch_reset_targets
 
 
@@ -156,6 +158,9 @@ def save_preset_json(file_path, preset_dict):
 def load_preset_json(file_path):
     with open(file_path, "r", encoding="utf-8") as f:
         data = json.load(f)
+    # 3.14.0 より前のプリセットはカーブがリニア軸 / 知覚軸なので、表示軸へ変換してから返す。
+    # プリセットにはソース情報が無いので、表示基準(肩なし)の軸で再現する
+    data = curve_migration.migrate_serialized(data)
     primary_param = data.get("primary_param")
     if not isinstance(primary_param, dict):
         primary_param = {}
@@ -177,6 +182,11 @@ def apply_partial_to_pmck_file(image_path, partial_param):
     pmck_path = pmck_store.image_pmck_path(image_path)
     def _apply(data):
         data = pmck_store.ensure_primary_param(data)
+        # 古い版の pmck に現行軸のプリセット値を混ぜると、読み込み時に二重変換されるため、
+        # 先に既存のカーブを現行軸へ移行して版を付け直す(新しい版なら何もしない)。
+        # RAW はフルデコードでシーン基準になるので、拡張子から表示軸を決める
+        data = curve_migration.migrate_serialized(
+            data, scene_referred=(not rating_utils.is_rgb_path(image_path)) or None)
         primary_param = data.setdefault("primary_param", {})
         apply_partial_primary_param(primary_param, partial_param)
         return data

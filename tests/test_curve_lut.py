@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cores import core
+from cores import core, curve_axis
 from effects import TonecurveEffect, TonecurveRedEffect, TonecurveGreenEffect, TonecurveBlueEffect
 
 
@@ -86,14 +86,18 @@ class CurveLutTest(unittest.TestCase):
 
         np.testing.assert_array_equal(result, np.zeros_like(values))
 
-    def test_tonecurve_effects_use_scale_overrange_mode(self):
+    def test_tonecurve_effects_extend_hdr_by_perceptual_endpoint_gain(self):
+        # 表示軸カーブ(3.14.0)の目標: 1.0 を超える HDR 値は、カーブ終端値(表示値)を
+        # リニアに戻した値をゲインとして伸び、1.0 で連続する(肩なしの軸。変更: diff は LUT でなく
+        # curve_axis.build_tone_table の log2 表になった)。
+        end = float(core.srgb_eotf(0.5))
         for cls in (TonecurveEffect, TonecurveRedEffect, TonecurveGreenEffect, TonecurveBlueEffect):
             with self.subTest(effect=cls.__name__):
                 effect = cls()
-                effect.diff = np.linspace(0.0, 0.5, 65536, dtype=np.float32)
-                result = effect.apply_diff(np.array([[1.5]], dtype=np.float32))
-                self.assertAlmostEqual(float(result[0, 0]), 0.75, places=6)
-
+                effect.diff = curve_axis.build_tone_table([(0.0, 0.0), (1.0, 0.5)], None)
+                result = effect.apply_diff(np.array([[1.0, 1.5]], dtype=np.float32))
+                self.assertAlmostEqual(float(result[0, 0]), end, places=5)
+                self.assertAlmostEqual(float(result[0, 1]), 1.5 * end, places=5)
 
 if __name__ == "__main__":
     unittest.main()

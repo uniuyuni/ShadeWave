@@ -1824,6 +1824,7 @@
 
                                         CurveWidget:
                                             id: tonecurve
+                                            interpolation: 'spline'
                                             start_y: 0.0
                                             end_y: 1.0
                                             on_curve: root.apply_effects_lv(2, 'curves')
@@ -1835,6 +1836,7 @@
 
                                         CurveWidget:
                                             id: tonecurve_red
+                                            interpolation: 'spline'
                                             start_y: 0.0
                                             end_y: 1.0
                                             on_curve: root.apply_effects_lv(2, 'curves')
@@ -1846,6 +1848,7 @@
 
                                         CurveWidget:
                                             id: tonecurve_green
+                                            interpolation: 'spline'
                                             start_y: 0.0
                                             end_y: 1.0
                                             on_curve: root.apply_effects_lv(2, 'curves')
@@ -1857,6 +1860,7 @@
 
                                         CurveWidget:
                                             id: tonecurve_blue
+                                            interpolation: 'spline'
                                             start_y: 0.0
                                             end_y: 1.0
                                             on_curve: root.apply_effects_lv(2, 'curves')
@@ -1887,6 +1891,7 @@
                                             
                                             CurveWidget:
                                                 id: grading1
+                                                interpolation: 'pchip'
                                                 start_y: 1.0
                                                 end_y: 0.0
                                                 on_curve: root.apply_effects_lv(2, 'curves')
@@ -1910,6 +1915,7 @@
 
                                             CurveWidget:
                                                 id: grading2
+                                                interpolation: 'pchip'
                                                 start_y: 0.0
                                                 end_y: 1.0
                                                 on_curve: root.apply_effects_lv(2, 'curves')
@@ -1944,6 +1950,7 @@
                                             text: "Hue vs Hue"
                                         CurveWidget:
                                             id: HuevsHue
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             background_renderer: "hlc_hue"
@@ -1960,6 +1967,7 @@
                                             text: "Hue vs Lum"
                                         CurveWidget:
                                             id: HuevsLum
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             background_renderer: "hlc_hue"
@@ -1976,6 +1984,7 @@
                                             text: "Hue vs Sat"
                                         CurveWidget:
                                             id: HuevsSat
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             background_renderer: "hlc_hue"
@@ -1993,6 +2002,7 @@
                                             text: "Lum vs Lum"
                                         CurveWidget:
                                             id: LumvsLum
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             on_curve: root.apply_effects_lv(2, 'vs_and_saturation')
@@ -2007,6 +2017,7 @@
                                             text: "Lum vs Sat"
                                         CurveWidget:
                                             id: LumvsSat
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             on_curve: root.apply_effects_lv(2, 'vs_and_saturation')
@@ -2021,6 +2032,7 @@
                                             text: "Sat vs Lum"
                                         CurveWidget:
                                             id: SatvsLum
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             on_curve: root.apply_effects_lv(2, 'vs_and_saturation')                            
@@ -2035,6 +2047,7 @@
                                             text: "Sat vs Sat"
                                         CurveWidget:
                                             id: SatvsSat
+                                            interpolation: 'pchip'
                                             start_y: 0.5
                                             end_y: 0.5
                                             on_curve: root.apply_effects_lv(2, 'vs_and_saturation')
@@ -2318,12 +2331,25 @@
 
                                 ParamBoxLayout:
                                     ParamLabel:
-                                        text: "to Log option"
+                                        text: "Input"
                                     VSpacer:
                                         size_hint_x: 0.1
                                     ParamSpinner:
                                         id: lut_to_log_spinner
-                                        values: [ 'None', 'slog3', 'logc4', 'clog3', 'redlog3g10', 'vlog', 'nlog', 'flog2', 'omlog400' ]
+                                        values: [ 'None', 'sRGB', 'Rec709', 'slog3', 'logc4', 'clog3', 'redlog3g10', 'vlog', 'nlog', 'flog2', 'omlog400' ]
+                                        on_value:
+                                            root.begin_history_effect_ctrl(2, ['input_lut', 'look_lut'])
+                                            root.apply_effects_lv(2, ['input_lut', 'look_lut'])
+                                            root.end_history_effect_ctrl(2, ['input_lut', 'look_lut'])
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        text: "Output"
+                                    VSpacer:
+                                        size_hint_x: 0.1
+                                    ParamSpinner:
+                                        id: lut_output_spinner
+                                        values: [ 'Auto', 'Linear', 'sRGB', 'Rec709', 'Rec2020' ]
                                         on_value:
                                             root.begin_history_effect_ctrl(2, ['input_lut', 'look_lut'])
                                             root.apply_effects_lv(2, ['input_lut', 'look_lut'])

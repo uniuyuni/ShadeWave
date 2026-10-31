@@ -32,6 +32,39 @@ def _grain_seed(seed: int, height: int, width: int) -> int:
     return seed & 0xFFFFFFFF
 
 
+# 線形輝度 0.18(中間グレー)を ev=0 とする。
+_MID_GREY = 0.18
+_LUMA_MAX = 1.0e6
+# amount=100 のときの中間調での ΔEV の標準偏差。amount=50, size 1.5, color 0 の中間調帯域
+# (輝度 0.15-0.25)で、旧実装(線形加算)の輝度の相対標準偏差 0.072 に一致するよう較正。
+_GRAIN_EV_AMP = 0.208
+_SHADOW_FACTOR = 0.6       # shadow_gain -> 暗部(EV<0)の強調係数
+_HIGHLIGHT_FACTOR = 0.8    # highlight_gain -> 明部(EV>0)の強調係数
+
+
+def _smoothstep01(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _grain_amplitude_ev(rgb, amount, shadow_gain, highlight_gain):
+    """画素ごとの ΔEV 標準偏差（mono 層は単位分散なのでそのまま振幅になる）。"""
+    safe = np.nan_to_num(rgb, nan=0.0, posinf=_LUMA_MAX, neginf=0.0)
+    safe = np.maximum(safe, 0.0)
+    y = safe[..., 0] * 0.2126 + safe[..., 1] * 0.7152 + safe[..., 2] * 0.0722
+    y = np.clip(y, 1.0e-6, _LUMA_MAX).astype(np.float32, copy=False)
+    ev = np.log2(y / np.float32(_MID_GREY))
+    bell = 0.55 + 0.45 * np.exp(-0.5 * (ev / 3.0) ** 2)
+    shadow_w = _smoothstep01(ev / -6.0)
+    highlight_w = _smoothstep01(ev / 4.0)
+    response = (
+        bell
+        * (1.0 + _SHADOW_FACTOR * shadow_gain * shadow_w)
+        * (1.0 + _HIGHLIGHT_FACTOR * highlight_gain * highlight_w)
+    )
+    return ((amount / 100.0) * _GRAIN_EV_AMP * response).astype(np.float32, copy=False)
+
+
 def apply_film_grain(
     image: np.ndarray,
     amount: float = 0.0,
@@ -45,8 +78,9 @@ def apply_film_grain(
     """
     Film grain V2.
 
-    The grain is deterministic, zero-mean, mostly monochrome, and added without
-    hard clipping so late-stage highlight detail is not crushed by the effect.
+    The grain is deterministic, mostly monochrome and multiplicative in log2
+    (EV) space: it never goes negative, never lifts blacks, and stays present in
+    HDR values above 1.0.
     """
     amount = float(np.clip(amount, 0.0, 100.0))
     if amount <= 0.0:
@@ -76,22 +110,11 @@ def apply_film_grain(
     if mono_std > 1e-6:
         mono /= mono_std
 
-    safe_rgb = np.nan_to_num(rgb, nan=0.0, posinf=1.0, neginf=0.0)
-    luma = np.clip(
-        safe_rgb[..., 0] * 0.2126 + safe_rgb[..., 1] * 0.7152 + safe_rgb[..., 2] * 0.0722,
-        0.0,
-        1.0,
-    ).astype(np.float32, copy=False)
-    shadow_w = np.power(1.0 - luma, 1.55)
-    highlight_w = np.power(luma, 1.75)
-    mid_w = 1.0 - np.power(np.abs(luma * 2.0 - 1.0), 1.65)
-    response = 0.50 * mid_w + 0.42 * shadow_gain * shadow_w + 0.32 * highlight_gain * highlight_w
-    headroom = np.minimum(luma, 1.0 - luma)
-    protect = 0.45 + 0.55 * np.clip(headroom * 5.0, 0.0, 1.0)
-    amplitude = (amount / 100.0) * 0.045 * response * protect
+    amp = _grain_amplitude_ev(rgb, amount, shadow_gain, highlight_gain)
 
-    rgb += mono[..., np.newaxis] * amplitude[..., np.newaxis]
-
+    # 乗算グレイン: ΔEV = mono * amp を対数空間で足し、2**ΔEV をゲインとして掛ける。
+    # 負値を作らず、暗部で信号を持ち上げず、HDR(>1)でも粒状が消えない。
+    gain_ev = mono * amp
     if color_gain > 0.0:
         chroma_u = _grain_noise_layer(height, width, base_size * 1.35, rng)
         chroma_v = _grain_noise_layer(height, width, base_size * 1.75, rng)
@@ -99,7 +122,11 @@ def apply_film_grain(
         chroma[..., 0] = chroma_u * 0.82 + chroma_v * 0.28
         chroma[..., 1] = chroma_u * -0.45 + chroma_v * 0.42
         chroma[..., 2] = chroma_u * -0.37 + chroma_v * -0.70
-        rgb += chroma * (amplitude * color_gain * 0.42)[..., np.newaxis]
+        gain_ev = gain_ev[..., np.newaxis] + chroma * (amp * color_gain * 0.42)[..., np.newaxis]
+    else:
+        gain_ev = gain_ev[..., np.newaxis]
+
+    rgb *= np.exp2(gain_ev.astype(np.float32, copy=False))
 
     return out
 

@@ -6,10 +6,12 @@ import os
 import logging
 
 import cores.core as core
+import cores.curve_axis as curve_axis
 import cores.cubelut as cubelut
 import cores.exposure_fusion_debevec as exposure_fusion_debevec
 from effect_backends import film_process_adapter as film_process
 import cores.linear_to_log_lut as linear_to_log
+import cores.lut_color as lut_color
 import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
@@ -423,6 +425,9 @@ class EffectConfig():
         self.upstream_hash = 0
         self.loading_flag = -1
         self.image_fidelity = None  # primary_param['image_fidelity'] を pipeline が渡す場合あり
+        # primary_param からソースがシーン基準かどうか(トーンカーブの表示軸の決定用)。
+        # マスクレイヤーの param はソース情報を持たないので pipeline が渡す。None なら param 自身で判断する
+        self.scene_referred = None
         self.current_tab = None
         self.crop_editing = False
         self.full_preview = False
@@ -3341,6 +3346,12 @@ class AINoiseReductonEffect(Effect):
         return self.diff
 
 
+# 軽量ノイズ除去の強さを表示倍率(disp_info[4])に合わせる指数。
+# 実測(全体表示プレビュー vs 縮小書き出し)では強さ×倍率^0.25 が輝度・色差とも最も近く、
+# 倍率に比例(指数1)させるとプレビューだけノイジーに見えて最も外れた。EXPORT は倍率1.0で不変。
+LIGHT_NR_PREVIEW_STRENGTH_EXP = 0.25
+
+
 class LightNoiseReductionEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_light_noise_reduction', True, "switch_light_noise_reduction"),
@@ -3356,12 +3367,22 @@ class LightNoiseReductionEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((its, col))
-            if self.hash != param_hash:  
+            s = float(efconfig.disp_info[4]) ** LIGHT_NR_PREVIEW_STRENGTH_EXP
+            param_hash = hash((its, col, round(s, 4)))
+            if self.hash != param_hash:
                 self.hash = param_hash
                 from radiance_denoise.native import denoise_native
 
-                self.diff = denoise_native(img, its * efconfig.disp_info[4], col * efconfig.disp_info[4])
+                src = core.type_convert(img, np.ndarray)
+                out = denoise_native(img, its * s, col * s)
+                # HDR の色エッジでのオーバーシュートを、入力の局所 5x5 min/max に収める。
+                out = core.type_convert(out, np.ndarray)
+                kernel = np.ones((5, 5), np.uint8)
+                src = np.ascontiguousarray(src, dtype=np.float32)
+                out = np.asarray(out, dtype=np.float32)
+                if out.shape == src.shape:
+                    out = np.minimum(np.maximum(out, cv2.erode(src, kernel)), cv2.dilate(src, kernel))
+                self.diff = out
 
         return self.diff
 
@@ -3498,9 +3519,27 @@ class OrtonEffect(Effect):
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                self.diff = filters.orton_effect(img, oradius * efconfig.disp_info[4], oopacity / 100, ointensity / 100)
+                self.diff = filters.orton_effect(img, oradius * efconfig.resolution_scale, oopacity / 100, ointensity / 100)
 
         return self.diff
+
+# Glow / Airy の screen 合成に使う白点。tone の白点推定は上限 (0.18*2^8) があり、
+# それを超える HDR では screen の 2 乗項が戻って発散するため、上限なしで推定する。
+# 下限は tone と同じ 0.18*2^1.5 (暗い画像でグローが過剰に強くならないように)。
+_GLOW_WHITE_FLOOR = 0.18 * 2.0 ** 1.5
+
+
+def _glow_white_point(rgb):
+    src = np.asarray(rgb, dtype=np.float32)
+    h, w = src.shape[:2]
+    f = 1024.0 / max(h, w)
+    if f < 1.0:
+        src = cv2.resize(src, (max(1, round(w * f)), max(1, round(h * f))), interpolation=cv2.INTER_AREA)
+    n = np.max(src[..., :3], axis=-1)
+    n = n[np.isfinite(n)]
+    white = float(np.percentile(n, 99.5)) if n.size else _GLOW_WHITE_FLOOR
+    return max(white, _GLOW_WHITE_FLOOR)
+
 
 class GlowEffect(Effect):
     param_bindings = (
@@ -3509,6 +3548,20 @@ class GlowEffect(Effect):
         SliderBinding('glow_gauss', 0, "slider_glow_gauss"),
         SliderBinding('glow_opacity', 0, "slider_glow_opacity"),
     )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # screen 合成の白点。ToneEffect と同じくズーム安定キャッシュで解決する。
+        self.upstream_effects = []
+        self._white_estimate = _StableImageEstimate()
+
+    def _resolve_white(self, rgb, param, efconfig):
+        w = self._white_estimate.resolve(
+            _make_upstream_estimate_key(efconfig, param, self.upstream_effects),
+            _is_stable_frame(efconfig),
+            lambda: _glow_white_point(rgb),
+            source=_estimate_source_key(efconfig))
+        return max(float(w), 1.0e-3)
 
     def make_diff(self, rgb, param, efconfig):
         switch_glow_effect = self._get_param(param, 'switch_glow_effect')
@@ -3519,22 +3572,26 @@ class GlowEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((gb, gg, go))
+            rgb = core.type_convert(rgb, np.ndarray)
+            white = self._resolve_white(rgb, param, efconfig)
+            param_hash = hash((gb, gg, go, round(white, 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                rgb = core.type_convert(rgb, np.ndarray)
                 hls = hlsrgb.rgb_to_hlc_gain(rgb)
+                hls_orig = hls.copy()
                 # グロー源は実際の明るさ=gain(ch3)を基準に作る。L(ch1=正規化輝度)を弄ると暗部/明部を
                 # 正しく選べず彩度も漏れるため、L は保持し gain に level 補正する。
                 # apply_level_adjustment は HDR(>1)を線形保持するので gain に適用して問題ない。
                 hls[:,:,3] = core.apply_level_adjustment(hls[:,:,3], gb, 127+gg/2, 255)
-                rgb2 = hlsrgb.hlc_gain_to_rgb(hls)
+                rgb2 = hlsrgb.hlc_gain_to_rgb_ref(
+                    np.ascontiguousarray(hls, dtype=np.float32),
+                    np.ascontiguousarray(hls_orig, dtype=np.float32))
                 if gg > 0:
                     radius = gg * 10 * efconfig.resolution_scale
-                    rgb2 = filters.lensblur_filter(rgb2, 1 if radius <= 0 else radius) 
+                    rgb2 = filters.fast_disc_blur(rgb2, 1 if radius <= 0 else radius)
                 go = go/100.0
-                self.diff = cv2.addWeighted(rgb, 1.0-go, core.blend_screen(rgb, rgb2), go, 0)
+                self.diff = cv2.addWeighted(rgb, 1.0-go, core.blend_screen(rgb, rgb2, white), go, 0)
 
         return self.diff
 
@@ -3590,6 +3647,19 @@ class AiryGlowEffect(Effect):
         SliderBinding('airy_glow_threshold', 65, "slider_airy_glow_threshold"),
     )
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.upstream_effects = []
+        self._white_estimate = _StableImageEstimate()
+
+    def _resolve_white(self, rgb, param, efconfig):
+        w = self._white_estimate.resolve(
+            _make_upstream_estimate_key(efconfig, param, self.upstream_effects),
+            _is_stable_frame(efconfig),
+            lambda: _glow_white_point(rgb),
+            source=_estimate_source_key(efconfig))
+        return max(float(w), 1.0e-3)
+
     def make_diff(self, rgb, param, efconfig):
         switch_airy_glow = self._get_param(param, 'switch_airy_glow')
         amount = self._get_param(param, 'airy_glow')
@@ -3599,11 +3669,12 @@ class AiryGlowEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((amount, radius, threshold))
+            rgb = core.type_convert(rgb, np.ndarray)
+            white = self._resolve_white(rgb, param, efconfig)
+            param_hash = hash((amount, radius, threshold, round(white, 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                rgb = core.type_convert(rgb, np.ndarray)
                 y = core.cvtColorRGB2Gray(rgb)
                 # ハイライトだけを smoothstep で抽出（暗部は巻き込まない）。
                 t = np.float32(threshold / 100.0)
@@ -3613,10 +3684,10 @@ class AiryGlowEffect(Effect):
                 highlights = (rgb * mask).astype(np.float32)
                 # プレビュー/フルで見えを揃えるため resolution_scale で半径をスケール。
                 sigma = max(0.5, float(radius) * 0.5 * float(efconfig.resolution_scale))
-                bloom = cv2.GaussianBlur(highlights, (0, 0), sigma)
+                bloom = filters._fast_isotropic_blur(highlights, sigma)
                 op = np.float32(amount / 100.0)
                 # HDR でも破綻しない screen 合成で光だけを足す。
-                self.diff = core.blend_screen(rgb, bloom * op)
+                self.diff = core.blend_screen(rgb, bloom * op, white)
 
         return self.diff
 
@@ -3788,7 +3859,11 @@ class ColorTemperatureEffect(Effect):
                                param.get('color_temperature_reset'),
                                param.get('color_tint_reset')))
             if self.hash != param_hash:
-                trgb = core.convert_TempTint2RGB(param['color_temperature_reset'], param['color_tint_reset'], self._get_param(param, 'color_Y'))
+                # 基準白色点(reset)は読み込み時/履歴復元で必ず設定される前提。欠けていたら既定値で
+                # 処理は続けるが、ホワイトバランスがずれるので黙って握りつぶさず警告を残す。
+                if 'color_temperature_reset' not in param or 'color_tint_reset' not in param:
+                    logging.warning("ColorTemperatureEffect: color_temperature_reset/color_tint_reset が param にありません。既定値 (5000K/0) を基準に処理します")
+                trgb = core.convert_TempTint2RGB(self._get_param(param, 'color_temperature_reset'), self._get_param(param, 'color_tint_reset'), self._get_param(param, 'color_Y'))
                 self.diff = rgb * (trgb / core.convert_TempTint2RGB(temp, tint, Y))
                 self.hash = param_hash
 
@@ -3892,6 +3967,21 @@ class DehazeEffect(Effect):
         SliderBinding('dehaze', 0, "slider_dehaze"),
     )
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 大気光 A の推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # A はソース画像に紐づくので reeffect() では捨てない(ToneEffect の白点と同じ)。
+        # ズーム中は可視領域しか来ないため、全体から作った A を使い続ける。
+        self._A_estimate = _StableImageEstimate()
+
+    def _resolve_atmospheric_light(self, rgb, param, efconfig):
+        key = _make_upstream_estimate_key(efconfig, param, self.upstream_effects)
+        return self._A_estimate.resolve(
+            key, _is_stable_frame(efconfig),
+            lambda: dehaze_adapter.estimate_atmospheric_light(rgb),
+            source=_estimate_source_key(efconfig))
+
     def make_diff(self, rgb, param, efconfig):
         switch_precence = self._get_param(param, 'switch_precence')
         de = self._get_param(param, 'dehaze')
@@ -3899,7 +3989,13 @@ class DehazeEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((de))
+            A = None
+            if de > 0:
+                rgb = core.type_convert(rgb, np.ndarray)
+                A = np.asarray(self._resolve_atmospheric_light(rgb, param, efconfig), dtype=np.float32)
+            # 推定した A もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に再計算させる。
+            a_key = None if A is None else tuple(round(float(v), 6) for v in A)
+            param_hash = hash((de, a_key))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3907,7 +4003,7 @@ class DehazeEffect(Effect):
                     de = de / 400 # 効果を1/4に
                 else:
                     de = de / 100
-                self.diff = dehaze_adapter.dehaze_image(rgb, de)
+                self.diff = dehaze_adapter.dehaze_image(rgb, de, A)
 
         return self.diff
 
@@ -3949,6 +4045,11 @@ class RGB2HLSEffect(Effect):
 
 class HLS2RGBEffect(Effect):
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 元の HLC(RGB2HLSEffect) を参照し、元から gamut 境界にある色を無操作往復で劣化させない。
+        self.source = None
+
     def make_diff(self, hls, param, efconfig):
         if getattr(hls, "ndim", 0) < 3 or hls.shape[2] < 4:
             self.diff = None
@@ -3956,7 +4057,13 @@ class HLS2RGBEffect(Effect):
             return self.diff
         if self.diff is None:
             hls = core.type_convert(hls, np.ndarray)
-            self.diff = hlsrgb.hlc_gain_to_rgb(hls)
+            src = self.source.diff if self.source is not None else None
+            if src is not None and getattr(src, "shape", None) == hls.shape:
+                self.diff = hlsrgb.hlc_gain_to_rgb_ref(
+                    np.ascontiguousarray(hls, dtype=np.float32),
+                    np.ascontiguousarray(src, dtype=np.float32))
+            else:
+                self.diff = hlsrgb.hlc_gain_to_rgb(hls)
         return self.diff
 
     
@@ -4275,6 +4382,22 @@ class ContrastEffect(Effect):
 
         return self.diff
 
+def _local_contrast_reference_long_side(param, efconfig):
+    """局所コントラストの半径計算に使う、ズーム非依存の基準長辺(px)。
+
+    入力は可視領域だけの場合があるので、入力サイズではなく「今の表示倍率での全体長辺」
+    (元画像長辺 x 表示倍率)を使う。disp_info[4] は表示倍率で、エクスポートでは 1.0、
+    ドラッグ中の半解像度化も含んでいる。取れなければ 0(= 入力画像の長辺を使う旧挙動)。
+    """
+    try:
+        original = float(max(param['original_img_size']))
+        scale = float(efconfig.disp_info[4])
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return 0.0
+    ref = original * scale
+    return ref if ref > 0.0 else 0.0
+
+
 class ClarityEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_precence', True, "switch_precence", widget_attr="enabled"),
@@ -4288,13 +4411,14 @@ class ClarityEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((con))
+            ref_long = _local_contrast_reference_long_side(param, efconfig)
+            param_hash = hash((con, round(ref_long, 3)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
                 rgb = core.type_convert(rgb, np.ndarray)
-                # 半径は入力解像度で相対化されるため、強度はズーム非依存の一定値にする。
-                self.diff = local_contrast.apply_clarity(rgb, con / 100 if con > 0 else con / 200)
+                # 半径は基準長辺(全体長辺 x 表示倍率)で決めるので、ズームしても効き方が変わらない。
+                self.diff = local_contrast.apply_clarity(rgb, con / 100 if con > 0 else con / 200, ref_long)
 
         return self.diff
 
@@ -4311,13 +4435,14 @@ class TextureEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((con))
+            ref_long = _local_contrast_reference_long_side(param, efconfig)
+            param_hash = hash((con, round(ref_long, 3)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
                 rgb = core.type_convert(rgb, np.ndarray)
-                # 半径は入力解像度で相対化されるため、強度はズーム非依存の一定値にする。
-                self.diff = local_contrast.apply_texture(rgb, con / 200)
+                # 半径は基準長辺(全体長辺 x 表示倍率)で決めるので、ズームしても効き方が変わらない。
+                self.diff = local_contrast.apply_texture(rgb, con / 200, ref_long)
 
         return self.diff
     
@@ -4334,13 +4459,14 @@ class MicroContrastEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((con))
+            ref_long = _local_contrast_reference_long_side(param, efconfig)
+            param_hash = hash((con, round(ref_long, 3)))
             if self.hash != param_hash:
                 self.hash = param_hash
-                
+
                 rgb = core.type_convert(rgb, np.ndarray)
-                # 半径は入力解像度で相対化されるため、強度はズーム非依存の一定値にする。
-                self.diff = local_contrast.apply_microcontrast(rgb, (con * 0.5) / 100)
+                # 半径は基準長辺(全体長辺 x 表示倍率)で決めるので、ズームしても効き方が変わらない。
+                self.diff = local_contrast.apply_microcontrast(rgb, (con * 0.5) / 100, ref_long)
 
         return self.diff
     
@@ -4521,11 +4647,50 @@ class LevelEffect(Effect):
 
         return self.diff
     
+_CLAHE_ANALYSIS = 768
+
+
+def _clahe_luma_stats(rgb):
+    """CLAHE のレンジ推定 (med, lo, hi)。log2 輝度のメディアン/0.5%/99.5% パーセンタイル。"""
+    h, w = rgb.shape[:2]
+    f = _CLAHE_ANALYSIS / max(h, w)
+    small = cv2.resize(rgb, (max(1, int(round(w * f))), max(1, int(round(h * f)))),
+                       interpolation=cv2.INTER_AREA) if f < 1 else rgb
+    y = np.maximum(0.2126 * small[..., 0] + 0.7152 * small[..., 1] + 0.0722 * small[..., 2], 1e-6)
+    ly = np.log2(y)
+    med = float(np.median(ly))
+    lo = max(float(np.percentile(ly, 0.5)), med - 8.0)
+    hi = float(np.percentile(ly, 99.5))
+    return med, lo, hi
+
+
+def _clahe_log_gain(small, ci, stats):
+    """解析解像度画像から CLAHE の log2 ゲインマップ(2D)を作る。"""
+    y = np.maximum(0.2126 * small[..., 0] + 0.7152 * small[..., 1] + 0.0722 * small[..., 2], 1e-6)
+    ly = np.log2(y)
+    med, lo, hi = stats
+    n = np.clip((ly - lo) / max(hi - lo, 1e-3), 0, 1)
+    c = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    t = c.apply((n * 65535).astype(np.uint16)).astype(np.float32) / 65535
+    d = lo + t * (hi - lo) - np.clip(ly, lo, hi)
+    d -= float(np.median(d))  # 輝度メディアンは不変
+    # レンジ外(深い影 / HDR ハイライト)は保護するためフェード
+    w = np.clip((ly - lo) / 0.5, 0, 1) * np.clip((hi + 0.5 - ly) / 0.5, 0, 1)
+    return (d * w * (ci / 100.0)).astype(np.float32)
+
+
 class CLAHEEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_precence', True, "switch_precence"),
         SliderBinding('clahe', 0, "slider_clahe"),
     )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # レンジ推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # 推定はソース画像に紐づくので reeffect() では捨てない(ToneEffect の白点と同じ)。
+        self._stats_estimate = _StableImageEstimate()
 
     def make_diff(self, img, param, efconfig):
         switch_precence = self._get_param(param, 'switch_precence')
@@ -4533,37 +4698,30 @@ class CLAHEEffect(Effect):
         if switch_precence == False or ci == 0:
             self.diff = None
             self.hash = None
-        else:        
-            param_hash = hash((ci))
+        else:
+            img = core.type_convert(img, np.ndarray)
+            img = np.ascontiguousarray(img[..., :3], dtype=np.float32)
+            key = _make_upstream_estimate_key(efconfig, param, self.upstream_effects)
+            stats = self._stats_estimate.resolve(
+                key, _is_stable_frame(efconfig),
+                lambda: _clahe_luma_stats(img),
+                source=_estimate_source_key(efconfig))
+            param_hash = hash((ci, tuple(round(float(v), 4) for v in stats)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                img = core.type_convert(img, np.ndarray)
-                img_min = float(img.min())
-                img_max = float(img.max())
-                img_range = img_max - img_min
-                if img_range < 1e-8:
-                    # 完全に平坦な画像は CLAHE で変化しない（0除算も防ぐ）。無変化扱い。
+                if float(img.max()) - float(img.min()) < 1e-8:
+                    # 完全に平坦な画像は CLAHE で変化しない。無変化扱い。
                     self.diff = None
                 else:
-                    # cv2.CLAHE は uint8/uint16 のみ受け付けるため 16bit へ量子化する。
-                    # min/max で [0,1] へ正規化してから 16bit 化することで、レンジ全域に
-                    # 65536 階調を割り当てる（HDR でもオーバーフローしない）。
-                    normalized = (img - img_min) / img_range
-                    r, g, b = cv2.split(normalized)
-                    target = np.empty_like(normalized)
-                    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8,8))
-                    for i, n in enumerate([r, g, b]):
-                        n = (n * 65535.0).astype(np.uint16)
-                        n = clahe.apply(n)
-                        target[..., i] = n.astype(np.float32) / 65535.0
-                    # 元のレンジへ復元。
-                    target = target * img_range + img_min
-                    ci = ci / 100
-                    # ドライ項は「正規化(=[0,1]へストレッチした)画像」を使う。これが
-                    # グローバルなコントラストストレッチとして効き、CLAHE のパンチを生む
-                    # （元画像をドライにすると ci<100% で平坦になり「露出を上げただけ」に見える）。
-                    self.diff = cv2.addWeighted(target, ci, normalized, 1.0 - ci, 0)
+                    h, w = img.shape[:2]
+                    f = _CLAHE_ANALYSIS / max(h, w)
+                    small = cv2.resize(img, (max(1, int(round(w * f))), max(1, int(round(h * f)))),
+                                       interpolation=cv2.INTER_AREA) if f < 1 else img
+                    lg = _clahe_log_gain(small, ci, stats)
+                    lg = cv2.GaussianBlur(lg, (0, 0), 1.0)
+                    lg = cv2.resize(lg, (w, h), interpolation=cv2.INTER_LINEAR)
+                    self.diff = (img * np.exp2(lg)[..., None]).astype(np.float32)
 
         return self.diff
     
@@ -4611,14 +4769,17 @@ class CurvesEffect(Effect):
         arr = np.asarray(point_list, dtype=np.float32)
         return hash((arr.shape, arr.tobytes()))
 
-    def _param_hash(self, param):
+    def _param_hash(self, param, efconfig=None):
         tonecurve = self.effects['tonecurve']
         tonecurve_red = self.effects['tonecurve_red']
         tonecurve_green = self.effects['tonecurve_green']
         tonecurve_blue = self.effects['tonecurve_blue']
         grading1 = self.effects['grading1']
         grading2 = self.effects['grading2']
+        # 表示軸(肩の有無・設定)が変わるとトーンカーブ表・選択重み表が変わる
+        axis = curve_axis.axis_key(curve_axis.axis_from_param(param, efconfig))
         return hash((
+            axis,
             self._get_param(param, 'switch_tone_curves'),
             self._point_hash(tonecurve._get_param(param, 'tonecurve')),
             bool(tonecurve._get_param(param, 'tonecurve_preserve_color')),
@@ -4655,7 +4816,7 @@ class CurvesEffect(Effect):
             n.set2param(param, widget)
 
     def make_diff(self, rgb, param, efconfig):
-        needed, combined_hash = self.check_sync_necessity(self._param_hash(param), efconfig)
+        needed, combined_hash = self.check_sync_necessity(self._param_hash(param, efconfig), efconfig)
         if not needed:
             return self.diff
         for n in self.effects.values():
@@ -4688,11 +4849,13 @@ class TonecurveEffect(Effect):
             self.hash = None
         else:
             preserve_color = bool(self._get_param(param, 'tonecurve_preserve_color'))
-            param_hash = hash((_curve_points_hash(pl), preserve_color))
+            axis = curve_axis.axis_from_param(param, efconfig)
+            param_hash = hash((_curve_points_hash(pl), preserve_color, curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                self.diff = core.calc_point_list_to_lut(pl)
+                # 表示軸の log2(Y) 表(自然スプライン + 出力段の肩 + sRGB)。UI の描画と同じ関数 core.eval_curve
+                self.diff = curve_axis.build_tone_table(pl, axis)
                 self.preserve_color = preserve_color
 
         return self.diff
@@ -4701,19 +4864,26 @@ class TonecurveEffect(Effect):
         rgb =  core.type_convert(rgb, np.ndarray)
         if getattr(self, 'preserve_color', False):
             return self.apply_luminance_curve(rgb, self.diff)
-        return core.apply_lut(rgb, self.diff, overrange="scale")
+        return core.apply_tone_table(rgb, self.diff)
 
     @staticmethod
-    def apply_luminance_curve(rgb, lut):
-        """カーブを輝度に適用し、その比率を RGB に掛ける(色相・彩度の比率を保つ)。
+    def apply_luminance_curve(rgb, table):
+        """トーン表(curve_axis.build_tone_table)を輝度に適用し、その比率を RGB に掛ける(色相・彩度の比率を保つ)。
 
         RGB 各チャンネルへ同じカーブを掛けると、カーブの傾きが場所ごとに違うため
         明るさによって色の比率が変わり、露出を変えるだけで色相・彩度が崩れる。
         輝度ゲインにすれば露出に対して色が変わらず、HDR(>1)もゲインとして保持される。
         """
+        # numpy の一時配列を避けるため融合カーネルで処理する
+        # (参照実装: apply_luminance_curve_reference)
+        return core.apply_luminance_tone_table(rgb, table)
+
+    @staticmethod
+    def apply_luminance_curve_reference(rgb, table):
+        """apply_luminance_curve の numpy 参照実装(テスト・検証用)。"""
         rgb = np.asarray(rgb, dtype=np.float32)
         y = core.cvtColorRGB2Gray(rgb)
-        y_out = np.asarray(core.apply_lut(y, lut, overrange="scale"), dtype=np.float32)
+        y_out = np.asarray(core.apply_tone_table(y, table), dtype=np.float32)
         eps = np.float32(1e-6)
         valid = y > eps
         gain = np.where(valid, y_out / np.where(valid, y, np.float32(1.0)), np.float32(1.0)).astype(np.float32)
@@ -4734,17 +4904,18 @@ class TonecurveRedEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = _curve_points_hash(pl)
+            axis = curve_axis.axis_from_param(param, efconfig)
+            param_hash = hash((_curve_points_hash(pl), curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                self.diff = core.calc_point_list_to_lut(pl)
+                self.diff = curve_axis.build_tone_table(pl, axis)
 
         return self.diff
 
     def apply_diff(self, rgb_r):
         rgb_r =  core.type_convert(rgb_r, np.ndarray)
-        return core.apply_lut(rgb_r, self.diff, overrange="scale")
+        return core.apply_tone_table(rgb_r, self.diff)
 
 class TonecurveGreenEffect(Effect):
     param_bindings = (
@@ -4759,17 +4930,18 @@ class TonecurveGreenEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = _curve_points_hash(pl)
+            axis = curve_axis.axis_from_param(param, efconfig)
+            param_hash = hash((_curve_points_hash(pl), curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                self.diff = core.calc_point_list_to_lut(pl)
+                self.diff = curve_axis.build_tone_table(pl, axis)
 
         return self.diff
 
     def apply_diff(self, rgb_g):
         rgb_g =  core.type_convert(rgb_g, np.ndarray)
-        return core.apply_lut(rgb_g, self.diff, overrange="scale")
+        return core.apply_tone_table(rgb_g, self.diff)
 
 class TonecurveBlueEffect(Effect):
     param_bindings = (
@@ -4785,17 +4957,18 @@ class TonecurveBlueEffect(Effect):
             self.hash = None
 
         else:
-            param_hash = _curve_points_hash(pl)
+            axis = curve_axis.axis_from_param(param, efconfig)
+            param_hash = hash((_curve_points_hash(pl), curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                self.diff = core.calc_point_list_to_lut(pl)
+                self.diff = curve_axis.build_tone_table(pl, axis)
 
         return self.diff
 
     def apply_diff(self, rgb_b):
         rgb_b =  core.type_convert(rgb_b, np.ndarray)
-        return core.apply_lut(rgb_b, self.diff, overrange="scale")
+        return core.apply_tone_table(rgb_b, self.diff)
 
 class GradingEffect(Effect):
     # blend 用の輝度(core.cvtColorRGB2Gray と同じ重み)
@@ -4843,12 +5016,14 @@ class GradingEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((_curve_points_hash(pl), gh, gl, gs))
+            axis = curve_axis.axis_from_param(param, efconfig)
+            param_hash = hash((_curve_points_hash(pl), gh, gl, gs, curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
                 import colorsys
-                lut = core.calc_point_list_to_lut(pl)
+                # 選択重み = clip(PCHIP(表示値 D(gray)), 0, 1)。表示軸の log2(gray) 表にしておく
+                lut = curve_axis.build_weight_table(pl, axis)
                 # Lightroomのカラーホイールと同じ構造: hue/satがホイール上の色の方向と強さ、
                 # lumはホイールの下にある独立した明度スライダー。
                 # 色ずらしは「対数空間での加算」= リニアRGBへのゲイン乗算として扱う。
@@ -4871,7 +5046,9 @@ class GradingEffect(Effect):
         lut, log_color_gain, log_lum_gain = self.diff
         rgb = core.type_convert(rgb, np.ndarray)
         gray = core.cvtColorRGB2Gray(rgb)
-        blend = np.clip(np.asarray(core.apply_lut(gray, lut), dtype=np.float32), 0.0, 1.0)[..., np.newaxis]
+        # 選択カーブのx軸は表示値 D(gray)(出力段の肩 + sRGBエンコード)。y軸(重み)の意味は変えない。
+        # lut は curve_axis.build_weight_table の log2(gray) 表
+        blend = np.clip(curve_axis.sample_weight_table(gray, lut), 0.0, 1.0)[..., np.newaxis]
         return blend * log_color_gain, blend * log_lum_gain
 
     @classmethod
@@ -4885,6 +5062,29 @@ class GradingEffect(Effect):
         valid = (y_src > 1e-8) & (y_dst > 1e-8)
         ratio = np.where(valid, y_src / np.where(valid, y_dst, 1.0), 1.0).astype(np.float32)
         return (tinted * ratio[..., np.newaxis] * np.exp(log_lum)).astype(np.float32)
+
+    @classmethod
+    def apply_fused(cls, rgb, gradings):
+        """有効なホイール(diff が None でない GradingEffect)の選択→合算→適用を1パスで行う。
+
+        compute_log_gains を各ホイールで呼び対数ゲインを足して apply_log_gains するのと等価。
+        どのホイールも基準画像 rgb から重みを引くので順序に依存しない。
+        """
+        active = [g.diff for g in gradings if g.diff is not None]
+        rgb = core.type_convert(rgb, np.ndarray)
+        if len({len(d[0]) for d in active}) != 1:
+            # LUT 長が揃わない場合だけ参照経路(2段)で処理する
+            log_color = np.float32(0.0)
+            log_lum = np.float32(0.0)
+            for g in gradings:
+                if g.diff is not None:
+                    c, l = g.compute_log_gains(rgb)
+                    log_color = log_color + c
+                    log_lum = log_lum + l
+            return cls.apply_log_gains(rgb, log_color, log_lum)
+        return core.apply_grading_fused(
+            rgb, [d[0] for d in active], [d[1] for d in active],
+            [d[2] for d in active], cls.LUMA_WEIGHTS)
 
 class VSandSaturationEffect(Effect):
     param_bindings = (
@@ -5095,7 +5295,8 @@ class LumvsLumEffect(Effect):
 
                 lut = core.calc_point_list_to_lut(ll)
                 lut = 2.0 ** ((lut - 0.5) * 4.0)
-                self.diff = core.apply_lut(hls_ll[0], lut, 1.0) * hls_ll[1]
+                # 輝度インデックスは知覚軸(sRGBエンコード後)で引く。y軸(ゲイン)は変えない
+                self.diff = core.sample_lut_perceptual(hls_ll[0], lut) * hls_ll[1]
 
         return self.diff
 
@@ -5118,7 +5319,8 @@ class LumvsSatEffect(Effect):
 
                 lut = core.calc_point_list_to_lut(ls)
                 lut = (lut - 0.5) * 2.0 + 1.0
-                self.diff = core.apply_lut(hls_ls[0], lut, 1.0) * hls_ls[1]
+                # 輝度インデックスは知覚軸(sRGBエンコード後)で引く。y軸(ゲイン)は変えない
+                self.diff = core.sample_lut_perceptual(hls_ls[0], lut) * hls_ls[1]
 
         return self.diff
 
@@ -5198,6 +5400,7 @@ class LUTEffect(Effect):
         SpinnerTextBinding('lut_name', 'None', "lut_spinner"),
         SliderBinding('lut_intensity', 100, "slider_lut_intensity"),
         SpinnerTextBinding('lut_to_log', 'None', "lut_to_log_spinner"),
+        SpinnerTextBinding('lut_output', 'Auto', "lut_output_spinner"),
     )
 
     def __init__(self, stage="look", **kwargs):
@@ -5226,10 +5429,13 @@ class LUTEffect(Effect):
         switch_lut = self._get_param(param, 'switch_lut')
         lut_name = self._get_param(param, 'lut_name')
         lut_to_log = self._get_param(param, 'lut_to_log')
+        lut_output = self._get_param(param, 'lut_output')
         lut_intensity = self._get_param(param, 'lut_intensity')
+        # 入力エンコーディングが Log 系なら input stage(露出前)、None/sRGB/Rec709 なら look stage。
+        is_look_input = lut_to_log in ('None',) + lut_color.GAMMA_INPUTS
         stage_active = (
-            (self.stage == "input" and lut_to_log != 'None')
-            or (self.stage == "look" and lut_to_log == 'None')
+            (self.stage == "input" and not is_look_input)
+            or (self.stage == "look" and is_look_input)
         )
         if switch_lut == False or not stage_active or lut_name == 'None' or lut_intensity == 0:
             self.diff = None
@@ -5246,7 +5452,7 @@ class LUTEffect(Effect):
             rgb_or_raw = self._get_param(param, 'rgb_or_raw')
             auto_exposure = self._get_param(param, 'auto_exposure')
             extra = (rgb_or_raw, auto_exposure) if self.stage == "input" else ()
-            param_hash = hash((self.stage, lut_name, lut_path, lut_to_log, lut_intensity, extra))
+            param_hash = hash((self.stage, lut_name, lut_path, lut_to_log, lut_output, lut_intensity, extra))
             if self.hash != param_hash:
                 path = os.path.join(lut_path, lut_name)
                 lut_key = (path, lut_name)
@@ -5258,20 +5464,26 @@ class LUTEffect(Effect):
                     self.hash = param_hash
 
                     rgb = core.type_convert(rgb, np.ndarray)
-                    # 旧 AutoExposureEffect: raw 画像の input stage のみ、log 変換前に露出補正。
+                    t = lut_intensity / 100
+                    # ドライ項は常にパイプライン上の元画像。露出補正・エンコードした画像は
+                    # LUT の入力にだけ使う（ドライ項に使うと intensity 1% で明るさが跳ぶ）。
+                    exposure = 0.0
+                    lut_src = rgb
+                    # 旧 AutoExposureEffect: raw 画像の input stage のみ、LUT 入力側で露出補正。
                     if self.stage == "input" and rgb_or_raw == 'raw':
-                        rgb = core.adjust_exposure(rgb, auto_exposure)
+                        exposure = auto_exposure
+                        lut_src = core.adjust_exposure(rgb, exposure)
 
-                    # intensity は「元画像 ↔ (log+)LUT 適用後」のドライ/ウェット。
-                    # log 変換は LUT の入力にだけ使い、ブレンドのドライ項には元画像を使う。
-                    # （log 画像をドライ項にすると intensity を下げたとき乳白色に明るくなる）
-                    lut_input = rgb
-                    if lut_to_log != 'None':
-                        lut_input = linear_to_log.process_image(rgb, lut_to_log)
-
-                    overrange = "preserve" if lut_to_log == 'None' else "clip"
-                    apply_rgb = cubelut.apply_lut(lut_input, self.lut, overrange=overrange)
-                    self.diff = rgb * (1-lut_intensity/100) + apply_rgb * lut_intensity/100
+                    if lut_color.needs_color_handling(lut_to_log, lut_output):
+                        cat = config.get_config('cat')
+                        wet = lut_color.apply_lut_encoded(lut_src, self.lut, lut_to_log, lut_output, cat)
+                        # LUT 出力はカメラ露出基準なので、パイプラインの露出へ戻す。
+                        if exposure != 0.0:
+                            wet = wet * (2.0 ** (-exposure))
+                    else:
+                        # 旧挙動: 線形 ProPhoto をそのまま LUT へ（HDR は preserve）。
+                        wet = cubelut.apply_lut(lut_src, self.lut, overrange="preserve")
+                    self.diff = rgb * (1-t) + wet * t
                 else:
                     self.diff = None
                     self.hash = None
@@ -5281,7 +5493,7 @@ class LUTEffect(Effect):
 def _opf_display_scale(efconfig):
     """原寸ピクセル基準の長さを、現在のバッファ基準へ直す係数。
 
-    OrtonEffect / LensSimulatorEffect と同じ規約(disp_info[4])に、ドラッグ中の
+    LensSimulatorEffect と同じ規約(disp_info[4])に、ドラッグ中の
     half-res プレビュー係数を掛ける。これを掛けないとプレビューと書き出しで
     拡散の広がりが変わる。
     """
@@ -5756,6 +5968,26 @@ class SolidColorEffect(Effect):
         param["solid_color_sat"] = widget.ids["cp_solid_color"].ids['slider_sat'].value
         param["solid_opacity"] = widget.ids["slider_solid_color"].value
 
+    @staticmethod
+    def _solid_color_linear_prophoto(hue, lum, sat):
+        """カラーピッカーの HLS(sRGB 表示値)を作業空間(リニア ProPhoto)の RGB へ変換する。
+
+        ピッカーは HLS をそのまま sRGB 表示色として描くので、EOTF でリニア化してから
+        ProPhoto へ変換する。これを怠るとリニア画像へ表示値が混ざり、塗りが明るく淡くなる。
+        """
+        import colorsys
+        from effect_backends import colour_functions_adapter as colour_functions
+        srgb = np.array(colorsys.hls_to_rgb(hue / 360.0, lum / 100.0, sat / 100.0), dtype=np.float32)
+        try:
+            cat = config.get_config('cat')
+        except Exception:
+            cat = 'cat16'
+        lin = colour_functions.RGB_to_RGB(
+            srgb, 'sRGB', 'ProPhoto RGB', cat,
+            apply_cctf_decoding=True, apply_gamut_mapping=False,
+        )
+        return tuple(float(c) for c in np.asarray(lin, dtype=np.float32).reshape(3))
+
     def make_diff(self, rgb, param, efconfig):
         switch_solid_color = self._get_param(param, 'switch_solid_color')
         coh = self._get_param(param, "solid_color_hue")
@@ -5770,8 +6002,7 @@ class SolidColorEffect(Effect):
             if self.hash != param_hash:
                 self.hash = param_hash
 
-                import colorsys
-                r, g, b = colorsys.hls_to_rgb(coh/360, col/100, cos/100)
+                r, g, b = self._solid_color_linear_prophoto(coh, col, cos)
                 rgb = core.type_convert(rgb, np.ndarray)
                 self.diff = core.apply_solid_color(rgb, solid_color=(r, g, b), opacity=coao/100)
 
@@ -6312,13 +6543,16 @@ class UnsharpMaskEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((amount, sigma))
+            # sigma は画像ピクセル単位。表示スケール(export=1.0, fit プレビュー<1)を掛けて
+            # プレビューと書き出しで見た目の半径を揃える。
+            disp_scale = float(efconfig.disp_info[4])
+            param_hash = hash((amount, sigma, round(disp_scale, 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
                 rgb = core.type_convert(rgb, np.ndarray)
                 amount = amount / 100.0 * 1.5
-                sigma = sigma / 100.0 * 3.0
+                sigma = max(sigma / 100.0 * 3.0 * disp_scale, 0.1)
                 self.diff = core.unsharp_mask(rgb, amount, sigma)
 
         return self.diff
@@ -7121,6 +7355,7 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv2['curves'] = CurvesEffect()
 
     lv2['dehaze'] = DehazeEffect()
+    lv2['dehaze'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'dehaze']
     lv2['light_noise_reduction'] = LightNoiseReductionEffect()
     lv2['clarity'] = ClarityEffect()
     lv2['texture'] = TextureEffect()
@@ -7133,11 +7368,13 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     #lv2['hls2rgb1'] = HLS2RGBEffect()
 
     lv2['clahe'] = CLAHEEffect()
+    lv2['clahe'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'clahe']
 
     lv2['rgb2hls2'] = RGB2HLSEffect()
     lv2['hls'] = HLSEffect()
     lv2['vs_and_saturation'] = VSandSaturationEffect()
     lv2['hls2rgb2'] = HLS2RGBEffect()
+    lv2['hls2rgb2'].source = lv2['rgb2hls2']
 
     # 彩度処理の後でハイライトの色被りを抜き、白をクリーンにする（爽やか方向の補正）
     lv2['clean_highlight'] = CleanHighlightEffect()
@@ -7149,7 +7386,9 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv2['solid_color'] = SolidColorEffect()
     lv2['orton'] = OrtonEffect()
     lv2['glow'] = GlowEffect()
+    lv2['glow'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'glow']
     lv2['airy_glow'] = AiryGlowEffect()
+    lv2['airy_glow'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'airy_glow']
     lv2['unsharp_mask'] = UnsharpMaskEffect()
     lv2['lens_ghost'] = _lens_ghost  # 同一インスタンスを lv2 の最後にも登録(実行レベルは設定で選択)
 

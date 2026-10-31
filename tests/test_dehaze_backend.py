@@ -97,7 +97,12 @@ class DehazeBackendTest(unittest.TestCase):
             actual = effect.make_diff(image, param, efconfig)
 
         self.assertIs(actual, expected)
-        patched.assert_called_once_with(image, 40 / 400)
+        # The effect now also hands over the (zoom-stable) atmospheric light A.
+        patched.assert_called_once()
+        args = patched.call_args.args
+        self.assertIs(args[0], image)
+        self.assertEqual(args[1], 40 / 400)
+        self.assertEqual(np.asarray(args[2]).shape, (3,))
 
 
 class DehazeMetalBackendTest(unittest.TestCase):

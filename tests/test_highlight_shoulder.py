@@ -422,7 +422,7 @@ class SceneReferredGateTest(unittest.TestCase):
         np.testing.assert_array_equal(gated, off)           # 肩 OFF と完全に同じ
         with _cfg(export_hue_preserving_clip=True, highlight_shoulder=False):
             conv = export._convert_export_color(img.copy(), '.TIF', PROFILE, scene_referred=False)
-        np.testing.assert_array_equal((np.clip(conv, 0, 1) * 65535).astype(np.uint16)[0, 0], arr[0, 0])
+        np.testing.assert_array_equal(np.round(np.clip(conv, 0, 1) * 65535).astype(np.uint16)[0, 0], arr[0, 0])  # export now rounds (was truncation)
 
     def test_scene_referred_source_with_the_same_pixels_is_shouldered(self):
         img = self._white_patch_pixels()

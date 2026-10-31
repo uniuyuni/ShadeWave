@@ -489,6 +489,95 @@ def hlc_gain_to_rgb(hlcg):
     return rgb
 
 
+@lock_numba
+@njit("f4[:,:,:](f4[:,:,:], f4[:,:,:])", parallel=True, fastmath=True)
+def hlc_gain_to_rgb_ref(hlcg, ref_hlcg):
+    """
+    HLC+Gain -> RGB(HDR)変換（元の彩度比を基準にソフトクリップ膝を決める版）
+
+    ref_hlcg の同画素の元クロマ比 r0=C_ref/C_max が膝(0.95)を超えている場合、膝を
+    min(r0,1) へ上げる。元から gamut 境界にいた色(チャンネル0の原色/二次色)が
+    無操作の往復で彩度を失わないようにする。
+    
+    Parameters:
+    -----------
+    hlcg : ndarray, shape (H, W, 4), dtype=float32
+        H, L, C, G
+    
+    Returns:
+    --------
+    rgb : ndarray, shape (H, W, 3), dtype=float32
+    """
+    H_img, W = hlcg.shape[0], hlcg.shape[1]
+    rgb = np.empty((H_img, W, 3), dtype=np.float32)
+    
+    for i in prange(H_img):
+        for j in range(W):
+            H = hlcg[i, j, 0]
+            L = hlcg[i, j, 1]
+            C_norm = hlcg[i, j, 2]
+            gain = hlcg[i, j, 3]
+            
+            # Y (正規化空間)
+            Y_norm = L
+
+            # Chromaを復元
+            C = C_norm * 1.5
+
+            # 極座標 → 色差成分の係数
+            H_rad = H * np.pi / 180.0
+            cosH = np.cos(H_rad)
+            sinH = np.sin(H_rad)
+
+            # 色相(H)・輝度(L)を保ったまま正規化RGB(L + C*k)が[0, GAMUT_NORM_CEILING]に収まる
+            # 最大Chroma C_max を求め、それを超える分だけ滑らかに圧縮する
+            # （負RGB→チャンネル単位クリップによる色相シフトを防ぐ）。
+            #   r_norm = L + C*sinH, b_norm = L + C*cosH, g_norm = L + C*kg
+            C_max = _gamut_c_max_cs(cosH, sinH, L)
+
+            # 膝 k は常に GAMUT_SOFTCLIP_KNEE 以上なので、C <= KNEE*C_max の画素は
+            # r0 に関わらず C が変わらない。元画像のクロマ比 r0（追加の
+            # _gamut_c_max_cs）は圧縮が必要になり得る画素でだけ遅延評価する。
+            if C_max <= 1e-8:
+                C = 0.0
+            elif C > GAMUT_SOFTCLIP_KNEE * C_max:
+                # 元画像の同画素のクロマ比
+                Hr = ref_hlcg[i, j, 0] * np.pi / 180.0
+                cr = np.cos(Hr)
+                sr = np.sin(Hr)
+                Lr = ref_hlcg[i, j, 1]
+                Cmr = _gamut_c_max_cs(cr, sr, Lr)
+                r0 = 0.0
+                if Cmr > 1e-8:
+                    r0 = (ref_hlcg[i, j, 2] * 1.5) / Cmr
+                k = GAMUT_SOFTCLIP_KNEE
+                if r0 > k:
+                    k = r0 if r0 < 1.0 else 1.0
+
+                if C > k * C_max and k < 1.0:
+                    ratio = C / C_max
+                    t = (ratio - k) / (1.0 - k)
+                    ratio = k + (1.0 - k) * (t / (1.0 + t))
+                    C = ratio * C_max
+                elif C > C_max:
+                    C = C_max
+
+            Cb = C * cosH
+            Cr = C * sinH
+
+            # Y, Cb, Cr -> R, G, B
+            g_norm = Y_norm - (KR / KG) * Cr - (KB / KG) * Cb
+            r_norm = Cr + Y_norm
+            b_norm = Cb + Y_norm
+
+            # Gainを適用
+            rgb[i, j, 0] = r_norm * gain
+            rgb[i, j, 1] = g_norm * gain
+            rgb[i, j, 2] = b_norm * gain
+    
+    return rgb
+
+
 def test_basic_colors_detailed():
     """8色の詳細テスト"""
     

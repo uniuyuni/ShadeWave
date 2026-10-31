@@ -14,6 +14,7 @@ import config
 import params
 import effects
 import cores.core as core
+from cores import highlight_shoulder
 import utils.utils as utils
 from enums import EffectMode, PipelineStatus
 
@@ -106,8 +107,8 @@ def _debug_pipeline_param_summary(effect_name, param, effect=None):
             "color_tint",
             "color_Y",
         ),
-        "input_lut": ("switch_lut", "lut_name", "lut_intensity", "lut_to_log", "rgb_or_raw", "auto_exposure"),
-        "look_lut": ("switch_lut", "lut_name", "lut_intensity", "lut_to_log"),
+        "input_lut": ("switch_lut", "lut_name", "lut_intensity", "lut_to_log", "lut_output", "rgb_or_raw", "auto_exposure"),
+        "look_lut": ("switch_lut", "lut_name", "lut_intensity", "lut_to_log", "lut_output"),
         "exposure": ("exposure",),
         "contrast": ("contrast",),
         "tone": ("high_light", "light", "dark", "shadow"),
@@ -1007,6 +1008,7 @@ def process_pipeline(img, crop_image, is_zoomed, zoom_ratio, texture_width, text
     # Initialize basic input hash
     efconfig.loading_flag = loading_flag
     efconfig.image_fidelity = primary_param.get('image_fidelity')
+    efconfig.scene_referred = highlight_shoulder.source_is_scene_referred(primary_param)
     efconfig.file_path = primary_param.get('_source_file_path')
     efconfig.upstream_hash = hash(id(img))
     efconfig.stable_upstream_hash = hash((
@@ -1205,6 +1207,7 @@ def export_pipeline(img, primary_effects, primary_param, mask_editor2):
     efconfig.crop_editing = False
     efconfig.full_preview = False
     efconfig.image_fidelity = primary_param.get('image_fidelity')
+    efconfig.scene_referred = highlight_shoulder.source_is_scene_referred(primary_param)
     efconfig.file_path = primary_param.get('_source_file_path')
     efconfig.upstream_hash = hash(id(img))
     efconfig.stable_upstream_hash = hash((
@@ -1871,14 +1874,9 @@ def pipeline_curve(rgb, effects, param, efconfig):
     diff2 = effects['grading2'].make_diff(rgb, param, efconfig)
     if diff1 is not None or diff2 is not None:
         base = ensure_output()
-        log_color = np.float32(0.0)
-        log_lum = np.float32(0.0)
-        for name, d in (('grading1', diff1), ('grading2', diff2)):
-            if d is not None:
-                c, l = effects[name].compute_log_gains(base)
-                log_color = log_color + c
-                log_lum = log_lum + l
-        rgb2 = effects['grading1'].apply_log_gains(base, log_color, log_lum)
+        # 選択重み・対数ゲイン合算・適用を融合カーネルで1パスにする
+        # (GradingEffect.compute_log_gains + apply_log_gains と等価)
+        rgb2 = effects['grading1'].apply_fused(base, [effects['grading1'], effects['grading2']])
 
     return rgb2
 

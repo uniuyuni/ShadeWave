@@ -113,4 +113,4 @@ def apply_vignette_mask(image: np.ndarray, mask: np.ndarray, intensity: float) -
     mask3 = mask32[..., np.newaxis] if image32.ndim == 3 else mask32
     if amount < 0.0:
         return (image32 * (np.float32(1.0) + amount * mask3)).astype(np.float32, copy=False)
-    return (image32 + (np.float32(1.0) - image32) * (amount * mask3)).astype(np.float32, copy=False)
+    return (image32 + np.maximum(np.float32(1.0) - image32, np.float32(0.0)) * (amount * mask3)).astype(np.float32, copy=False)

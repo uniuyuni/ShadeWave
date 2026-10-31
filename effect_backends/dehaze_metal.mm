@@ -1,5 +1,6 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -410,8 +411,20 @@ bool metal_available() {
 
 py::array_t<float> dehaze_image(
     py::array_t<float, py::array::c_style | py::array::forcecast> image,
-    float strength
+    float strength,
+    py::object atmospheric_light
 ) {
+    // A が与えられ全成分 >= 0 ならそれを使う。それ以外は画像から推定する。
+    bool has_fixed_a = false;
+    std::array<float, 3> fixed_a{0.0f, 0.0f, 0.0f};
+    if (!atmospheric_light.is_none()) {
+        std::vector<float> values = atmospheric_light.cast<std::vector<float>>();
+        if (values.size() == 3 && std::isfinite(values[0]) && std::isfinite(values[1]) && std::isfinite(values[2]) &&
+            values[0] >= 0.0f && values[1] >= 0.0f && values[2] >= 0.0f) {
+            has_fixed_a = true;
+            fixed_a = {values[0], values[1], values[2]};
+        }
+    }
     PreparedImage prepared = prepare_image(image);
     @autoreleasepool {
         MetalPipelines& pipelines = metal_pipelines();
@@ -485,7 +498,7 @@ py::array_t<float> dehaze_image(
 
         const float* image_ptr = static_cast<const float*>(prepared.in.ptr);
         const float* depth_ptr = static_cast<const float*>([depth contents]);
-        std::array<float, 3> a = estimate_atmospheric_light_cpu(image_ptr, depth_ptr, prepared.count);
+        std::array<float, 3> a = has_fixed_a ? fixed_a : estimate_atmospheric_light_cpu(image_ptr, depth_ptr, prepared.count);
         params.a0 = a[0];
         params.a1 = a[1];
         params.a2 = a[2];
@@ -513,5 +526,5 @@ py::array_t<float> dehaze_image(
 
 PYBIND11_MODULE(_dehaze_metal, m) {
     m.def("metal_available", &metal_available);
-    m.def("dehaze_image", &dehaze_image);
+    m.def("dehaze_image", &dehaze_image, py::arg("image"), py::arg("strength"), py::arg("atmospheric_light") = py::none());
 }

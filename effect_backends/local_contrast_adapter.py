@@ -55,34 +55,34 @@ def _metal_compatible(image) -> bool:
     return arr.dtype == np.float32 and arr.ndim == 3 and arr.shape[-1] == 3
 
 
-def apply_clarity(rgb_image, clarity_amount):
+def apply_clarity(rgb_image, clarity_amount, reference_long_side=0.0):
     if native_enabled() and _metal_compatible(rgb_image):
         try:
-            return _metal_backend.apply_clarity(np.ascontiguousarray(rgb_image, dtype=np.float32), float(clarity_amount))
+            return _metal_backend.apply_clarity(np.ascontiguousarray(rgb_image, dtype=np.float32), float(clarity_amount), float(reference_long_side))
         except Exception:
             if _metal_strict():
                 raise
-    return local_contrast_reference.apply_clarity(rgb_image, clarity_amount)
+    return local_contrast_reference.apply_clarity(rgb_image, clarity_amount, reference_long_side)
 
 
-def apply_texture(rgb_image, texture_amount):
+def apply_texture(rgb_image, texture_amount, reference_long_side=0.0):
     if native_enabled() and _metal_compatible(rgb_image):
         try:
-            return _metal_backend.apply_texture(np.ascontiguousarray(rgb_image, dtype=np.float32), float(texture_amount))
+            return _metal_backend.apply_texture(np.ascontiguousarray(rgb_image, dtype=np.float32), float(texture_amount), float(reference_long_side))
         except Exception:
             if _metal_strict():
                 raise
-    return local_contrast_reference.apply_texture(rgb_image, texture_amount)
+    return local_contrast_reference.apply_texture(rgb_image, texture_amount, reference_long_side)
 
 
-def apply_microcontrast(image, strength):
+def apply_microcontrast(image, strength, reference_long_side=0.0):
     if native_enabled() and _metal_compatible(image):
         try:
-            return _metal_backend.apply_microcontrast(np.ascontiguousarray(image, dtype=np.float32), float(strength))
+            return _metal_backend.apply_microcontrast(np.ascontiguousarray(image, dtype=np.float32), float(strength), float(reference_long_side))
         except Exception:
             if _metal_strict():
                 raise
-    return local_contrast_reference.apply_microcontrast(image, strength)
+    return local_contrast_reference.apply_microcontrast(image, strength, reference_long_side)
 
 
 __all__ = [
