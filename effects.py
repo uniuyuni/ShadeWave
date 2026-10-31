@@ -16,6 +16,7 @@ import cores.filters as filters
 import cores.light_rays as light_rays
 import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
+import cores.color_harmony as color_harmony
 import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
@@ -3631,6 +3632,105 @@ class CleanHighlightEffect(Effect):
                 # 画素ごとの輝度へ寄せる＝輝度を保ったままハイライトの彩度だけ抜く。
                 gray = y[..., np.newaxis]
                 self.diff = rgb * (np.float32(1.0) - w) + gray * w
+
+        return self.diff
+
+class ColorHarmonyEffect(Effect):
+    """色相のばらつきを狭めて画面を一つの色彩世界にまとめる（painted look の色彩統一）。
+
+    Unify で基準色相の近くの色相を基準へ寄せ、遠い色の彩度を落とす。
+    Glaze で無彩色とくすんだ色に基準色の透明層をかける（下地色・ワニス）。
+    彩度を上げる補正ではなく、輝度 Y は保ったまま色相の分布だけを絞る。
+    Unify の基準色相は Key で決まる。Auto は画像の主な色相を最大3つ（パレット）推定して使い、
+    Custom はスライダーの色相1つを使う。パレットのどの色からも遠い色だけが外れ色として彩度を落とされる。
+    Glaze の色は Key に関わらず常にスライダーの色相（Hue）なので、無彩色の画像にも色を付けられる。
+    スライダーの色相は Color Grading と同じ一般的な色相環（赤 0°・橙 30°・黄 60°・緑 120°・青 240°）で、
+    内部の OKLab の色相角へは color_harmony.ui_hue_to_anchor() で変換する。
+    """
+    param_bindings = (
+        SwitchBinding('switch_color_harmony', True, "switch_color_harmony"),
+        SpinnerTextBinding('harmony_key', 'Auto', "spinner_harmony_key"),
+        SliderBinding('harmony_hue', 30, "slider_harmony_hue"),
+        SliderBinding('harmony_unify', 0, "slider_harmony_unify"),
+        SliderBinding('harmony_glaze', 0, "slider_harmony_glaze"),
+    )
+
+    KEY_AUTO = 'Auto'
+    KEY_CUSTOM = 'Custom'
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 基準色相の推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # 推定はソース画像に紐づくので reeffect() では捨てない(ContrastEffect のピボットと同じ)。
+        self._anchor_estimate = _StableImageEstimate()
+        # クラスタごとの平均相対彩度も同じくソース画像に紐づく推定(値は (基準, 平均彩度) の組)
+        self._cluster_chroma_estimate = _StableImageEstimate()
+
+    def _resolve_palette(self, rgb, param, efconfig):
+        key = _make_upstream_estimate_key(efconfig, param, self.upstream_effects)
+        # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
+        # パレットは不変な tuple で持つ(空 tuple = ほぼ無彩色の画像)。
+        return self._anchor_estimate.resolve(
+            key, _is_stable_frame(efconfig),
+            lambda: tuple(color_harmony.estimate_palette(rgb)),
+            source=_estimate_source_key(efconfig))
+
+    def _resolve_cluster_chroma(self, rgb, anchors, param, efconfig):
+        anchor_key = tuple(round(a, 4) for a in anchors)
+        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), anchor_key))
+        # ズーム中は最後に全体から作った統計を使い続ける。ただしそれが別の基準 (Custom の Hue を
+        # ズーム中に動かした場合など) のものなら使えないので、可視領域から暫定で求める。
+        cached_anchors, stats = self._cluster_chroma_estimate.resolve(
+            key, _is_stable_frame(efconfig),
+            lambda: (anchor_key, color_harmony.estimate_cluster_chroma(rgb, anchors)),
+            source=_estimate_source_key(efconfig))
+        if cached_anchors != anchor_key:
+            stats = color_harmony.estimate_cluster_chroma(rgb, anchors)
+        return stats
+
+    def make_diff(self, rgb, param, efconfig):
+        switch_color_harmony = self._get_param(param, 'switch_color_harmony')
+        key_name = self._get_param(param, 'harmony_key')
+        hue = self._get_param(param, 'harmony_hue')
+        unify = self._get_param(param, 'harmony_unify')
+        glaze = self._get_param(param, 'harmony_glaze')
+        if switch_color_harmony == False or (unify == 0 and glaze == 0):
+            self.diff = None
+            self.hash = None
+        else:
+            rgb = core.type_convert(rgb, np.ndarray)
+            # グレーズ色は Key に関わらず Hue スライダーの色。UI の色相は一般的な色相環なので、
+            # OKLab の色相角へ変換する
+            glaze_anchor = color_harmony.ui_hue_to_anchor(hue)
+            if key_name == self.KEY_CUSTOM:
+                anchors = [glaze_anchor]
+            elif unify == 0:
+                # グレーズだけが効くので、パレットの推定は要らない
+                anchors = []
+            else:
+                # 未知のキー(旧 'Auto 2 Colors' を含む)は Auto 扱い
+                anchors = list(self._resolve_palette(rgb, param, efconfig))
+                if not anchors and glaze == 0:
+                    # ほぼ無彩色の画像には Unify の基準色相がないので、グレーズもなければ何もしない
+                    self.diff = None
+                    self.hash = None
+                    return self.diff
+            # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
+            # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
+            # 彩度のそろえの統計も推定値としてハッシュに混ぜる(nan は hash が不定なので None にする)
+            cluster_chroma = None
+            if unify > 0 and anchors:
+                cluster_chroma = self._resolve_cluster_chroma(rgb, anchors, param, efconfig)
+            chroma_key = None if cluster_chroma is None else tuple(
+                None if t != t else round(t, 5) for t in cluster_chroma)
+            param_hash = hash((tuple(round(a, 4) for a in anchors), round(glaze_anchor, 4),
+                               chroma_key, unify, glaze))
+            if self.hash != param_hash:
+                self.hash = param_hash
+                self.diff = color_harmony.apply_color_harmony(
+                    rgb, anchors, unify, glaze, glaze_anchor_deg=glaze_anchor,
+                    cluster_chroma=cluster_chroma)
 
         return self.diff
 
@@ -7378,6 +7478,13 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
 
     # 彩度処理の後でハイライトの色被りを抜き、白をクリーンにする（爽やか方向の補正）
     lv2['clean_highlight'] = CleanHighlightEffect()
+
+    # 色彩の統一は彩度処理とハイライトの色被り除去の後、Look LUT の前で行う。
+    # 基準色相は上流(lv1 と、color_harmony より前に登録された lv2)の出力から推定する。
+    # stable_upstream_hash は lv0 終了時点の値しか持たないので、lv1/lv2 の上流エフェクトの
+    # パラメータ変化を推定キャッシュのキーに反映させるため、ここで参照を渡しておく。
+    lv2['color_harmony'] = ColorHarmonyEffect()
+    lv2['color_harmony'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'color_harmony']
 
     lv2['look_lut'] = LUTEffect(stage="look")
     lv2['lens_simulator'] = LensSimulatorEffect()

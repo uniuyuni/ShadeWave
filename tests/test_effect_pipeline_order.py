@@ -28,11 +28,20 @@ class EffectPipelineOrderTest(unittest.TestCase):
         self.assertLess(lv2_keys.index("orton"), lv2_keys.index("glow"))
         self.assertLess(lv2_keys.index("glow"), lv2_keys.index("unsharp_mask"))
 
+    def test_color_harmony_runs_after_clean_highlight_and_before_look_lut(self):
+        effect_layers = effects.create_effects()
+        lv2_keys = list(effect_layers[2].keys())
+
+        self.assertIn("color_harmony", lv2_keys)
+        self.assertGreater(lv2_keys.index("color_harmony"), lv2_keys.index("clean_highlight"))
+        self.assertLess(lv2_keys.index("color_harmony"), lv2_keys.index("look_lut"))
+
     def test_switch_targets_follow_pipeline_levels(self):
         targets = switch_reset_map.build_switch_reset_targets()
 
         self.assertEqual(targets["switch_lut"], (2, ["input_lut", "look_lut"], None))
         self.assertEqual(targets["switch_orton_effect"], (2, "orton", None))
+        self.assertEqual(targets["switch_color_harmony"], (2, "color_harmony", None))
 
 
 if __name__ == "__main__":

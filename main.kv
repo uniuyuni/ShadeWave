@@ -2398,6 +2398,62 @@
                                 VSeparator:
 
                                 HeadLabel:
+                                    id: switch_color_harmony
+                                    text: ' Color Harmony'
+                                    on_press: root.begin_history_effect_ctrl(2, 'color_harmony')
+                                    on_active: root.apply_effects_lv(2, 'color_harmony')
+                                    on_release: root.end_history_effect_ctrl(2, 'color_harmony')
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        text: "Key"
+                                    VSpacer:
+                                        size_hint_x: 0.1
+                                    ParamSpinner:
+                                        id: spinner_harmony_key
+                                        values: [ 'Auto', 'Custom' ]
+                                        text: 'Auto'
+                                        on_value:
+                                            root.begin_history_effect_ctrl(2, 'color_harmony')
+                                            root.apply_effects_lv(2, 'color_harmony')
+                                            root.end_history_effect_ctrl(2, 'color_harmony')
+
+                                ParamSlider:
+                                    id: slider_harmony_hue
+                                    text: "Hue"
+                                    min: 0
+                                    max: 360
+                                    value: 30
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'color_harmony')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'color_harmony')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'color_harmony')
+
+                                ParamSlider:
+                                    id: slider_harmony_unify
+                                    text: "Unify"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'color_harmony')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'color_harmony')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'color_harmony')
+
+                                ParamSlider:
+                                    id: slider_harmony_glaze
+                                    text: "Glaze"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'color_harmony')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'color_harmony')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'color_harmony')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_global
                                     text: ' Global Color'
                                     on_press: root.begin_history_effect_ctrl(2, 'color_separation')
