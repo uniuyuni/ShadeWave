@@ -28,12 +28,17 @@ unit_per_px = 600 * k / orig_long (k は現在の画像の 1px の元画像で�
 Kivy 非依存。入力は線形 ProPhoto RGB (D50) float32 (H, W, 3)。
 """
 import functools
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
+from numba import njit, prange
 
-from cores.color_harmony import oklab_to_prophoto, prophoto_to_oklab
+from cores.color_harmony import (oklab_to_prophoto, prophoto_to_oklab,
+                                 _RGB_TO_LMS, _LMS_TO_LAB, _LAB_TO_LMS, _LMS_TO_RGB)
 from cores.highlight_shoulder import LUMA_PROPHOTO
+from threads import lock_numba
 
 UNIT_LONG = 600.0          # 単位空間: 元画像の長辺をこの値とする (試作の画像の大きさ)
 WORK_LONG_SIDE = 1200      # 作業解像度の長辺の上限
@@ -218,6 +223,12 @@ def _guided(guide, src, radius, eps):
     return cv2.ximgproc.guidedFilter(np.ascontiguousarray(guide), np.ascontiguousarray(src), int(radius), float(eps))
 
 
+def _rolling_guidance(img, sigma_color, sigma_space):
+    """Metal が使えれば Metal、無ければ OpenCV の rolling guidance filter (遅延 import で循環を避ける)。"""
+    from effect_backends import painterly_adapter
+    return painterly_adapter.rolling_guidance(img, sigma_color, sigma_space, RGF_ITERATIONS)
+
+
 def _rgf(lab, grid, sigma_units, sigma_color):
     """rolling guidance filter。σs が大きいときは縮めて掛け、戻す (戻した輪郭は呼び出し側で合わせる)。"""
     sigma_px = grid.px(sigma_units)
@@ -226,13 +237,11 @@ def _rgf(lab, grid, sigma_units, sigma_color):
     h, w = lab.shape[:2]
     f = min(1.0, RGF_MAX_SIGMA_PX / sigma_px)
     if f >= 1.0:
-        return cv2.ximgproc.rollingGuidanceFilter(lab, d=-1, sigmaColor=sigma_color, sigmaSpace=sigma_px,
-                                                  numOfIter=RGF_ITERATIONS)
+        return _rolling_guidance(lab, sigma_color, sigma_px)
     sw, sh = max(2, int(round(w * f))), max(2, int(round(h * f)))
     small = cv2.resize(lab, (sw, sh), interpolation=cv2.INTER_AREA)
     sigma = sigma_px * 0.5 * (sw / float(w) + sh / float(h))
-    small = cv2.ximgproc.rollingGuidanceFilter(small, d=-1, sigmaColor=sigma_color, sigmaSpace=sigma,
-                                               numOfIter=RGF_ITERATIONS)
+    small = _rolling_guidance(small, sigma_color, sigma)
     return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
@@ -346,6 +355,81 @@ def _line_mean_std(cell_units, half_len):
     return float(mean[:, half_len:size + half_len].std())
 
 
+@njit(cache=True, inline='always')
+def _reflect_index(i, n, n2):
+    """BORDER_REFLECT の添字 (端の画素を重ねて折り返す)。n2 = 2 * n。"""
+    i = i % n2
+    if i >= n:
+        i = n2 - 1 - i
+    return i
+
+
+@lock_numba
+@njit(parallel=True, fastmath=True, cache=True)
+def _k_lic(tx, ty, noise, lens, step, acc):
+    """各画素から流線を両方向に lens の最大値ステップたどり、ノイズ (双線形・BORDER_REFLECT) を筆ごとに積算する。
+
+    向きの場は最近傍 (BORDER_REPLICATE) で読む。cv2.remap 版 (effect_backends/painterly_reference.py) と同じ流れ。
+    """
+    h, w, nb = noise.shape
+    maxlen = 0
+    minlen = lens[0]
+    for c in range(nb):
+        maxlen = max(maxlen, lens[c])
+        minlen = min(minlen, lens[c])
+    h2, w2 = 2 * h, 2 * w
+    for i in prange(h):
+        for j in range(w):
+            for c in range(nb):
+                acc[i, j, c] = noise[i, j, c]
+            for sg in range(2):
+                sgn = np.float32(1.0) if sg == 0 else np.float32(-1.0)
+                px = np.float32(j)
+                py = np.float32(i)
+                for s in range(maxlen):
+                    if s > 0:
+                        ix = min(max(int(np.rint(px)), 0), w - 1)
+                        iy = min(max(int(np.rint(py)), 0), h - 1)
+                        dx = tx[iy, ix]
+                        dy = ty[iy, ix]
+                    else:
+                        dx = tx[i, j]
+                        dy = ty[i, j]
+                    px += sgn * step * dx
+                    py += sgn * step * dy
+                    qx = px
+                    qy = py
+                    if nb > 1 and s < minlen:
+                        # cv2.remap は複数チャンネルの双線形で位置を 1/32 画素に丸める (全部の筆が有効な間はこちら)
+                        qx = np.rint(px * np.float32(32.0)) * np.float32(0.03125)
+                        qy = np.rint(py * np.float32(32.0)) * np.float32(0.03125)
+                    x0f = np.floor(qx)
+                    y0f = np.floor(qy)
+                    fx = qx - x0f
+                    fy = qy - y0f
+                    x0 = int(x0f)
+                    y0 = int(y0f)
+                    # BORDER_REFLECT (端の画素を重ねて折り返す)
+                    xa = x0
+                    xb = x0 + 1
+                    ya = y0
+                    yb = y0 + 1
+                    if xa < 0 or xb >= w:
+                        xa = _reflect_index(xa, w, w2)
+                        xb = _reflect_index(xb, w, w2)
+                    if ya < 0 or yb >= h:
+                        ya = _reflect_index(ya, h, h2)
+                        yb = _reflect_index(yb, h, h2)
+                    w00 = (np.float32(1.0) - fx) * (np.float32(1.0) - fy)
+                    w10 = fx * (np.float32(1.0) - fy)
+                    w01 = (np.float32(1.0) - fx) * fy
+                    w11 = fx * fy
+                    for c in range(nb):
+                        if s < lens[c]:
+                            acc[i, j, c] += (noise[ya, xa, c] * w00 + noise[ya, xb, c] * w10
+                                             + noise[yb, xa, c] * w01 + noise[yb, xb, c] * w11)
+
+
 def _lic(tx, ty, grid, brushes):
     """ノイズを筆の向きに沿って引き伸ばす (line integral convolution の簡易版)。
 
@@ -353,32 +437,16 @@ def _lic(tx, ty, grid, brushes):
     流線の移動は 1 回で済ませ、筆ごとに積算する。1 ステップ = 1 単位。
     返り値は筆ごとの、画像に依らない定数で正規化した (平均 0・標準偏差 1 程度) 配列のリスト。
     """
-    h, w = tx.shape
     step = np.float32(grid.px(1.0))
-    lens = [int(length) for _, length, _ in brushes]
-    noise = np.dstack([grid.noise(cell, seed) for cell, _, seed in brushes]).astype(np.float32)
-    acc = noise.copy()
-    dirs = np.dstack([tx, ty]).astype(np.float32)
-    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
-    for sgn in (1.0, -1.0):
-        px, py = xs.copy(), ys.copy()
-        d = dirs
-        for s in range(max(lens)):
-            if s > 0:
-                d = cv2.remap(dirs, px, py, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
-            px += (sgn * step) * d[..., 0]
-            py += (sgn * step) * d[..., 1]
-            active = [i for i, n in enumerate(lens) if s < n]
-            if len(active) == len(lens):
-                acc += cv2.remap(noise, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-            else:
-                for i in active:
-                    acc[..., i] += cv2.remap(np.ascontiguousarray(noise[..., i]), px, py, cv2.INTER_LINEAR,
-                                             borderMode=cv2.BORDER_REFLECT)
+    lens = np.asarray([int(length) for _, length, _ in brushes], dtype=np.int64)
+    noise = np.ascontiguousarray(np.dstack([grid.noise(cell, seed) for cell, _, seed in brushes]), dtype=np.float32)
+    acc = np.empty_like(noise)
+    _k_lic(np.ascontiguousarray(tx, dtype=np.float32), np.ascontiguousarray(ty, dtype=np.float32),
+           noise, lens, step, acc)
     out = []
     for i, (cell, _, _) in enumerate(brushes):
-        n = 2 * lens[i] + 1
-        out.append(acc[..., i] / np.float32(n * _line_mean_std(round(cell, 4), lens[i])))
+        n = 2 * int(lens[i]) + 1
+        out.append(acc[..., i] / np.float32(n * _line_mean_std(round(cell, 4), int(lens[i]))))
     return out
 
 
@@ -412,19 +480,131 @@ def _to_rgb(lab, rgb_in):
     return out.astype(np.float32, copy=False)
 
 
-def _abstraction_stage(rgb, a, coords, center, depth, d_s, spread, seed, focus_px):
-    """OKLab 化と抽象化 (①②③)。(lab, ab, ab_w, lab_w, grid, grid_w, ws) を返す。lab_w は抽象化の前の作業解像度の画。"""
+@lock_numba
+@njit(parallel=True, fastmath=True, cache=True)
+def _k_to_oklab(rgb, m1, m2, out):
+    """線形 ProPhoto -> OKLab (cores.color_harmony.prophoto_to_oklab と同じ式、1 回の画素ループ)。"""
+    h, w, _ = rgb.shape
+    for i in prange(h):
+        for j in range(w):
+            r = rgb[i, j, 0]
+            g = rgb[i, j, 1]
+            b = rgb[i, j, 2]
+            l = np.cbrt(m1[0, 0] * r + m1[0, 1] * g + m1[0, 2] * b)
+            m = np.cbrt(m1[1, 0] * r + m1[1, 1] * g + m1[1, 2] * b)
+            s = np.cbrt(m1[2, 0] * r + m1[2, 1] * g + m1[2, 2] * b)
+            out[i, j, 0] = m2[0, 0] * l + m2[0, 1] * m + m2[0, 2] * s
+            out[i, j, 1] = m2[1, 0] * l + m2[1, 1] * m + m2[1, 2] * s
+            out[i, j, 2] = m2[2, 0] * l + m2[2, 1] * m + m2[2, 2] * s
+
+
+def _to_oklab(rgb):
+    rgb = np.ascontiguousarray(rgb, dtype=np.float32)
+    out = np.empty_like(rgb)
+    _k_to_oklab(rgb, np.ascontiguousarray(_RGB_TO_LMS), np.ascontiguousarray(_LMS_TO_LAB), out)
+    return out
+
+
+@lock_numba
+@njit(parallel=True, fastmath=True, cache=True)
+def _k_compose(rgb_in, ab, stroke, stroke2, m1, m2, luma, use_brush, b, step, softness, jit_gain, kl, kc, out):
+    """⑥⑦ 段と筆跡の合成と、OKLab -> 線形 ProPhoto を 1 回の画素ループで行う (_to_rgb と同じ負値の処理)。
+
+    use_brush が False なら合成せず変換だけ (Brush 0)。
+    """
+    h, w, _ = ab.shape
+    for i in prange(h):
+        for j in range(w):
+            L = ab[i, j, 0]
+            A = ab[i, j, 1]
+            B = ab[i, j, 2]
+            if use_brush:
+                sk = stroke[i, j]
+                jit = sk * jit_gain
+                x = (L + jit) / step
+                f = np.floor(x)
+                t = min(max((x - f - (np.float32(1.0) - softness)) / softness, np.float32(0.0)), np.float32(1.0))
+                kk = t * t * (np.float32(3.0) - np.float32(2.0) * t)
+                Lq = (f + kk) * step - jit
+                L = L + b * (Lq - L) + kl * sk
+                A = A + kc * sk
+                B = B + kc * stroke2[i, j]
+            l_ = m1[0, 0] * L + m1[0, 1] * A + m1[0, 2] * B
+            m_ = m1[1, 0] * L + m1[1, 1] * A + m1[1, 2] * B
+            s_ = m1[2, 0] * L + m1[2, 1] * A + m1[2, 2] * B
+            l_ = l_ * l_ * l_
+            m_ = m_ * m_ * m_
+            s_ = s_ * s_ * s_
+            r = m2[0, 0] * l_ + m2[0, 1] * m_ + m2[0, 2] * s_
+            g = m2[1, 0] * l_ + m2[1, 1] * m_ + m2[1, 2] * s_
+            bl = m2[2, 0] * l_ + m2[2, 1] * m_ + m2[2, 2] * s_
+            # 入力に負値の無い画素で負値が出たら、同じ輝度の灰色へ最小量だけ寄せる
+            if (min(r, g, bl) < 0.0) and (min(rgb_in[i, j, 0], rgb_in[i, j, 1], rgb_in[i, j, 2]) >= 0.0):
+                y = luma[0] * r + luma[1] * g + luma[2] * bl
+                kmax = np.float32(0.0)
+                den = max(y - r, np.float32(1.0e-12))
+                if r < 0.0:
+                    kmax = max(kmax, -r / den)
+                den = max(y - g, np.float32(1.0e-12))
+                if g < 0.0:
+                    kmax = max(kmax, -g / den)
+                den = max(y - bl, np.float32(1.0e-12))
+                if bl < 0.0:
+                    kmax = max(kmax, -bl / den)
+                if y > 0.0:
+                    r = max(y + (r - y) * (np.float32(1.0) - kmax), np.float32(0.0))
+                    g = max(y + (g - y) * (np.float32(1.0) - kmax), np.float32(0.0))
+                    bl = max(y + (bl - y) * (np.float32(1.0) - kmax), np.float32(0.0))
+                else:
+                    r = np.float32(0.0)
+                    g = np.float32(0.0)
+                    bl = np.float32(0.0)
+            out[i, j, 0] = r
+            out[i, j, 1] = g
+            out[i, j, 2] = bl
+
+
+def _compose_rgb(rgb_in, ab, stroke, stroke2, b, r):
+    """段と筆跡 (⑥⑦) を足して線形 ProPhoto にする。stroke が None なら変換だけ。"""
+    rgb_in = np.ascontiguousarray(rgb_in, dtype=np.float32)
+    ab = np.ascontiguousarray(ab, dtype=np.float32)
+    out = np.empty_like(ab)
+    use_brush = stroke is not None
+    step = 0.02 + 0.06 * r
+    f32 = np.float32
+    if use_brush:
+        stroke = np.ascontiguousarray(stroke, dtype=np.float32)
+        stroke2 = np.ascontiguousarray(stroke2, dtype=np.float32)
+    else:
+        stroke = stroke2 = np.zeros((1, 1), dtype=np.float32)
+    _k_compose(rgb_in, ab, stroke, stroke2, np.ascontiguousarray(_LAB_TO_LMS), np.ascontiguousarray(_LMS_TO_RGB), _LUMA,
+               use_brush, f32(b), f32(step), f32(0.55 - 0.40 * r), f32(JITTER_GAIN * step * (0.4 + 0.5 * r)),
+               f32(STROKE_L_GAIN * b * (0.006 + 0.008 * r)), f32(b * (0.0012 + 0.0018 * r)), out)
+    return out
+
+
+def _normalize_coords(rgb, coords):
+    """coords の既定 (画像全体が元画像) を埋めて float のタプルにする。"""
     h, w = rgb.shape[:2]
     if coords is None:
         coords = (0.0, 0.0, 1.0, float(max(h, w)))
-    ox, oy, k, orig_long = (float(v) for v in coords)
-    grid = _Grid(h, w, ox, oy, k, k, orig_long)
-    if focus_px is None:
-        focus_px = (center[0] * w, center[1] * h, FOCUS_RADIUS_RATIO * min(h, w))
-    else:
-        focus_px = tuple(float(v) for v in focus_px)
+    return tuple(float(v) for v in coords)
 
-    lab = prophoto_to_oklab(rgb)
+
+def _normalize_focus(rgb, center, focus_px):
+    h, w = rgb.shape[:2]
+    if focus_px is None:
+        return (center[0] * w, center[1] * h, FOCUS_RADIUS_RATIO * min(h, w))
+    return tuple(float(v) for v in focus_px)
+
+
+def _prepare(rgb, coords):
+    """OKLab 化と作業解像度への縮小。(lab, lab_w, grid, grid_w, ws)。Abstraction・Brush・Roughness に依らない。"""
+    h, w = rgb.shape[:2]
+    ox, oy, k, orig_long = coords
+    grid = _Grid(h, w, ox, oy, k, k, orig_long)
+
+    lab = _to_oklab(rgb)
 
     # 作業解像度
     ws = min(1.0, WORK_LONG_SIDE / float(max(h, w)))
@@ -436,15 +616,19 @@ def _abstraction_stage(rgb, a, coords, center, depth, d_s, spread, seed, focus_p
         grid_w = grid.scaled(wh, ww)
         lab_w = cv2.resize(lab, (ww, wh), interpolation=cv2.INTER_AREA if ws < 1.0 else cv2.INTER_LINEAR)
     else:
-        ww, wh = w, h
         grid_w = grid
         lab_w = lab
-    scale_w = ww / float(w)
+    return lab, lab_w, grid, grid_w, ws
 
+
+def _abstract_image(lab, lab_w, grid_w, ws, a, focus_px, depth, d_s, spread, seed):
+    """抽象化 (①②③)。(ab, ab_w) を返す。a == 0 なら抽象化しない (lab, lab_w そのもの)。"""
+    h, w = lab.shape[:2]
+    ww, wh = lab_w.shape[1], lab_w.shape[0]
     ab_w = lab_w
     ab = lab
     if a > 0.0:
-        keep, far = _keep_and_far(grid_w, focus_px, scale_w, depth, d_s, spread)
+        keep, far = _keep_and_far(grid_w, focus_px, ww / float(w), depth, d_s, spread)
         ab_w = _abstract(lab_w, grid_w, keep, far, a)
         # 縮めて掛けた RGF の輪郭を、作業解像度の L に合わせ直す
         ab_w = _guided(lab_w[..., 0], ab_w, GUIDE_RADIUS_WORK, GUIDE_EPS)
@@ -458,7 +642,76 @@ def _abstraction_stage(rgb, a, coords, center, depth, d_s, spread, seed, focus_p
             ab += cv2.resize(delta_w, (w, h), interpolation=back)
         else:
             ab = ab_w
+    return ab, ab_w
+
+
+def _abstraction_stage(rgb, a, coords, center, depth, d_s, spread, seed, focus_px):
+    """OKLab 化と抽象化 (①②③)。(lab, ab, ab_w, lab_w, grid, grid_w, ws) を返す。lab_w は抽象化の前の作業解像度の画。"""
+    coords = _normalize_coords(rgb, coords)
+    focus_px = _normalize_focus(rgb, center, focus_px)
+    lab, lab_w, grid, grid_w, ws = _prepare(rgb, coords)
+    ab, ab_w = _abstract_image(lab, lab_w, grid_w, ws, a, focus_px, depth, d_s, spread, seed)
     return lab, ab, ab_w, lab_w, grid, grid_w, ws
+
+
+class PainterlyCache:
+    """段ごとの中間結果の使い回し (直近 1 組だけ保持する)。Effect が持ち、render_painterly に渡す。
+
+    段 (prep → abstract / direction → stroke) ごとに「入力 + その段が依存するパラメータ」をキーにして、
+    キーが変わらない段は前回の結果を使う。Brush の変更は合成だけ、Roughness の変更は筆跡と合成だけが再計算になる。
+    キーに入力画像の同一性 (input_key) が入るので、入力が変われば全段が捨てられる。
+    """
+
+    STAGES = ('prep', 'abstract', 'direction', 'stroke')
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._store = {}
+        self.hits = {}      # 段ごとの使い回し回数 (テスト・計測用)
+        self.misses = {}
+
+    def get(self, stage, key):
+        with self._lock:
+            hit = self._store.get(stage)
+            if hit is not None and hit[0] == key:
+                self.hits[stage] = self.hits.get(stage, 0) + 1
+                return hit[1]
+            self.misses[stage] = self.misses.get(stage, 0) + 1
+            return None
+
+    def peek(self, stage, key):
+        """使い回し回数を数えずに、キーが一致する値があればそれを返す。"""
+        with self._lock:
+            hit = self._store.get(stage)
+            return hit[1] if hit is not None and hit[0] == key else None
+
+    def put(self, stage, key, value):
+        with self._lock:
+            self._store[stage] = (key, value)
+
+    def clear(self):
+        with self._lock:
+            self._store.clear()
+
+
+def _fingerprint(arr):
+    """配列の間引いた内容の指紋。input_key の付け忘れ・使い回しへの保険 (厳密な内容比較ではない)。"""
+    a = np.asarray(arr)
+    if a.ndim < 2:
+        return (a.shape, hash(np.ascontiguousarray(a).tobytes()))
+    sub = a[::max(1, a.shape[0] // 61), ::max(1, a.shape[1] // 67)]
+    return (a.shape, a.dtype.str, hash(np.ascontiguousarray(sub).tobytes()))
+
+
+def _cached(cache, stage, key, compute):
+    """cache が有効で key が一致すればその値、そうでなければ compute() して保存する。"""
+    if cache is None or key is None:
+        return compute()
+    value = cache.get(stage, key)
+    if value is None:
+        value = compute()
+        cache.put(stage, key, value)
+    return value
 
 
 def estimate_direction_refs(rgb, abstraction, coords=None, center=DEFAULT_CENTER, depth=None, d_s=None,
@@ -467,15 +720,16 @@ def estimate_direction_refs(rgb, abstraction, coords=None, center=DEFAULT_CENTER
 
     抽象化する前の (作業解像度の) L の構造テンソルの勾配の強さのパーセンタイル。ズーム中は可視領域しか来ないので、
     Effect が全体の画から (安定フレームで) 求めて render_painterly に渡す。
+    作業解像度の L は抽象化に依らないので、抽象化は行わない (abstraction ... 等は互換のために受け取るだけ)。
     """
     rgb = np.asarray(rgb, dtype=np.float32)
-    a = float(np.clip(abstraction, 0.0, 100.0)) / 100.0
-    _, _, _, lab_w, _, grid_w, _ = _abstraction_stage(rgb, a, coords, center, depth, d_s, spread, seed, focus_px)
+    _, lab_w, _, grid_w, _ = _prepare(rgb, _normalize_coords(rgb, coords))
     return _direction_refs(np.ascontiguousarray(lab_w[..., 0]), grid_w)
 
 
 def render_painterly(rgb, abstraction, brush, roughness, coords=None, center=DEFAULT_CENTER,
-                     depth=None, d_s=None, spread=None, seed=0, focus_px=None, fine_ref=None, coarse_ref=None):
+                     depth=None, d_s=None, spread=None, seed=0, focus_px=None, fine_ref=None, coarse_ref=None,
+                     cache=None, input_key=None):
     """絵画化。abstraction / brush / roughness は 0..100。
 
     coords = (ox, oy, k, orig_long): 現在の画像の画素 (i, j) の元画像座標が (ox + j*k, oy + i*k)、
@@ -485,6 +739,8 @@ def render_painterly(rgb, abstraction, brush, roughness, coords=None, center=DEF
     depth, d_s, spread: 深度 (近=1 / 遠=0、任意の解像度) と被写体の深度・幅 (chiaroscuro.estimate_subject)。
         深度なし (d_s が nan を含む) なら keep = 中心からの距離だけ、far = 0。
     fine_ref, coarse_ref: 筆の向きの重みの基準 (estimate_direction_refs)。None なら現在の画像から求める。
+    cache, input_key: PainterlyCache と入力画像の同一性を表すキー (Effect の upstream の hash など)。
+        両方が与えられたときだけ段ごとの使い回しをする (input_key が None なら使わない)。
     abstraction == 0 かつ brush == 0 なら入力をそのまま返す。
     """
     rgb = np.asarray(rgb, dtype=np.float32)
@@ -494,39 +750,56 @@ def render_painterly(rgb, abstraction, brush, roughness, coords=None, center=DEF
     if a == 0.0 and b == 0.0:
         return rgb
     h, w = rgb.shape[:2]
-    lab, ab, ab_w, lab_w, grid, grid_w, ws = _abstraction_stage(rgb, a, coords, center, depth, d_s, spread, seed, focus_px)
-    ww, wh = ab_w.shape[1], ab_w.shape[0]
+    coords = _normalize_coords(rgb, coords)
+    focus_px = _normalize_focus(rgb, center, focus_px)
+    refs = None if fine_ref is None or coarse_ref is None else (float(fine_ref), float(coarse_ref))
+    if cache is None or input_key is None:
+        cache, k_in = None, None
+    else:
+        k_in = (input_key, _fingerprint(rgb), coords)
+
+    lab, lab_w, grid, grid_w, ws = _cached(cache, 'prep', k_in, lambda: _prepare(rgb, coords))
+    ww, wh = lab_w.shape[1], lab_w.shape[0]
+
+    def abstract():
+        return _abstract_image(lab, lab_w, grid_w, ws, a, focus_px, depth, d_s, spread, seed)[0]
+    k_abs = None
+    if k_in is not None:
+        k_abs = (k_in, a, focus_px, None if depth is None else _fingerprint(depth),
+                 d_s if d_s is not None and np.isfinite(d_s) else None, spread, seed)
+    k_dir = None if k_in is None else (k_in, refs, seed)
+
+    def strokes():
+        # ④⑤ 筆の向きと筆跡 (作業解像度)。毛並みや髪の流れは抽象化で消えるので、筆の向きは抽象化の前の画から決める
+        # (画家が毛皮を毛の向きに沿った筆で描くのと同じ)
+        tx, ty = _cached(cache, 'direction', k_dir,
+                         lambda: _direction_field(np.ascontiguousarray(lab_w[..., 0]), grid_w, seed, refs))
+        thick, thin = _lic(tx, ty, grid_w, [(2.5 * (1.6 + 1.6 * r), 14.0 + 10.0 * r, seed * 8 + 3),
+                                            (THIN_CELL, 10.0, seed * 8 + 4)])
+        stroke_w = ((0.75 * thick + 0.45 * thin) / np.float32(np.hypot(0.75, 0.45))).astype(np.float32)
+        # 色ムラ用: 筆跡を元画像座標で 9 単位ずらしたもの
+        shift_px = grid_w.px(9.0)
+        shift = np.float32([[1.0, 0.0, shift_px], [0.0, 1.0, 0.0]])
+        stroke2_w = cv2.warpAffine(stroke_w, shift, (ww, wh), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                   borderMode=cv2.BORDER_REFLECT)
+        if ws != 1.0:
+            back = cv2.INTER_LINEAR if ws < 1.0 else cv2.INTER_AREA   # 拡大して作業したときは、平均して戻す
+            return cv2.resize(stroke_w, (w, h), interpolation=back), cv2.resize(stroke2_w, (w, h), interpolation=back)
+        return stroke_w, stroke2_w
 
     if b == 0.0:
-        return _to_rgb(ab, rgb)
+        return _compose_rgb(rgb, _cached(cache, 'abstract', k_abs, abstract), None, None, 0.0, r)
 
-    # ④⑤ 筆の向きと筆跡 (作業解像度)。毛並みや髪の流れは抽象化で消えるので、筆の向きは抽象化の前の画から決める
-    # (画家が毛皮を毛の向きに沿った筆で描くのと同じ)
-    refs = None if fine_ref is None or coarse_ref is None else (float(fine_ref), float(coarse_ref))
-    tx, ty = _direction_field(np.ascontiguousarray(lab_w[..., 0]), grid_w, seed, refs)
-    thick, thin = _lic(tx, ty, grid_w, [(2.5 * (1.6 + 1.6 * r), 14.0 + 10.0 * r, seed * 8 + 3),
-                                        (THIN_CELL, 10.0, seed * 8 + 4)])
-    stroke_w = ((0.75 * thick + 0.45 * thin) / np.float32(np.hypot(0.75, 0.45))).astype(np.float32)
-    # 色ムラ用: 筆跡を元画像座標で 9 単位ずらしたもの
-    shift_px = grid_w.px(9.0)
-    shift = np.float32([[1.0, 0.0, shift_px], [0.0, 1.0, 0.0]])
-    stroke2_w = cv2.warpAffine(stroke_w, shift, (ww, wh), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                               borderMode=cv2.BORDER_REFLECT)
-    if ws != 1.0:
-        back = cv2.INTER_LINEAR if ws < 1.0 else cv2.INTER_AREA   # 拡大して作業したときは、平均して戻す
-        stroke = cv2.resize(stroke_w, (w, h), interpolation=back)
-        stroke2 = cv2.resize(stroke2_w, (w, h), interpolation=back)
+    k_stroke = None if k_dir is None else (k_dir, r)
+    if cache is None or (cache.peek('abstract', k_abs) is None and cache.peek('stroke', k_stroke) is None):
+        # 抽象化と筆跡は互いに依らないので並行して計算する (OpenCV と Metal はスレッドを解放している)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(_cached, cache, 'stroke', k_stroke, strokes)
+            ab = _cached(cache, 'abstract', k_abs, abstract)
+            stroke, stroke2 = future.result()
     else:
-        stroke, stroke2 = stroke_w, stroke2_w
+        ab = _cached(cache, 'abstract', k_abs, abstract)
+        stroke, stroke2 = _cached(cache, 'stroke', k_stroke, strokes)
 
     # ⑥⑦ 段と筆跡 (全解像度)
-    L = ab[..., 0]
-    step = 0.02 + 0.06 * r
-    softness = 0.55 - 0.40 * r
-    Lq = _soft_steps(L, step, stroke * (JITTER_GAIN * step * (0.4 + 0.5 * r)), softness)
-    kc = b * (0.0012 + 0.0018 * r)
-    out = np.empty_like(ab)
-    out[..., 0] = L + b * (Lq - L) + (STROKE_L_GAIN * b * (0.006 + 0.008 * r)) * stroke
-    out[..., 1] = ab[..., 1] + kc * stroke
-    out[..., 2] = ab[..., 2] + kc * stroke2
-    return _to_rgb(out, rgb)
+    return _compose_rgb(rgb, ab, stroke, stroke2, b, r)

@@ -315,6 +315,24 @@ scripts/
   axis0=frac(gB)/axis1=frac(gG)/axis2=frac(gR) で参照する。reference と kernel はこの規約を一致させる
   （tolerance < 1e-4、フル解像度で約45x）。
 
+### Painterly（絵画化）
+
+```text
+effect_backends/
+  painterly_adapter.py     # 入口。rolling guidance の Metal / OpenCV の選択、reference 指定
+  painterly_reference.py   # 高速化前（v3.17.0）の実装そのまま。数値の基準
+  painterly_metal.mm       # rolling guidance filter（反復の joint bilateral）の Metal compute + pybind（_painterly_metal）
+tests/
+  test_painterly_backend.py
+```
+
+- 本体は `cores/painterly.py`（numba）。段ごとの中間結果は `PainterlyCache`（`PainterlyEffect` が持つ）で使い回し、
+  OKLab 変換と段・筆跡の合成は 1 回の画素ループ、LIC は 1 つの並列カーネルにしている。
+- Metal は rolling guidance filter だけ。OpenCV の `rollingGuidanceFilter`（ガイドの初期値 = 入力、円窓・L1 の色距離）と
+  同じ式で、差は 2e-5 以下。Metal が無ければ OpenCV にフォールバックする。
+- 選択: `PLATYPUS_PAINTERLY_BACKEND`（既定 / `cpu`=Metal を使わない / `reference`=高速化前の実装）、
+  `PLATYPUS_PAINTERLY_METAL_STRICT`。
+
 > 補足: 現行 backend は vignette / cross_filter / image_transform / colour_functions / tone /
 > color_separation / film_grain / subpixel_shift / low_frequency_transfer / lut。上の「現在のサンプル」節は
 > 初期 2 例（vignette / cross_filter）の記述で、実体はこの一覧まで拡張済み。

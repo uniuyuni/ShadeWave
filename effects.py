@@ -34,6 +34,7 @@ from effect_backends import color_separation_adapter as color_separation
 from effect_backends import coating_adapter
 from effect_backends import opf_adapter
 from effect_backends import dehaze_adapter
+from effect_backends import painterly_adapter
 from effect_backends import film_grain_adapter as film_grain
 from effect_backends import image_transform_adapter
 from effect_backends import lens_aberration_adapter
@@ -3883,6 +3884,8 @@ class PainterlyEffect(Effect):
         self._subject_estimate = _StableImageEstimate()
         # 筆の向きの重みの基準も同じくソース画像に紐づく推定(ズームで変わらないよう全体の画から求める)
         self._direction_estimate = _StableImageEstimate()
+        # 段ごとの中間結果(直近 1 組)。Brush / Roughness / Abstraction の変更で変わった段だけ計算し直す。書き出しでは使わない
+        self._stage_cache = painterly.PainterlyCache()
 
     def _resolve_direction_refs(self, abstraction, param, efconfig, compute):
         """筆の向きの重みの基準 (fine_ref, coarse_ref)。ズーム中は最後に全体の画から求めた値を使い続ける。"""
@@ -3953,10 +3956,14 @@ class PainterlyEffect(Effect):
                            getattr(efconfig, 'upstream_hash', None)))
         if self.hash != param_hash:
             self.hash = param_hash
-            self.diff = painterly.render_painterly(
+            # 入力の同一性は upstream の hash で表す(無ければ使い回さない)。書き出しは 1 回きりなので使い回さない
+            input_key = getattr(efconfig, 'upstream_hash', None)
+            use_cache = efconfig.mode != EffectMode.EXPORT and input_key is not None
+            self.diff = painterly_adapter.render_painterly(
                 rgb, abstraction, brush, roughness, coords=coords,
                 focus_px=focus_px, depth=depth, d_s=d_s, spread=spread,
-                fine_ref=None if refs is None else refs[0], coarse_ref=None if refs is None else refs[1])
+                fine_ref=None if refs is None else refs[0], coarse_ref=None if refs is None else refs[1],
+                cache=self._stage_cache if use_cache else None, input_key=input_key if use_cache else None)
 
         return self.diff
 
