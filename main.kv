@@ -3419,6 +3419,48 @@
                                 VSeparator:
 
                                 HeadLabel:
+                                    id: switch_painterly
+                                    text: ' Painterly'
+                                    on_press: root.begin_history_effect_ctrl(2, 'painterly')
+                                    on_active: root.apply_effects_lv(2, 'painterly')
+                                    on_release: root.end_history_effect_ctrl(2, 'painterly')
+
+                                ParamSlider:
+                                    id: slider_painterly_abstraction
+                                    text: "Abstraction"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'painterly')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'painterly')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'painterly')
+
+                                ParamSlider:
+                                    id: slider_painterly_brush
+                                    text: "Brush"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'painterly')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'painterly')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'painterly')
+
+                                ParamSlider:
+                                    id: slider_painterly_roughness
+                                    text: "Roughness"
+                                    min: 0
+                                    max: 100
+                                    value: 66
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(2, 'painterly')
+                                    on_before_edit: root.begin_history_effect_ctrl(2, 'painterly')
+                                    on_after_edit: root.end_history_effect_ctrl(2, 'painterly')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_chiaroscuro
                                     text: ' Chiaroscuro'
                                     on_press: root.begin_history_effect_ctrl(2, 'chiaroscuro')

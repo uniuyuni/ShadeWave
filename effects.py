@@ -18,6 +18,7 @@ import cores.hlsrgb as hlsrgb
 import cores.psf_restoration as psf_restoration
 import cores.color_harmony as color_harmony
 import cores.chiaroscuro as chiaroscuro
+import cores.painterly as painterly
 import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
@@ -3856,6 +3857,109 @@ class ChiaroscuroEffect(Effect):
 
         return self.diff
 
+class PainterlyEffect(Effect):
+    """細部を省き、筆跡と明るさの段を付けて写真を絵に見せる（painted look の絵画化）。
+
+    Abstraction で面の中の細部を消し（主役は残し、周辺と奥は強く省く）、Brush で筆跡・明るさの段・色ムラを足す。
+    Roughness は段の幅・筆の太さ・筆跡の強さをまとめて穏やか ↔ 荒々しいで動かす。
+    筆跡のノイズは元画像の座標に固定なので、ズーム・切り出し・書き出しでも同じ位置に同じ模様が載る。
+    主役の中心は ChiaroscuroEffect と同じ (chiaroscuro_center_x/_y があればそれ、無ければ crop の (0.5, 0.4))、
+    半径は crop 短辺の 40%。深度があれば主役と奥の判定に使う。
+    """
+    param_bindings = (
+        SwitchBinding('switch_painterly', True, "switch_painterly"),
+        SliderBinding('painterly_abstraction', 0, "slider_painterly_abstraction"),
+        SliderBinding('painterly_brush', 0, "slider_painterly_brush"),
+        SliderBinding('painterly_roughness', 66, "slider_painterly_roughness"),
+    )
+
+    FOCUS_RADIUS_RATIO = painterly.FOCUS_RADIUS_RATIO
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 被写体の深度の推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # 推定はソース画像に紐づくので reeffect() では捨てない(ContrastEffect のピボットと同じ)。
+        self._subject_estimate = _StableImageEstimate()
+        # 筆の向きの重みの基準も同じくソース画像に紐づく推定(ズームで変わらないよう全体の画から求める)
+        self._direction_estimate = _StableImageEstimate()
+
+    def _resolve_direction_refs(self, abstraction, param, efconfig, compute):
+        """筆の向きの重みの基準 (fine_ref, coarse_ref)。ズーム中は最後に全体の画から求めた値を使い続ける。"""
+        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), round(abstraction, 3)))
+        return self._direction_estimate.resolve(key, _is_stable_frame(efconfig), compute,
+                                                source=_estimate_source_key(efconfig))
+
+    def _resolve_subject(self, depth, param, efconfig):
+        """光の中心と被写体の深度 (cx, cy, d_s, spread) を、ズームしていない画像全体から求める。"""
+        cx = param.get('chiaroscuro_center_x')
+        cy = param.get('chiaroscuro_center_y')
+        manual = (float(cx), float(cy)) if cx is not None and cy is not None else None
+        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), depth is not None,
+                    None if manual is None else (round(manual[0], 4), round(manual[1], 4))))
+        cx, cy, d_s, spread = self._subject_estimate.resolve(
+            key, _is_stable_frame(efconfig),
+            lambda: chiaroscuro.estimate_subject(depth, self.FOCUS_RADIUS_RATIO, manual),
+            source=_estimate_source_key(efconfig))
+        if manual is not None:
+            cx, cy = manual
+        return cx, cy, d_s, spread
+
+    def make_diff(self, rgb, param, efconfig):
+        switch = self._get_param(param, 'switch_painterly')
+        abstraction = float(self._get_param(param, 'painterly_abstraction'))
+        brush = float(self._get_param(param, 'painterly_brush'))
+        roughness = float(self._get_param(param, 'painterly_roughness'))
+        if switch == False or (abstraction == 0 and brush == 0):
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        rgb = core.type_convert(rgb, np.ndarray)
+        h, w = rgb.shape[0], rgb.shape[1]
+        depth = ChiaroscuroEffect._peek_depth(efconfig)
+        cx, cy, d_s, spread = self._resolve_subject(depth, param, efconfig)
+
+        if efconfig.mode == EffectMode.EXPORT:
+            offset_x, offset_y = 0, 0
+        else:
+            _, _, offset_x, offset_y = core.crop_size_and_offset_from_texture(config.get_config('preview_width'), config.get_config('preview_height'), efconfig.disp_info)
+        crop_rect = params.get_crop_rect(param)
+        if crop_rect is None:
+            ow, oh = param.get('original_img_size', (w, h))
+            crop_rect = (0, 0, ow, oh)
+        disp_info = tuple(float(v) for v in efconfig.disp_info)
+        crop_rect = tuple(float(v) for v in crop_rect)
+        offset = (float(offset_x), float(offset_y))
+        cx_px, cy_px, radius_px = _crop_ratio_to_image_px(cx, cy, self.FOCUS_RADIUS_RATIO, disp_info, crop_rect, offset)
+
+        # 現在の画像の画素 (i, j) の元画像座標: x = (j - offset_x)/scale + dx, y も同様 (_crop_ratio_to_image_px の逆)
+        dx, dy, _, _, scale = disp_info
+        scale = scale if scale > 0 else 1.0
+        k = 1.0 / scale
+        orig_long = float(max(param.get('original_img_size', (w, h))))
+        coords = (dx - offset_x * k, dy - offset_y * k, k, orig_long)
+
+        focus_px = (cx_px, cy_px, radius_px)
+        refs = None
+        if brush > 0:
+            refs = self._resolve_direction_refs(abstraction, param, efconfig, lambda: painterly.estimate_direction_refs(
+                rgb, abstraction, coords=coords, focus_px=focus_px, depth=depth, d_s=d_s, spread=spread))
+
+        depth_key = None if depth is None else (id(depth), tuple(depth.shape))
+        param_hash = hash((abstraction, brush, roughness, refs, round(cx, 4), round(cy, 4),
+                           tuple(round(v, 4) for v in coords), (h, w), round(cx_px, 2), round(cy_px, 2), round(radius_px, 2),
+                           depth_key, None if d_s != d_s else round(d_s, 5), round(spread, 5),
+                           getattr(efconfig, 'upstream_hash', None)))
+        if self.hash != param_hash:
+            self.hash = param_hash
+            self.diff = painterly.render_painterly(
+                rgb, abstraction, brush, roughness, coords=coords,
+                focus_px=focus_px, depth=depth, d_s=d_s, spread=spread,
+                fine_ref=None if refs is None else refs[0], coarse_ref=None if refs is None else refs[1])
+
+        return self.diff
+
 class AiryGlowEffect(Effect):
     """ハイライトだけを抽出してぼかし、スクリーンで戻す澄んだブルーム。
 
@@ -7627,6 +7731,12 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv2['airy_glow'] = AiryGlowEffect()
     lv2['airy_glow'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'airy_glow']
     lv2['unsharp_mask'] = UnsharpMaskEffect()
+    # 絵画化はマスク側でだけ有効にすると範囲を限れるので lv2 に置く (顔だけ写真のまま、背景だけ絵に、など)。
+    # 筆跡のノイズは元画像の座標に固定なので、全体の層とマスクの層で別々に描いても模様はずれない。
+    # 全体とマスクの両方で有効にすると二重に描かれる (他の補正をマスクで重ねたときと同じ性質)。
+    # 主役の深度は上流(lv1 と、painterly より前に登録された lv2)の変化を推定キャッシュのキーに反映させるため、参照を渡す。
+    lv2['painterly'] = PainterlyEffect()
+    lv2['painterly'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'painterly']
     lv2['lens_ghost'] = _lens_ghost  # 同一インスタンスを lv2 の最後にも登録(実行レベルは設定で選択)
 
     lv3 = effects[3]

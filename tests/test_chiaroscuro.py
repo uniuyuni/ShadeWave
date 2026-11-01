@@ -19,6 +19,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 import config
+from cores import curve_migration
 import cores.chiaroscuro as chiaroscuro
 import define
 import effects
@@ -589,7 +590,9 @@ class OldMasterPresetTest(unittest.TestCase):
     def test_file_has_the_same_shape_as_a_saved_preset(self):
         expected = preset_utils.build_preset_dict({})
         self.assertEqual(set(self.raw.keys()), set(expected.keys()))
-        self.assertEqual(self.raw["version"], define.VERSION)
+        # 古すぎるとカーブ軸の移行 (load_preset_json) が走ってしまうので、移行の基準版より古くないことだけ確かめる
+        self.assertGreaterEqual(curve_migration.parse_version(self.raw["version"]),
+                                curve_migration.parse_version(curve_migration.CURVE_AXIS_VERSION))
         self.assertEqual(self.raw["preset_version"], preset_utils.PRESET_VERSION)
         self.assertIsNone(self.raw["mask2"])
 
