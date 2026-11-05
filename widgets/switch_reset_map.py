@@ -50,6 +50,7 @@ BASE_SWITCH_TARGETS = {
     "switch_color_harmony": (2, "color_harmony", None),
     "switch_painterly": (2, "painterly", None),
     "switch_chiaroscuro": (2, "chiaroscuro", None),
+    "switch_paper_print": (4, "paper_print", None),
     "switch_global": (2, "color_separation", None),
     "switch_fringe_removal": (0, "remove_chromatic_aberration", None),
     "switch_film_simulation": (2, "film_emulation", None),

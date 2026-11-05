@@ -19,6 +19,8 @@ import cores.psf_restoration as psf_restoration
 import cores.color_harmony as color_harmony
 import cores.chiaroscuro as chiaroscuro
 import cores.painterly as painterly
+import cores.paper_print as paper_print
+import cores.highlight_shoulder as highlight_shoulder
 import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
 from effect_backends import lens_character_adapter as lens_character
@@ -3858,6 +3860,32 @@ class ChiaroscuroEffect(Effect):
 
         return self.diff
 
+def _current_image_coords(param, efconfig, w, h):
+    """現在の画像 (w x h) の画素 (i, j) を元画像の座標へ写す情報 (coords, crop_rect, offset) を返す。
+
+    coords = (ox, oy, k, orig_long): 画素 (i, j) の元画像座標が (ox + j*k, oy + i*k)、orig_long は元画像の長辺 px。
+    crop_rect は元画像の画素での (x1, y1, x2, y2) (crop が無ければ全体)、offset は表示テクスチャ内の画像の左上 (px)。
+    筆跡・紙の凹凸のように、ズーム・切り出し・書き出しで同じ位置に同じ模様を載せたい効果が使う。
+    """
+    if efconfig.mode == EffectMode.EXPORT:
+        offset_x, offset_y = 0, 0
+    else:
+        _, _, offset_x, offset_y = core.crop_size_and_offset_from_texture(config.get_config('preview_width'), config.get_config('preview_height'), efconfig.disp_info)
+    crop_rect = params.get_crop_rect(param)
+    if crop_rect is None:
+        ow, oh = param.get('original_img_size', (w, h))
+        crop_rect = (0, 0, ow, oh)
+    crop_rect = tuple(float(v) for v in crop_rect)
+    offset = (float(offset_x), float(offset_y))
+    # 現在の画像の画素 (i, j) の元画像座標: x = (j - offset_x)/scale + dx, y も同様 (_crop_ratio_to_image_px の逆)
+    dx, dy, _, _, scale = (float(v) for v in efconfig.disp_info)
+    scale = scale if scale > 0 else 1.0
+    k = 1.0 / scale
+    orig_long = float(max(param.get('original_img_size', (w, h))))
+    coords = (dx - offset[0] * k, dy - offset[1] * k, k, orig_long)
+    return coords, crop_rect, offset
+
+
 class PainterlyEffect(Effect):
     """細部を省き、筆跡と明るさの段を付けて写真を絵に見せる（painted look の絵画化）。
 
@@ -3923,25 +3951,9 @@ class PainterlyEffect(Effect):
         depth = ChiaroscuroEffect._peek_depth(efconfig)
         cx, cy, d_s, spread = self._resolve_subject(depth, param, efconfig)
 
-        if efconfig.mode == EffectMode.EXPORT:
-            offset_x, offset_y = 0, 0
-        else:
-            _, _, offset_x, offset_y = core.crop_size_and_offset_from_texture(config.get_config('preview_width'), config.get_config('preview_height'), efconfig.disp_info)
-        crop_rect = params.get_crop_rect(param)
-        if crop_rect is None:
-            ow, oh = param.get('original_img_size', (w, h))
-            crop_rect = (0, 0, ow, oh)
+        coords, crop_rect, offset = _current_image_coords(param, efconfig, w, h)
         disp_info = tuple(float(v) for v in efconfig.disp_info)
-        crop_rect = tuple(float(v) for v in crop_rect)
-        offset = (float(offset_x), float(offset_y))
         cx_px, cy_px, radius_px = _crop_ratio_to_image_px(cx, cy, self.FOCUS_RADIUS_RATIO, disp_info, crop_rect, offset)
-
-        # 現在の画像の画素 (i, j) の元画像座標: x = (j - offset_x)/scale + dx, y も同様 (_crop_ratio_to_image_px の逆)
-        dx, dy, _, _, scale = disp_info
-        scale = scale if scale > 0 else 1.0
-        k = 1.0 / scale
-        orig_long = float(max(param.get('original_img_size', (w, h))))
-        coords = (dx - offset_x * k, dy - offset_y * k, k, orig_long)
 
         focus_px = (cx_px, cy_px, radius_px)
         refs = None
@@ -7415,6 +7427,50 @@ class VignetteEffect(Effect):
         return self.diff
     
 
+class PaperPrintEffect(Effect):
+    """紙にプリントして取り込んだ見え方にする (紙の白・黒の濃さ・滲み・紙の歯・凹凸・照明・埃)。
+
+    lv4 の最後 (vignette -> grain の後) に置く。出力段の肩を通した値が紙の反射率になるよう、肩の往復を行う。
+    紙の凹凸と埃は元画像の座標に固定なので、ズーム・切り出し・書き出しでも同じ位置に同じ模様が載る。
+    """
+    param_bindings = (
+        SwitchBinding('switch_paper_print', True, "switch_paper_print"),
+        SpinnerTextBinding('paper_type', 'Off', "spinner_paper_type"),
+        SliderBinding('paper_print_size', 30, "slider_paper_print_size"),
+        SliderBinding('paper_light', 0, "slider_paper_light"),
+        SliderBinding('paper_tone', 100, "slider_paper_tone"),
+        SliderBinding('paper_dust', 0, "slider_paper_dust"),
+    )
+
+    def make_diff(self, rgb, param, efconfig):
+        switch_paper_print = self._get_param(param, 'switch_paper_print')
+        paper = self._get_param(param, 'paper_type')
+        print_size = float(self._get_param(param, 'paper_print_size'))
+        light = float(self._get_param(param, 'paper_light'))
+        tone = float(self._get_param(param, 'paper_tone'))
+        dust = float(self._get_param(param, 'paper_dust'))
+        pce = getattr(efconfig, 'crop_editing', False)
+        if switch_paper_print == False or paper == 'Off' or pce == True:
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        rgb = core.type_convert(rgb, np.ndarray)
+        h, w = rgb.shape[0], rgb.shape[1]
+        coords, crop_rect, _ = _current_image_coords(param, efconfig, w, h)
+        scene_referred = bool(getattr(efconfig, 'scene_referred', False))
+        # 肩の設定が変わると、肩を通した値 d も紙の白の逆変換も変わる
+        shoulder_key = (highlight_shoulder.highlight_shoulder_enabled(), highlight_shoulder.shoulder_params_from_config())
+        param_hash = hash((paper, print_size, light, tone, dust, tuple(round(v, 4) for v in coords), crop_rect, (h, w),
+                           getattr(efconfig, 'upstream_hash', None), scene_referred, shoulder_key))
+        if self.hash != param_hash:
+            self.hash = param_hash
+            self.diff = paper_print.render_paper_print(
+                rgb, paper, print_size, light, tone, dust, coords, crop_rect, scene_referred)
+
+        return self.diff
+
+
 def bind_ai_job_manager(effect_sets, ai_job_manager):
     try:
         effect_sets[0]['ai_noise_reduction'].ai_job_manager = ai_job_manager
@@ -7753,6 +7809,7 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv4 = effects[4]
     lv4['vignette'] = VignetteEffect()
     lv4['grain'] = GrainEffect()
+    lv4['paper_print'] = PaperPrintEffect()
 
     return effects
 

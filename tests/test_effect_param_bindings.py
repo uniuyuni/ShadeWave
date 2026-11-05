@@ -956,6 +956,25 @@ class EffectParamBindingTest(unittest.TestCase):
                 },
             ),
             (
+                effects.PaperPrintEffect,
+                {
+                    "switch_paper_print": False,
+                    "paper_type": "Canvas",
+                    "paper_print_size": 45,
+                    "paper_light": 60,
+                    "paper_tone": 70,
+                    "paper_dust": 25,
+                },
+                {
+                    "switch_paper_print": True,
+                    "paper_type": "Kraft",
+                    "paper_print_size": 90,
+                    "paper_light": 10,
+                    "paper_tone": 30,
+                    "paper_dust": 5,
+                },
+            ),
+            (
                 effects.LensSimulatorEffect,
                 {
                     "switch_lens_simulator": False,

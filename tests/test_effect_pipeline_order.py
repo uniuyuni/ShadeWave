@@ -44,6 +44,11 @@ class EffectPipelineOrderTest(unittest.TestCase):
         self.assertGreater(lv2_keys.index("chiaroscuro"), lv2_keys.index("opf"))
         self.assertLess(lv2_keys.index("chiaroscuro"), lv2_keys.index("exposure"))
 
+    def test_paper_print_runs_last_in_the_final_stage(self):
+        effect_layers = effects.create_effects()
+
+        self.assertEqual(list(effect_layers[4].keys()), ["vignette", "grain", "paper_print"])
+
     def test_switch_targets_follow_pipeline_levels(self):
         targets = switch_reset_map.build_switch_reset_targets()
 
@@ -51,6 +56,7 @@ class EffectPipelineOrderTest(unittest.TestCase):
         self.assertEqual(targets["switch_orton_effect"], (2, "orton", None))
         self.assertEqual(targets["switch_color_harmony"], (2, "color_harmony", None))
         self.assertEqual(targets["switch_chiaroscuro"], (2, "chiaroscuro", None))
+        self.assertEqual(targets["switch_paper_print"], (4, "paper_print", None))
 
 
 if __name__ == "__main__":

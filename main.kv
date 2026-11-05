@@ -3493,6 +3493,73 @@
                                 VSeparator:
 
                                 HeadLabel:
+                                    id: switch_paper_print
+                                    text: ' Paper Print'
+                                    on_press: root.begin_history_effect_ctrl(4, 'paper_print')
+                                    on_active: root.apply_effects_lv(4, 'paper_print')
+                                    on_release: root.end_history_effect_ctrl(4, 'paper_print')
+
+                                ParamBoxLayout:
+                                    ParamLabel:
+                                        text: "Paper"
+                                    VSpacer:
+                                        size_hint_x: 0.1
+                                    ParamSpinner:
+                                        id: spinner_paper_type
+                                        values: [ 'Off', 'Glossy', 'Luster', 'Matte', 'Cotton Rag', 'Watercolor', 'Canvas', 'Cream', 'Kraft', 'Black' ]
+                                        text: 'Off'
+                                        on_value:
+                                            root.begin_history_effect_ctrl(4, 'paper_print')
+                                            root.apply_effects_lv(4, 'paper_print')
+                                            root.end_history_effect_ctrl(4, 'paper_print')
+
+                                ParamSlider:
+                                    id: slider_paper_print_size
+                                    text: "Print Size"
+                                    min: 10
+                                    max: 120
+                                    value: 30
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(4, 'paper_print')
+                                    on_before_edit: root.begin_history_effect_ctrl(4, 'paper_print')
+                                    on_after_edit: root.end_history_effect_ctrl(4, 'paper_print')
+
+                                ParamSlider:
+                                    id: slider_paper_light
+                                    text: "Light"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(4, 'paper_print')
+                                    on_before_edit: root.begin_history_effect_ctrl(4, 'paper_print')
+                                    on_after_edit: root.end_history_effect_ctrl(4, 'paper_print')
+
+                                ParamSlider:
+                                    id: slider_paper_tone
+                                    text: "Paper Tone"
+                                    min: 0
+                                    max: 100
+                                    value: 100
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(4, 'paper_print')
+                                    on_before_edit: root.begin_history_effect_ctrl(4, 'paper_print')
+                                    on_after_edit: root.end_history_effect_ctrl(4, 'paper_print')
+
+                                ParamSlider:
+                                    id: slider_paper_dust
+                                    text: "Dust"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(4, 'paper_print')
+                                    on_before_edit: root.begin_history_effect_ctrl(4, 'paper_print')
+                                    on_after_edit: root.end_history_effect_ctrl(4, 'paper_print')
+
+                                VSeparator:
+
+                                HeadLabel:
                                     id: switch_cross_filter
                                     text: ' Cross Filter'
                                     on_press: root.begin_history_effect_ctrl(0, 'cross_filter')

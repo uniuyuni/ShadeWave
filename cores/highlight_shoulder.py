@@ -248,3 +248,66 @@ def apply_highlight_shoulder_from_config(img, colourspace='ProPhoto RGB', scene_
     except Exception:
         logging.warning("highlight shoulder failed; output without it", exc_info=True)
         return img
+
+
+def shoulder_params_from_config():
+    """config の肩の設定 (無ければ既定値) から shoulder_params を返す。順方向と同じ読み方。"""
+    return shoulder_params(
+        _config_value('highlight_shoulder_knee_ev', DEFAULT_KNEE_EV),
+        _config_value('highlight_shoulder_white_ev', DEFAULT_WHITE_EV),
+        _config_value('highlight_shoulder_shape', DEFAULT_SHAPE),
+    )
+
+
+def shoulder_active(scene_referred):
+    """出力段で肩が掛かるか (シーン基準のソースで、設定が有効)。"""
+    return bool(scene_referred) and highlight_shoulder_enabled()
+
+
+@lock_numba
+@njit(parallel=True, fastmath=_FASTMATH, cache=True)
+def _inverse_shoulder_kernel(flat, out, cr, cg, cb, k, a, p, yw):
+    # shoulder_inverse と同じ閉形式を画素ごとに解く。Y <= k (NaN を含む) はゲイン 1。
+    ap = a ** (-p)
+    y_cap = 1.0 - 1.0e-6
+    for i in prange(flat.shape[0]):
+        r = flat[i, 0]
+        g = flat[i, 1]
+        b = flat[i, 2]
+        y = cr * r + cg * g + cb * b
+        gain = 1.0
+        if y > k:
+            s = y if y < y_cap else y_cap
+            inner = (s - k) ** (-p) - ap
+            if inner < 1.0e-300:
+                inner = 1.0e-300
+            yx = k + inner ** (-1.0 / p)
+            if yx > yw:
+                yx = yw
+            gain = yx / y
+        out[i, 0] = r * gain
+        out[i, 1] = g * gain
+        out[i, 2] = b * gain
+
+
+def apply_inverse_highlight_shoulder_from_config(img, colourspace='ProPhoto RGB', scene_referred=False):
+    """肩を通すとちょうど img になる線形光 (肩の逆関数のスカラーゲインを掛けた新しい配列) を返す。
+
+    判定は apply_highlight_shoulder_from_config と同じ (肩が無効・表示基準・輝度係数の無い色空間は img そのもの)。
+    img の輝度は 1 未満 (紙の反射率) を想定し、1 - 1e-6 を超える分は 1 - 1e-6 の逆像で止める。
+    """
+    if not shoulder_active(scene_referred):
+        return img
+    luma = _LUMA_BY_SPACE.get(colourspace)
+    if luma is None:
+        return img
+    img = np.asarray(img)
+    if img.dtype != np.float32 or not img.flags['C_CONTIGUOUS']:
+        img = np.ascontiguousarray(img, dtype=np.float32)
+    if img.ndim != 3 or img.shape[2] != 3 or img.size == 0:
+        return img.copy()
+    k, a, p, yw, _slope = shoulder_params_from_config()
+    out = np.empty_like(img)
+    _inverse_shoulder_kernel(img.reshape(-1, 3), out.reshape(-1, 3),
+                             float(luma[0]), float(luma[1]), float(luma[2]), k, a, p, yw)
+    return out

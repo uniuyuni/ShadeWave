@@ -70,6 +70,7 @@ _SWITCH_LABELS = {
     "switch_grain": "Grain",
     "switch_painterly": "Painterly",
     "switch_chiaroscuro": "Chiaroscuro",
+    "switch_paper_print": "Paper Print",
     "switch_cross_filter": "Cross filter",
 }
 
@@ -161,6 +162,7 @@ _SWITCH_SELECTION_SECTIONS = (
             "switch_grain",
             "switch_painterly",
             "switch_chiaroscuro",
+            "switch_paper_print",
             "switch_cross_filter",
         ),
     ),
