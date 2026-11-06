@@ -7445,7 +7445,7 @@ class GrainEffect(Effect):
                 self.hash = param_hash
 
                 size_px = 0.60 + 6.40 * ((float(gs) / 100.0) ** 1.4)
-                size_px *= max(0.35, float(efconfig.resolution_scale))
+                size_px *= max(1.0e-3, float(efconfig.resolution_scale))
                 self.diff = film_grain.apply_film_grain(
                     rgb,
                     amount=amount,
