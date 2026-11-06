@@ -44,6 +44,15 @@ class EffectPipelineOrderTest(unittest.TestCase):
         self.assertGreater(lv2_keys.index("chiaroscuro"), lv2_keys.index("opf"))
         self.assertLess(lv2_keys.index("chiaroscuro"), lv2_keys.index("exposure"))
 
+    def test_watercolor_follows_painterly_at_the_end_of_lv2(self):
+        effect_layers = effects.create_effects()
+        lv2_keys = list(effect_layers[2].keys())
+
+        self.assertNotIn("watercolor", effect_layers[1])
+        self.assertLess(lv2_keys.index("painterly"), lv2_keys.index("watercolor"))
+        self.assertLess(lv2_keys.index("watercolor"), lv2_keys.index("lens_ghost"))
+        self.assertEqual(lv2_keys[-3:], ["painterly", "watercolor", "lens_ghost"])
+
     def test_paper_print_runs_last_in_the_final_stage(self):
         effect_layers = effects.create_effects()
 
@@ -57,6 +66,7 @@ class EffectPipelineOrderTest(unittest.TestCase):
         self.assertEqual(targets["switch_color_harmony"], (2, "color_harmony", None))
         self.assertEqual(targets["switch_chiaroscuro"], (2, "chiaroscuro", None))
         self.assertEqual(targets["switch_paper_print"], (4, "paper_print", None))
+        self.assertEqual(targets["switch_watercolor"], (2, "watercolor", None))
 
 
 if __name__ == "__main__":

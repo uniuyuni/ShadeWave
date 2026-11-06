@@ -49,6 +49,7 @@ BASE_SWITCH_TARGETS = {
     "switch_solid_color": (2, "solid_color", None),
     "switch_color_harmony": (2, "color_harmony", None),
     "switch_painterly": (2, "painterly", None),
+    "switch_watercolor": (2, "watercolor", None),
     "switch_chiaroscuro": (2, "chiaroscuro", None),
     "switch_paper_print": (4, "paper_print", None),
     "switch_global": (2, "color_separation", None),

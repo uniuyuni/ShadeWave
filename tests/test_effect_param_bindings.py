@@ -975,6 +975,21 @@ class EffectParamBindingTest(unittest.TestCase):
                 },
             ),
             (
+                effects.WatercolorEffect,
+                {
+                    "switch_watercolor": False,
+                    "watercolor_amount": 35,
+                    "watercolor_shapes": 20,
+                    "watercolor_detail": 90,
+                },
+                {
+                    "switch_watercolor": True,
+                    "watercolor_amount": 80,
+                    "watercolor_shapes": 75,
+                    "watercolor_detail": 10,
+                },
+            ),
+            (
                 effects.LensSimulatorEffect,
                 {
                     "switch_lens_simulator": False,

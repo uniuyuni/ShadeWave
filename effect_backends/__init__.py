@@ -13,6 +13,7 @@ __all__ = [
     "cross_filter_adapter",
     "dehaze_adapter",
     "painterly_adapter",
+    "watercolor_adapter",
     "image_transform_adapter",
     "local_contrast_adapter",
     "colour_functions_adapter",

@@ -20,6 +20,7 @@ import cores.color_harmony as color_harmony
 import cores.chiaroscuro as chiaroscuro
 import cores.painterly as painterly
 import cores.paper_print as paper_print
+import cores.watercolor as watercolor
 import cores.highlight_shoulder as highlight_shoulder
 import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
@@ -3979,6 +3980,96 @@ class PainterlyEffect(Effect):
 
         return self.diff
 
+class WatercolorEffect(Effect):
+    """写真を色の面に分けて平らに塗り、手で塗った水彩の絵に見せる (painted look の水彩画調、お手本は Homer『The Blue Boat』)。
+
+    ぼかさずに情報を捨てる: 色の面 (Shapes)・揺れる縁・縁に溜まる顔料・紙の粒・2 層の重ね塗り・手描きの線を作り、
+    小筆の描き足し (Detail) を重ねる。Amount で元の画と混ぜる (0 なら何もしない)。水面 (横の筆跡) は入れない。
+    出力段の肩を通した表示値で処理し、肩の逆関数で戻す (紙の白が肩の白になる)。ノイズは元画像の座標に固定なので、
+    ズーム・切り出し・書き出しでも同じ位置に同じ模様が載る。深度があれば、遠景の面の塗り分けと空の扱いに使う (peek のみ)。
+    重い処理 (面の形・線と細部を描いてよい領域) はクロップ全体から一度だけ求めて使い回す (cores/watercolor.py の S0〜S3)。
+    """
+    param_bindings = (
+        SwitchBinding('switch_watercolor', True, "switch_watercolor"),
+        SliderBinding('watercolor_amount', 0, "slider_watercolor_amount"),
+        SliderBinding('watercolor_shapes', 50, "slider_watercolor_shapes"),
+        SliderBinding('watercolor_detail', 67, "slider_watercolor_detail"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # 面の形などの推定に影響する上流エフェクト(create_effects() が登録する)。
+        self.upstream_effects = []
+        # S0 は推定なので reeffect() では捨てない(ズーム中は前回の全体表示のものを使い続ける)
+        self._stable_estimate = _StableImageEstimate()
+        self._stable_ref = None
+        # S1 (表示段) と S2 の結果 (直近 1 組)。書き出しでは使わない
+        self._view_key = None
+        self._view = None
+        self._p_key = None
+        self._p = None
+
+    def make_diff(self, rgb, param, efconfig):
+        switch = self._get_param(param, 'switch_watercolor')
+        amount = float(self._get_param(param, 'watercolor_amount'))
+        shapes = float(self._get_param(param, 'watercolor_shapes'))
+        detail = float(self._get_param(param, 'watercolor_detail'))
+        if switch == False or amount <= 0:
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        rgb = core.type_convert(rgb, np.ndarray)
+        h, w = rgb.shape[0], rgb.shape[1]
+        export = efconfig.mode == EffectMode.EXPORT
+        depth = ChiaroscuroEffect._peek_depth(efconfig)
+        coords, _, _ = _current_image_coords(param, efconfig, w, h)
+        scene_referred = bool(getattr(efconfig, 'scene_referred', False))
+        # 肩の設定が変わると、肩を通した値 d も肩の逆変換も変わる
+        shoulder_key = (highlight_shoulder.highlight_shoulder_enabled(), highlight_shoulder.shoulder_params_from_config())
+        grid = watercolor.grid_from_coords(h, w, coords)
+        fingerprint = painterly._fingerprint(rgb)     # upstream の hash が付かない呼び出しでも別の画を使い回さないための保険
+        d_cache = []
+
+        def display_value():
+            if not d_cache:
+                d_cache.append(watercolor._display_value(rgb, scene_referred))
+            return d_cache[0]
+
+        # S0: 面の形と描いてよい領域。キーは上流 + Shapes + 深度の有無 (+ 肩の設定・画の大きさ)
+        key0 = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), round(shapes, 3),
+                     depth is not None, scene_referred, shoulder_key, export, fingerprint))
+        stable = self._stable_estimate.resolve(
+            key0, _is_stable_frame(efconfig),
+            lambda: watercolor.build_stable(display_value(), grid, shapes, depth),
+            source=_estimate_source_key(efconfig))
+        self._stable_ref = stable
+
+        upstream = getattr(efconfig, 'upstream_hash', None)
+        coords_key = tuple(round(v, 4) for v in coords)
+        view_key = hash((id(stable), upstream, fingerprint, coords_key, (h, w), scene_referred, shoulder_key))
+        param_hash = hash((view_key, round(detail, 3), round(amount, 3), export))
+        if export or self.hash != param_hash:
+            self.hash = param_hash
+            # S1: 表示 (ズーム・移動) か上流が変わったとき。S2: Detail が変わったとき。S3: Amount が変わったとき
+            if export or self._view_key != view_key:
+                view = watercolor.make_view(stable, display_value(), grid)
+                if not export:
+                    self._view_key, self._view = view_key, view
+                    self._p_key, self._p = None, None
+            else:
+                view = self._view
+            p_key = (view_key, round(detail, 3))
+            if export or self._p_key != p_key:
+                p = watercolor.compose(view, watercolor.detail_amount(detail))
+                if not export:
+                    self._p_key, self._p = p_key, p
+            else:
+                p = self._p
+            self.diff = watercolor.mix(p, rgb, amount, scene_referred)
+
+        return self.diff
+
 class AiryGlowEffect(Effect):
     """ハイライトだけを抽出してぼかし、スクリーンで戻す澄んだブルーム。
 
@@ -7800,6 +7891,10 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     # 主役の深度は上流(lv1 と、painterly より前に登録された lv2)の変化を推定キャッシュのキーに反映させるため、参照を渡す。
     lv2['painterly'] = PainterlyEffect()
     lv2['painterly'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'painterly']
+    # 水彩画調も Painterly と同じ理由で lv2 の最後に置く (範囲をマスクで限れる)。Painterly と同時に使う想定はしない
+    # (両方有効なら Painterly の後に水彩が掛かる)。面の形の推定に影響する上流は Painterly と同じ。
+    lv2['watercolor'] = WatercolorEffect()
+    lv2['watercolor'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'watercolor']
     lv2['lens_ghost'] = _lens_ghost  # 同一インスタンスを lv2 の最後にも登録(実行レベルは設定で選択)
 
     lv3 = effects[3]
