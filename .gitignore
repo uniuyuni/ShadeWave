@@ -45,3 +45,6 @@ edge_refine_debug/
 /build/
 /dist/
 *.spec
+
+# ローカル専用のテストデータ (自分の写真を参照する。人物写真のフォルダ名を含むので公開しない)
+tests/fixtures/local/
