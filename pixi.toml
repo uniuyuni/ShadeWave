@@ -22,6 +22,10 @@ install-radiance-codec = { cmd = "python -m pip --disable-pip-version-check inst
 setup-libraw-enhanced = { cmd = "bash -c 'set -euo pipefail; bash scripts/build_libraw_from_external.sh && CC=/usr/bin/clang CXX=/usr/bin/clang++ python -m pip --disable-pip-version-check install -e external/libraw_enhanced --no-build-isolation --force-reinstall --no-deps --no-cache-dir'" }
 # RAW デコーダー出力の基準を作る (--write) / 照合する (--check)。設計書 docs/decode-pv2-design.md §5.1
 decode-baseline = { cmd = "python scripts/decode_baseline.py" }
+# 同じ RAW を PV1 / PV2 で最後まで描画して差を調べる。設計書 §5.2
+compare-decode-process = { cmd = "python scripts/compare_decode_process.py" }
+# 倍率色収差の新しい推定 (LCA2) の参照実装を実写のテストセットで評価する。設計書 docs/chroma-correction-v2-design.md §7 段階 a
+lca2-evaluate = { cmd = "python scripts/lca2_evaluate.py" }
 test-hls-color-adjust = { cmd = "python tests/test_hls_color_adjust.py" }
 check-exr-export-env = { cmd = "python scripts/check_exr_export_env.py" }
 build-denoise-native = """

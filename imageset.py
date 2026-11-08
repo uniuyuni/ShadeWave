@@ -24,6 +24,7 @@ import params
 from cores.dcp_profile import DCPReader, DCPProcessor
 import cores.bit_depth_expansion as bit_depth_expansion
 import cores.core as core
+from cores import decode_profile
 import cores.icc_profile as icc_profile
 from effect_backends import colour_functions_adapter as colour_functions
 import cores.color as color
@@ -367,23 +368,9 @@ class ImageSet:
                 logging.info("LibRaw internal processing with defringe=True.")
 
             # デモザイク、AI demosaicするときは preprocessだけ
-            img_array = raw.postprocess(output_color=lre.ColorSpace.ProPhotoRGB,
-                                        demosaic_algorithm=lre.DemosaicAlgorithm.AMaZE,
-                                        output_bps=32,
-                                        #no_auto_scale=False,
-                                        use_camera_wb=True,
-                                        #user_wb = [1.0, 1.0, 1.0, 0.0],
-                                        gamma=(1.0, 1.0),
-                                        half_size=False,
-                                        #user_black=0,
-                                        #no_auto_bright=True,
-                                        highlight_mode=5,
-                                        defringe=True,
-                                        defringe_green=True,
-                                        lateral_ca_correction=True,
-                                        axial_ca_correction=True,
-                                        use_gpu_acceleration=True,
-                                        preprocess=ai_demosaic)
+            profile = decode_profile.profile_from_config()
+            logging.info(f"decode process: {profile.id}")
+            img_array = decode_profile.decode(raw, profile, preprocess=ai_demosaic)
             print(f"[DEBUG] postprocess min={img_array.min()} max={img_array.max()}")
             
             if ai_demosaic:
@@ -415,22 +402,31 @@ class ImageSet:
                 # ハイライト復元
                 thr = raw.get_threshold()          # maximum / data_maximum の値を取得
                 img_array = raw.recover_highlights(img_array)           # threshold=-1 で自動
-                #img_array = raw.tone_mapping(img_array)                 # after_scale=1.0
-                img_array = raw.enhance_micro_contrast(img_array, threshold=thr, strength=8.0, target_contrast=0.06)
 
-                # 1. LibRaw のマトリクス(D65)から D50 へのブラッドフォード逆変換行列                
-                # D65の影響を打ち消して元の E光源(1,1,1) 状態に戻す
-                cmat_e = np.dot(color.M_D65_to_D50, raw.color_matrix[:3, :3])
-                
-                # 2. D50のホワイトポイント比率を各行に掛けて、D50基準の順行列にする
-                D50_wp = np.array([0.96422, 1.00000, 0.82521])
-                forward_matrix = cmat_e * (D50_wp / cmat_e.sum(axis=1))[:, np.newaxis]
-                
-                # 3. 変換した D50 ForwardMatrix を適用する
-                img_array = np.dot(img_array, forward_matrix.T)
+                if profile.highlight_stage:
+                    # PV2: 通常経路と同じ後段。AI 経路にはマスクが無いので閾値判定。
+                    # 軸上色収差・デフリンジは掛けない (PV1 の AI 経路も掛けていない)。
+                    img_array = decode_profile.apply_highlight_stage(raw, img_array, None)
+                else:
+                    #img_array = raw.tone_mapping(img_array)                 # after_scale=1.0
+                    img_array = raw.enhance_micro_contrast(img_array, threshold=thr, strength=8.0, target_contrast=0.06)
 
-                # 色空間変換
-                img_array = colour_functions.XYZ_to_RGB(img_array, colourspace='ProPhoto RGB', chromatic_adaptation_transform=config.get_config('cat')).astype(np.float32)
+                if profile.profile_stage:
+                    img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto)
+                else:
+                    # 1. LibRaw のマトリクス(D65)から D50 へのブラッドフォード逆変換行列
+                    # D65の影響を打ち消して元の E光源(1,1,1) 状態に戻す
+                    cmat_e = np.dot(color.M_D65_to_D50, raw.color_matrix[:3, :3])
+
+                    # 2. D50のホワイトポイント比率を各行に掛けて、D50基準の順行列にする
+                    D50_wp = np.array([0.96422, 1.00000, 0.82521])
+                    forward_matrix = cmat_e * (D50_wp / cmat_e.sum(axis=1))[:, np.newaxis]
+
+                    # 3. 変換した D50 ForwardMatrix を適用する
+                    img_array = np.dot(img_array, forward_matrix.T)
+
+                    # 色空間変換
+                    img_array = colour_functions.XYZ_to_RGB(img_array, colourspace='ProPhoto RGB', chromatic_adaptation_transform=config.get_config('cat')).astype(np.float32)
 
             # クロップとexifデータの回転
             top, left, width, height = self._delete_exif_orientation(exif_data)

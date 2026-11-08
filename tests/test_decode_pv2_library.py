@@ -2,8 +2,8 @@
 
 段階1で libraw_enhanced に足した次の機能が、PV2 の前提どおりに働くことを確かめる。
 
-- 倍率色収差の推定元の指定 (ca_estimate_source) と、付帯情報 (ハイライトのマスク・
-  位置ずれの場)・カメラ→ProPhoto 行列の取得
+- 倍率色収差の補正場が、ハイライト方式 3 (PV2) でも 5 (PV1) でも同じになること (同じ信号から推定する)、
+  付帯情報 (ハイライトのマスク・位置ずれの場)・カメラ→ProPhoto 行列の取得
 - マスク付きマイクロコントラスト
 
 どれも「こうなっていれば OK」という結果で判定する。基準データ (tests/fixtures/local/decode_baseline.json)
@@ -93,29 +93,30 @@ class DecodePv2LibraryTest(unittest.TestCase):
         return self._cache[key]
 
     def _pv2(self, name):
-        """PV1 と同じ引数で、ハイライト再構築まで・位置ずれは PV1 と同じ推定元。"""
+        """PV1 と同じ引数で、ハイライト再構築まで。"""
         key = ("pv2", name)
         if key not in self._cache:
-            self._cache[key] = self._decode(
-                name, highlight_mode=3,
-                ca_estimate_source=self.lre.CaEstimateSource.Pv1Tonemapped)
+            self._cache[key] = self._decode(name, highlight_mode=3)
         return self._cache[key]
 
     # ---- テスト -----------------------------------------------------------
-    def test_推定元を指定しても_PV1_は変わらない(self):
-        """highlight_mode=5 では推定用の画像とパイプライン上の画像が同じ。
-        指定しても出力は基準の pv1 とビット単位で一致する。"""
+    def test_倍率色収差を切った出力は基準とビット単位で一致する(self):
+        """倍率色収差の推定を入れ替えても、それ以外の処理は変わらない。補正を切った2つの変種が基準と一致する。"""
         import hashlib
         for name in _TARGETS:
-            with self.subTest(image=name):
-                img, _ = self._decode(
-                    name, ca_estimate_source=self.lre.CaEstimateSource.Pv1Tonemapped)
-                sha = hashlib.sha256(img.tobytes()).hexdigest()
-                expected = self.entries[name]["variants"]["pv1"]["sha256"]
-                self.assertEqual(sha, expected)
+            for variant in ("pv1_no_lateral", "rebuild_raw_no_lateral"):
+                recorded = self.entries[name]["variants"].get(variant)
+                if recorded is None:
+                    continue    # 古い基準にはまだ無い
+                with self.subTest(image=name, variant=variant):
+                    with H.suppress_native_output():
+                        with self.lre.imread(str(self._path(name))) as raw:
+                            img = np.ascontiguousarray(raw.postprocess(**self._kwargs(variant)))
+                    self.assertEqual(hashlib.sha256(img.tobytes()).hexdigest(), recorded["sha256"])
 
     def test_PV2_の位置ずれは_PV1_と同じ(self):
-        """推定元を Pv1Tonemapped にすれば、highlight_mode=3 でも PV1 と同じ位置ずれの場になる。"""
+        """PV1 (highlight_mode=5) も PV2 (highlight_mode=3) も、ハイライトのトーンマップの前の同じ信号から推定するので、
+        位置ずれの場 (状態と診断値を含む) がビット単位で同じになる。"""
         for name in _TARGETS:
             with self.subTest(image=name):
                 _, ex1 = self._pv1(name)
@@ -125,6 +126,7 @@ class DecodePv2LibraryTest(unittest.TestCase):
                 self.assertIsNotNone(f2)
                 self.assertEqual((f1["map_w"], f1["map_h"]), (f2["map_w"], f2["map_h"]))
                 self.assertEqual(f1["clamp_shift"], f2["clamp_shift"])
+                self.assertEqual(f1["status"], f2["status"])
                 for key in ("dx_r", "dy_r", "dx_b", "dy_b"):
                     self.assertTrue(np.array_equal(f1[key], f2[key]),
                                     f"{key} が PV1 と一致しない "
@@ -170,6 +172,30 @@ class DecodePv2LibraryTest(unittest.TestCase):
                     self.fail(f"一致しない: 最大差 {diff.max():.6g}, "
                               f"異なる画素 {int((diff.max(axis=-1) > 0).sum())} / {c.shape[0] * c.shape[1]}")
 
+    def test_単体の軸上色収差とデフリンジがデコード中の処理とビット単位で一致する(self):
+        """軸上色収差・デフリンジを切ってデコードした結果に、単体 API (ca_axial_cleanup → defringe) を
+        デコード中と同じ値で掛けた結果が、両方を入れてデコードした結果と完全に一致する。
+        (PV2 は ShadeWave 側でこの2つを掛ける。PV1 と同じ結果になる前提)"""
+        base = dict(highlight_mode=5, output_color=self.lre.ColorSpace.Raw,
+                    lateral_ca_correction=True)
+        for name in _TARGETS:
+            with self.subTest(image=name):
+                with H.suppress_native_output():
+                    with self.lre.imread(str(self._path(name))) as raw:
+                        off = np.ascontiguousarray(raw.postprocess(**self._kwargs(
+                            axial_ca_correction=False, defringe=False, defringe_green=False,
+                            **base)))
+                        step = raw.ca_axial_cleanup(off, radius=6, epsilon=1e-4, strength=0.3)
+                        ours = raw.defringe(step, radius=10.0, strength=10.0, defringe_green=True,
+                                            edge_threshold=0.1, chroma_threshold=0.15,
+                                            green_strength=0.3)
+                    on, _ = self._decode(name, axial_ca_correction=True, defringe=True,
+                                         defringe_green=True, **base)
+                if not np.array_equal(ours, on):
+                    diff = np.abs(ours.astype(np.float64) - on.astype(np.float64))
+                    self.fail(f"一致しない: 最大差 {diff.max():.6g}, "
+                              f"異なる画素 {int((diff.max(axis=-1) > 0).sum())} / {on.shape[0] * on.shape[1]}")
+
     def test_行列は_ProPhoto_出力と一致する(self):
         """color_matrix_prophoto を Raw 出力に掛けた結果が、ProPhoto 出力と相対 1e-5 以内で一致する。"""
         for name in _TARGETS:
@@ -184,17 +210,6 @@ class DecodePv2LibraryTest(unittest.TestCase):
                 err = np.abs(est - prophoto) / np.maximum(np.abs(prophoto), 1e-3)
                 self.assertLessEqual(float(err.max()), 1e-5,
                                      f"相対誤差の最大 {float(err.max()):.3g}")
-
-    def test_推定元の指定ミスは止める(self):
-        """推定用コピーは再構築の後でしか作れない。highlight_mode が 3 未満なら ValueError。"""
-        name = _SKY_CLIP
-        with H.suppress_native_output():
-            with self.lre.imread(str(self._path(name))) as raw:
-                kwargs = self._kwargs(
-                    highlight_mode=2, lateral_ca_correction=True,
-                    ca_estimate_source=self.lre.CaEstimateSource.Pv1Tonemapped)
-                with self.assertRaises(ValueError):
-                    raw.postprocess(**kwargs)
 
 
 if __name__ == "__main__":

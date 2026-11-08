@@ -466,6 +466,9 @@ def _raw_signature_main(out_json: str, files: list[str]) -> int:
     """隠し内部モード。imageset.py と同じ postprocess を行い、結果の署名を JSON/.npy に保存する。"""
     import numpy as np
     import libraw_enhanced as lre
+    # scripts/ から直接実行されるので、リポジトリのルートを import できるようにする
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from cores import decode_profile
 
     out = Path(out_json)
     records = []
@@ -481,21 +484,8 @@ def _raw_signature_main(out_json: str, files: list[str]) -> int:
             raw_image = np.ascontiguousarray(raw.raw_image)
             raw_sha = hashlib.sha256(raw_image.tobytes()).hexdigest()
             del raw_image
-            img = raw.postprocess(
-                output_color=lre.ColorSpace.ProPhotoRGB,
-                demosaic_algorithm=lre.DemosaicAlgorithm.AMaZE,
-                output_bps=32,
-                use_camera_wb=True,
-                gamma=(1.0, 1.0),
-                half_size=False,
-                highlight_mode=5,
-                defringe=True,
-                defringe_green=True,
-                lateral_ca_correction=True,
-                axial_ca_correction=True,
-                use_gpu_acceleration=True,
-                preprocess=False,
-            )
+            img = raw.postprocess(**decode_profile.postprocess_kwargs(
+                decode_profile.get_profile(decode_profile.PV1), lre))
             img = np.ascontiguousarray(img)
             sub = np.ascontiguousarray(img[::4, ::4], dtype=np.float32)
             flat = sub.reshape(-1, sub.shape[-1]) if sub.ndim == 3 else sub.reshape(-1, 1)
