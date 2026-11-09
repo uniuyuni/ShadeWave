@@ -174,8 +174,11 @@ class DecodePv2LibraryTest(unittest.TestCase):
 
     def test_単体の軸上色収差とデフリンジがデコード中の処理とビット単位で一致する(self):
         """軸上色収差・デフリンジを切ってデコードした結果に、単体 API (ca_axial_cleanup → defringe) を
-        デコード中と同じ値で掛けた結果が、両方を入れてデコードした結果と完全に一致する。
-        (PV2 は ShadeWave 側でこの2つを掛ける。PV1 と同じ結果になる前提)"""
+        デコード中と同じ値・同じ固定の基準 (デコーダーが使った reference_level = raw.chroma_reference_level、
+        輪郭の基準 = ShadeWave の DefringeStage.edge_reference) で掛けた結果が、両方を入れてデコードした結果と
+        完全に一致する。(PV2 は ShadeWave 側でこの2つを掛ける。PV1 と同じ結果になる前提。輪郭の定数が
+        C++ と Python で同じことの確認も兼ねる)"""
+        from cores import decode_profile as D
         base = dict(highlight_mode=5, output_color=self.lre.ColorSpace.Raw,
                     lateral_ca_correction=True)
         for name in _TARGETS:
@@ -185,12 +188,18 @@ class DecodePv2LibraryTest(unittest.TestCase):
                         off = np.ascontiguousarray(raw.postprocess(**self._kwargs(
                             axial_ca_correction=False, defringe=False, defringe_green=False,
                             **base)))
-                        step = raw.ca_axial_cleanup(off, radius=6, epsilon=1e-4, strength=0.3)
+                        self.assertIsNone(raw.chroma_reference_level)
+                    with self.lre.imread(str(self._path(name))) as raw:
+                        on = np.ascontiguousarray(raw.postprocess(**self._kwargs(
+                            axial_ca_correction=True, defringe=True, defringe_green=True, **base)))
+                        level = raw.chroma_reference_level
+                        self.assertGreater(level, 0.0)
+                        step = raw.ca_axial_cleanup(off, radius=6, epsilon=1e-4, strength=0.3,
+                                                    reference_level=level)
                         ours = raw.defringe(step, radius=10.0, strength=10.0, defringe_green=True,
                                             edge_threshold=0.1, chroma_threshold=0.15,
-                                            green_strength=0.3)
-                    on, _ = self._decode(name, axial_ca_correction=True, defringe=True,
-                                         defringe_green=True, **base)
+                                            green_strength=0.3, reference_level=level,
+                                            edge_reference=D.DEFRINGE_STAGE.edge_reference)
                 if not np.array_equal(ours, on):
                     diff = np.abs(ours.astype(np.float64) - on.astype(np.float64))
                     self.fail(f"一致しない: 最大差 {diff.max():.6g}, "

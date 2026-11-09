@@ -50,6 +50,8 @@ _VARIANT_OVERRIDES = {
     "preprocess": {"preprocess": True},
     # 倍率色収差の補正だけを切った変種。「倍率色収差の推定を入れ替えても、それ以外の処理は変わらない」ことの証明に使う
     "pv1_no_lateral": {"lateral_ca_correction": False},
+    # 軸上色収差・デフリンジだけを切った変種。「色収差の後処理の正規化を変えても、それ以外の処理は変わらない」ことの証明に使う
+    "pv1_no_chroma": {"axial_ca_correction": False, "defringe": False, "defringe_green": False},
     "rebuild_raw_no_lateral": {"highlight_mode": 3, "output_color": ("ColorSpace", "Raw"),
                                "lateral_ca_correction": False},
 }

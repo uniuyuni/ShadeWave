@@ -5,8 +5,9 @@
 - PV1: 今までのデコード。libraw_enhanced が ProPhoto 線形まで仕上げて返す (ハイライト方式5)。
 - PV2: libraw_enhanced は信号だけ (カメラ RGB・方式3・倍率色収差まで) を返し、ハイライト段、
   色収差の後処理 (軸上色収差・デフリンジ)、プロファイル段 (行列) を ShadeWave 側で掛ける。
-  色収差の後処理は、PV1 と同じ「ハイライト段の後」で掛ける (全体の最大値で正規化する処理なので、
-  順序が違うと中間調まで変わるため)。
+  色収差の後処理は、PV1 と同じ「ハイライト段の後」で掛ける。正規化の基準は PV1 も PV2 も同じ
+  固定値 (センサーの飽和値をハイライト段に通した値と、輪郭の定数。設計書
+  docs/chroma-correction-v2-design.md §3・§6) で、PV1 はデコーダーの中で、PV2 はここで渡す。
 
 処理の識別子 (PV1 / PV2) はそのまま「画像ごとの処理バージョン」として保存できる形にしてある
 (§7)。保存する仕組みを入れるときは、プロファイルの id を使うだけで済む。
@@ -64,7 +65,19 @@ class DefringeStage:
     strength: float = 10.0
     defringe_green: bool = True
     green_strength: float = 0.3
+    # 輪郭の固定基準 (PV2 はここから渡し、PV1 のデコーダーは同じ定数を内蔵している)。
+    # 輪郭は sqrt(G / reference_level) の Sobel の大きさ。値の出どころ:
+    # テストセット 18 枚で、PV1 と同じ入力 (ハイライト段 → 軸上色収差の後) に対して defringe が
+    # 実際に使った輪郭の最大値 (max_edge) を測り、その中央値を取った
+    # (docs/chroma-correction-v2-design.md §9.2)。
+    # PV1 のデコード中も同じ値を使う。libraw_enhanced の kDefringeEdgeReference (core/accelerator.h)
+    # と必ず同じ値に保つこと (片方だけ変えない)。
+    edge_reference: float = 2.169
 
+
+# apply_highlight_stage が掛ける処理 (詳細保持トーンマップ + マイクロコントラスト) に当たる
+# libraw_enhanced のハイライト方式
+_HIGHLIGHT_STAGE_MODE = 5
 
 AXIAL_CA_STAGE = AxialCaStage()
 DEFRINGE_STAGE = DefringeStage()
@@ -176,15 +189,40 @@ def apply_highlight_stage(raw, img_cam, mask):
     )
 
 
+def sensor_saturation_level_after_highlight_stage(raw):
+    """センサーの飽和値が、ハイライト段を通ると何になるか (G チャンネルの値)。
+
+    軸上色収差の除去とデフリンジの正規化の固定基準 (reference_level) に使う。画像の中身には
+    よらず、カメラ (と撮影条件) だけで決まる。
+
+    定義は libraw_enhanced が持つ (`raw.highlight_stage_saturation_level`)。デコーダーの内蔵版
+    (PV1 のデコード中に使う `raw.chroma_reference_level`) と同じ関数なので、PV1 と PV2 の基準は
+    同じ値になる。ここで掛けるハイライト段 (apply_highlight_stage) は、方式 5 の詳細段と同じ処理
+    なので、方式 5 を指定する。
+
+    中身: デコーダーは信号を `maximum` で割って出すので、センサーの公称の飽和は 1.0。LibRaw が画像
+    から見つけた実際の飽和 (data_maximum) が maximum より大きい (threshold = maximum / data_maximum
+    < 1) ときは、飽和した画素がその分だけ 1 を超えた 1 / threshold に載る (実測では G の飽和の平らな
+    部分がこの値の 0.85〜0.96 倍の所にあるので、おおよその値)。threshold >= 1 の画像は飽和した
+    画素が無く、1 / threshold はその画像の最大値 (画像の中身) にすぎないので使わず、公称の 1.0 に
+    する。その値の一様な灰色のパッチにハイライト段を掛けた中央の値を返す。一様なパッチなので、
+    詳細保持トーンマップもマイクロコントラストも画像の中身に左右されない。raw.postprocess の後に
+    呼ぶこと (その前は threshold が 1.0 になる)。
+    """
+    return float(raw.highlight_stage_saturation_level(_HIGHLIGHT_STAGE_MODE))
+
+
 def apply_chroma_stages(raw, img_cam):
     """カメラ RGB 上の色収差の後処理。軸上色収差の除去 → デフリンジ。
 
-    PV1 がデコード中に掛けるのと同じ順序・同じ値・同じ実装 (単体 API はデコード中と
-    ビット単位で一致することをテストで確かめている)。
+    PV1 がデコード中に掛けるのと同じ順序・同じ値・同じ実装・同じ固定の基準 (画面の中の1画素や、
+    画面が暗いことに左右されないように。設計書 docs/chroma-correction-v2-design.md §3)。
     """
     a = AXIAL_CA_STAGE
     d = DEFRINGE_STAGE
-    img = raw.ca_axial_cleanup(img_cam, radius=a.radius, epsilon=a.epsilon, strength=a.strength)
+    reference_level = sensor_saturation_level_after_highlight_stage(raw)
+    img = raw.ca_axial_cleanup(img_cam, radius=a.radius, epsilon=a.epsilon, strength=a.strength,
+                               reference_level=reference_level)
     return raw.defringe(
         img,
         radius=d.radius,
@@ -193,6 +231,8 @@ def apply_chroma_stages(raw, img_cam):
         edge_threshold=d.edge_threshold,
         chroma_threshold=d.chroma_threshold,
         green_strength=d.green_strength,
+        reference_level=reference_level,
+        edge_reference=d.edge_reference,
     )
 
 
