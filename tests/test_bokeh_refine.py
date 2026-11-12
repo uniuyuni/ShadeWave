@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -140,13 +141,6 @@ def dark_bg(shape, level=0.004, jitter=0.0, seed=99):
     return bg
 
 
-def gradient_bg(shape):
-    H, W = shape[:2]
-    xx = np.linspace(0, 1, W, dtype=np.float32)[None, :, None]
-    yy = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
-    return ((0.01 + 0.03 * xx + 0.02 * yy) * np.ones((H, W, 3), np.float32)).astype(np.float32)
-
-
 def render_scene(shape, discs, tex, bg, noise=0.0, noise_seed=0, with_texture=True, with_mottle=True):
     img = bg.astype(np.float32).copy()
     parts = []
@@ -188,82 +182,6 @@ def build_scene(seed, shape=(1500, 2000), n=20, rmin=12, rmax=80, signs=None, no
     X, _ = render_scene(shape, discs, tex, bg, noise, 5)
     GT, parts = render_scene(shape, discs, tex, bg, noise, 5, with_texture=False, with_mottle=False)
     return SimpleNamespace(X=X, GT=GT, discs=discs, parts=parts, tex=tex, bg=bg, shape=shape)
-
-
-def lens_area(r1, r2, d):
-    """2 円の重なり面積（テスト自身の実装）。"""
-    if d >= r1 + r2:
-        return 0.0
-    if d <= abs(r1 - r2):
-        return math.pi * min(r1, r2) ** 2
-    a1 = math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1))
-    a2 = math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2))
-    return r1 * r1 * (a1 - math.sin(2 * a1) / 2) + r2 * r2 * (a2 - math.sin(2 * a2) / 2)
-
-
-def distance_for_overlap(r1, r2, frac):
-    """小さい円の面積に対する重なり面積の割合が frac になる中心間距離。"""
-    lo, hi = abs(r1 - r2) + 1e-6, r1 + r2
-    target = frac * math.pi * min(r1, r2) ** 2
-    for _ in range(60):
-        mid = 0.5 * (lo + hi)
-        if lens_area(r1, r2, mid) > target:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi)
-
-
-def cluster_discs(rng, shape, n_groups, rmin=20, rmax=40, sizes=(2, 3), overlap=(0.20, 0.50), margin=1.4, gap=1.3,
-                  a=(0.7, 1.3), sigma=(0.7, 1.4), rim=(1.0, 1.4)):
-    """重なった玉ボケの群れ（2-3 個、隣との重なりが小さい円の面積の 20-50%）をランダムな場所へ置く。
-    戻り値 (discs, group_ids)。群れどうしは離れている。"""
-    H, W = shape[:2]
-    discs, gids, spans = [], [], []
-    tries = 0
-    while len(spans) < n_groups and tries < 5000:
-        tries += 1
-        n = int(rng.choice(sizes))
-        r0 = float(rng.uniform(rmin, rmax))
-        members = [(0.0, 0.0, r0)]
-        ok = True
-        for k in range(1, n):
-            r = r0 * float(rng.uniform(0.85, 1.15))
-            for _try in range(50):
-                j = int(rng.integers(0, len(members)))
-                mx, my, mr = members[j]
-                d = distance_for_overlap(mr, r, float(rng.uniform(*overlap)))
-                ang = float(rng.uniform(0, 2 * math.pi))
-                cx, cy = mx + d * math.cos(ang), my + d * math.sin(ang)
-                # 他のメンバーとの重なりも 5-55% に収める（ほぼ完全に重なる配置を避ける）
-                fr = [lens_area(mr2, r, math.hypot(cx - mx2, cy - my2)) / (math.pi * min(mr2, r) ** 2)
-                      for (mx2, my2, mr2) in members]
-                if max(fr) <= 0.55:
-                    members.append((cx, cy, r))
-                    break
-            else:
-                ok = False
-                break
-        if not ok:
-            continue
-        xs = [m[0] for m in members]
-        ys = [m[1] for m in members]
-        ext = max(m[2] for m in members) * 1.5
-        bx0, bx1 = min(xs) - ext, max(xs) + ext
-        by0, by1 = min(ys) - ext, max(ys) + ext
-        ox = rng.uniform(-bx0 + 5, W - bx1 - 5)
-        oy = rng.uniform(-by0 + 5, H - by1 - 5)
-        if W - bx1 - 5 <= -bx0 + 5 or H - by1 - 5 <= -by0 + 5:
-            continue
-        box = (bx0 + ox, bx1 + ox, by0 + oy, by1 + oy)
-        if any(not (box[1] + 20 < b[0] or b[1] + 20 < box[0] or box[3] + 20 < b[2] or b[3] + 20 < box[2]) for b in spans):
-            continue
-        spans.append(box)
-        for (mx, my, mr) in members:
-            discs.append(Disc(mx + ox, my + oy, mr, a=float(rng.uniform(*a)), sign=1, amp=0.0,
-                              rim_q=float(rng.uniform(*rim)), sigma=float(rng.uniform(*sigma))))
-            gids.append(len(spans) - 1)
-    return discs, gids
 
 
 # ====================================================================== 測定
@@ -583,13 +501,9 @@ class SafetyTest(unittest.TestCase):
         shape = (1200, 1600)
         sc = build_scene(11, shape=shape, n=12, rmin=25, rmax=70, signs=[-1], a=(0.7, 1.1),
                          bg=text_background(shape, seed=3))
-        old = br.RIM_RATIO_RANGE
-        br.RIM_RATIO_RANGE = (-1e9, 1e9)
-        try:
-            br.clear_cache()
-            ana = br.analyze(sc.X)
-        finally:
-            br.RIM_RATIO_RANGE = old
+        cfg = replace(br.DEFAULT_CONFIG, confidence=replace(br.DEFAULT_CONFIG.confidence, rim_ratio_range=(-1e9, 1e9)))
+        br.clear_cache()
+        ana = br.analyze(sc.X, config=cfg)
         reasons = [r for d in ana.discs if not d.accepted for r in d.reasons]
         Report.p("T5g", accepted=len(ana.accepted), beta_outliers=reasons.count("beta_outlier"))
         self.assertGreater(reasons.count("beta_outlier"), 0)
@@ -1111,488 +1025,6 @@ class PerformanceTest(unittest.TestCase):
         br.clear_cache()
 
 
-# ====================================================================== Smooth モード / 重なった玉ボケ（S1-S9）
-def band_pass(x, r):
-    """帯域 sigma 1.5 px ... r/4 の成分（細かい粒状 < 1.5 px は測らない。K が吸収する大きな構造 > r/4 も測らない）。"""
-    return cv2.GaussianBlur(x, (0, 0), 1.5) - cv2.GaussianBlur(x, (0, 0), max(r / 4.0, 2.0))
-
-
-def mottle_band_energy(img, sc):
-    """玉ボケごとの内側（縁の帯を除く）で、(img - GT) / 玉ボケの明るさ  の帯域エネルギーの合計。G チャンネル。"""
-    tot = 0.0
-    for d, (y0, y1, x0, x1, p) in zip(sc.discs, sc.parts):
-        m, _ = interior_mask(d, y0, y1, x0, x1)
-        level = float(np.median(p[..., 1][m]))
-        err = ((img[y0:y1, x0:x1, 1] - sc.GT[y0:y1, x0:x1, 1]) / level).astype(np.float32)
-        tot += float((band_pass(err, d.r)[m] ** 2).sum())
-    return tot
-
-
-def fine_band_std(arr, sc):
-    """玉ボケの内側（縁から 3 px 以上）での細かい帯域 (< 1.2 px, x - G(1.2)) の標準偏差。G チャンネル。"""
-    num = 0.0
-    n = 0
-    for d, (y0, y1, x0, x1, p) in zip(sc.discs, sc.parts):
-        m, dist = interior_mask(d, y0, y1, x0, x1)
-        mm = m & (dist < d.r - max(1.5, 0.04 * d.r) - 3.0)
-        x = arr[y0:y1, x0:x1, 1]
-        hp = x - cv2.GaussianBlur(x, (0, 0), 1.2)
-        num += float((hp[mm] ** 2).sum())
-        n += int(mm.sum())
-    return math.sqrt(num / max(n, 1))
-
-
-def rim_numerator(img, d, bg=0.004):
-    """縁の帯 (rho 0.85-0.95) の角度平均（G チャンネル、背景を引く）。"""
-    Rg = d.r * CHROMA_SCALE[1]
-    r, p, _ = radial_profile(img[..., 1], d.cx, d.cy, Rg + 8 * d.sigma + 6)
-    rho = r / Rg
-    return float((p - bg)[(rho >= 0.85) & (rho <= 0.95)].mean())
-
-
-def rim_denominator(img, d, bg=0.004):
-    Rg = d.r * CHROMA_SCALE[1]
-    r, p, _ = radial_profile(img[..., 1], d.cx, d.cy, Rg + 8 * d.sigma + 6)
-    rho = r / Rg
-    return float((p - bg)[rho <= 0.3].mean())
-
-
-def s1_scene():
-    """孤立した後ボケ 15 個（r = 15-40）。玉ボケごとに独立なもやもや（振幅 8-15%、相関長 半径の 8-20%）+ ノイズ。レンズの年輪は無し。"""
-    def build():
-        sc = build_scene(31, n=15, rmin=15, rmax=40, signs=[1], noise=0.008, amp=(0.0, 1e-4), mottle={})
-        br.clear_cache()
-        sc.analysis = br.analyze(sc.X)
-        sc.out = br.render(sc.X, sc.analysis, 0.0, 100.0)
-        return sc
-    return _Shared.get("s1", build)
-
-
-@unittest.skipUnless(br.ENABLE_SMOOTH, "保留中")
-class SmoothModeTest(unittest.TestCase):
-    def test_s1_independent_mottle_is_removed(self):
-        sc = s1_scene()
-        e_in, e_out = mottle_band_energy(sc.X, sc), mottle_band_energy(sc.out, sc)
-        red = 1.0 - e_out / e_in
-        usable = sum(1 for m in match_discs(sc.analysis, sc.discs) if m is not None and (m.accepted or m.smooth_weight > 0))
-        Report.p("S1", mottle_reduction=red, usable=usable, discs=len(sc.discs), th=0.80)
-        self.assertEqual(usable, len(sc.discs))
-        self.assertGreaterEqual(red, 0.80)
-
-    def test_s2_fine_grain_is_kept(self):
-        # 同じ円盤・同じノイズ・同じもやもやの、ノイズ無しの双子のシーンを同じ処理にかけ、ノイズ成分 = (処理後 - 双子の処理後) の
-        # 細かい帯域の標準偏差が処理前の何割か
-        sc = s1_scene()
-        twin = build_scene(31, n=15, rmin=15, rmax=40, signs=[1], noise=0.0, amp=(0.0, 1e-4), mottle={})
-        br.clear_cache()
-        out_twin = br.render(twin.X, br.analyze(twin.X), 0.0, 100.0)
-        noise_in, noise_out = sc.X - twin.X, sc.out - out_twin
-        ratio = fine_band_std(noise_out, sc) / fine_band_std(noise_in, sc)
-        # ノイズのあるシーンそのものの細かい帯域（もやもやの細かい成分も含む）は参考値
-        Report.p("S2", fine_noise_std_ratio=ratio, info_fine_std_ratio_incl_mottle=fine_band_std(sc.out, sc) / fine_band_std(sc.X, sc))
-        self.assertAlmostEqual(ratio, 1.0, delta=0.10)
-
-    def test_s3_rim_is_kept(self):
-        # (1) もやもやの無い玉ボケへ Smooth を掛けても、縁の比・縁の 10-90% 幅が変わらない
-        sc = s1_scene()
-        clean = SimpleNamespace(X=sc.GT, GT=sc.GT, discs=sc.discs, parts=sc.parts)
-        br.clear_cache()
-        ana = br.analyze(clean.X)
-        out = br.render(clean.X, ana, 0.0, 100.0)
-        wr = ww = 0.0
-        for d in sc.discs:
-            if d.r < 20:
-                continue
-            r_gt, w_gt = measure_disc(clean.GT, d, 0.004)
-            r_out, w_out = measure_disc(out, d, 0.004)
-            wr, ww = max(wr, abs(r_out - r_gt)), max(ww, abs(w_out - w_gt) / w_gt)
-        # (2) もやもやのあるシーンでは、縁の帯の平均（縁の比の分子）が入力より悪化しない。
-        #     縁の比の分母（中心 rho < 0.3 の平均、面積が小さい）はもやもやそのものでふらつき、入力の時点で ±0.1 以上ずれる（参考値）
-        worst_out = worst_in = 0.0
-        ratio_out = ratio_in = 0.0
-        for d in sc.discs:
-            if d.r < 20:
-                continue
-            den = rim_denominator(sc.GT, d)
-            g = rim_numerator(sc.GT, d)
-            worst_out = max(worst_out, abs(rim_numerator(sc.out, d) - g) / den)
-            worst_in = max(worst_in, abs(rim_numerator(sc.X, d) - g) / den)
-            r_gt, _ = measure_disc(sc.GT, d, 0.004)
-            ratio_out = max(ratio_out, abs(measure_disc(sc.out, d, 0.004)[0] - r_gt))
-            ratio_in = max(ratio_in, abs(measure_disc(sc.X, d, 0.004)[0] - r_gt))
-        Report.p("S3", clean_rim_err=wr, clean_width_err=ww, mottle_rim_numerator_err_out=worst_out,
-                 mottle_rim_numerator_err_in=worst_in, info_full_ratio_err_out=ratio_out, info_full_ratio_err_in=ratio_in)
-        self.assertLessEqual(wr, 0.03)
-        self.assertLessEqual(ww, 0.10)
-        self.assertLessEqual(worst_out, worst_in + 0.02)
-
-    def test_s4_flux_is_preserved(self):
-        sc = s1_scene()
-        fe = flux_errors(sc.out, sc)
-        # 処理そのものが光量を変えない: 玉ボケごとの  sum(out - X) / sum(玉ボケ)
-        change = max(abs(float((sc.out[y0:y1, x0:x1].astype(np.float64) - sc.X[y0:y1, x0:x1]).sum())) / float(p.sum())
-                     for (y0, y1, x0, x1, p) in sc.parts)
-        Report.p("S4", flux_err_max=max(fe), flux_err_input_max=max(flux_errors(sc.X, sc)), flux_change_max=change)
-        self.assertLess(max(fe), 0.01)
-        self.assertLess(change, 0.002)
-
-    def test_s5_in_focus_detail_is_protected(self):
-        def hp(a):
-            return a - cv2.GaussianBlur(a, (0, 0), 2.0)
-
-        def retention(shape, bg_with, bg_without, seed, signs, a, rmin, rmax):
-            A = build_scene(seed, shape=shape, n=8, rmin=rmin, rmax=rmax, signs=signs, a=a, noise=0.008,
-                            amp=(0.0, 1e-4), mottle={}, bg=bg_with)
-            B = build_scene(seed, shape=shape, n=8, rmin=rmin, rmax=rmax, signs=signs, a=a, noise=0.008,
-                            amp=(0.0, 1e-4), mottle={}, bg=bg_without)
-            br.clear_cache()
-            out_a = br.render(A.X, br.analyze(A.X), 0.0, 100.0)
-            br.clear_cache()
-            out_b = br.render(B.X, br.analyze(B.X), 0.0, 100.0)
-            # 理想は (out_a - out_b) == (X_a - X_b) == 背景の構造。補正量の差が構造へどう効いたか（振幅の保持率）
-            struct = hp((A.X - B.X)[..., 1])
-            err = hp(((out_a - out_b) - (A.X - B.X))[..., 1])
-            num = den = 0.0
-            for d, (y0, y1, x0, x1, _) in zip(A.discs, A.parts):
-                m, dist = interior_mask(d, y0, y1, x0, x1)
-                m &= dist < (d.r - max(1.5, 0.04 * d.r) - 4)
-                num += float((err[y0:y1, x0:x1] * struct[y0:y1, x0:x1])[m].sum())
-                den += float((struct[y0:y1, x0:x1] ** 2)[m].sum())
-            return 1.0 + num / den
-
-        # (a) 後ボケの玉ボケを横切る、ピントの合った細い枝（太さ 1-2 px、コントラスト 30%）
-        shape = (1000, 1400)
-        c = np.zeros(shape, np.float32)
-        cv2.line(c, (0, 300), (1399, 700), 1.0, thickness=2, lineType=cv2.LINE_AA)
-        cv2.line(c, (200, 0), (900, 999), 1.0, thickness=1, lineType=cv2.LINE_AA)
-        c = cv2.GaussianBlur(c, (0, 0), 0.6)
-        twig_bg = (0.004 + 0.3 * c)[..., None].repeat(3, axis=2).astype(np.float32)
-        r_twig = retention(shape, twig_bg, dark_bg(shape), 5, [1], (0.5, 1.5), 30, 50)
-        # (b) 前ボケの玉ボケ越しに見える、ピントの合った文字
-        shape = (1200, 1600)
-        # 文字の明るさは玉ボケの約半分（高コントラスト）。コントラスト 5% の文字は、実写のボケの縁・葉と区別できず、環のゲートでは検出しない
-        text = text_background(shape, seed=3, amp=0.5)
-        r_text = retention(shape, text, np.full_like(text, 0.03), 11, [-1], (0.7, 1.1), 30, 60)
-        Report.p("S5", twig_amplitude_retention=r_twig, text_amplitude_retention=r_text, th=0.90)
-        self.assertGreaterEqual(r_twig, 0.90)
-        self.assertGreaterEqual(r_text, 0.90)
-
-    def test_s6_off_identity_and_single_disc(self):
-        sc = s1_scene()
-        # 両方 0 なら diff なし（効果）、smooth = 0 の描き直しは Smooth のデータがあっても無かったときと同じ（ビット単位）
-        eff = effects.BokehRefineEffect()
-        params = {"switch_details": True, "bokeh_refine": True, "bokeh_refine_texture": 0, "bokeh_refine_smooth": 0}
-        self.assertIsNone(eff.make_diff(sc.X, params, make_efconfig()))
-        tex_only = br.render(sc.X, sc.analysis, 100.0, 0.0)
-        saved = sc.analysis.smooth_units
-        sc.analysis.smooth_units = []
-        try:
-            without = br.render(sc.X, sc.analysis, 100.0, 0.0)
-            without_100 = br.render(sc.X, sc.analysis, 100.0, 100.0)       # Smooth のデータが無ければ、100 でも何もしない
-        finally:
-            sc.analysis.smooth_units = saved
-        self.assertTrue(np.array_equal(tex_only, without))
-        self.assertTrue(np.array_equal(without, without_100))
-        self.assertTrue(np.array_equal(br.render(sc.X, sc.analysis, 0.0, 0.0), sc.X))
-        # Smooth だけを有効にした効果は diff を返し、Texture だけの結果とは異なる
-        eff2 = effects.BokehRefineEffect()
-        params2 = dict(params, bokeh_refine_smooth=100)
-        diff = eff2.make_diff(sc.X, params2, make_efconfig(fidelity=ImageFidelity.FULL.value))
-        self.assertIsNotNone(diff)
-        self.assertFalse(np.array_equal(diff, sc.X))
-        # 玉ボケ 1 個（テンプレートが作れない）でも効く
-        shape = (500, 500)
-        rng = np.random.default_rng(6)
-        d0 = Disc(250.3, 249.6, 40.0, a=1.0, sign=1, amp=0.0, rim_q=1.25, sigma=1.1)
-        attach_mottle(rng, [d0], amp=(0.10, 0.10), corr=(0.12, 0.12), seed0=600)
-        tex = Texture(seed=0)
-        bg = dark_bg(shape)
-        X, _ = render_scene(shape, [d0], tex, bg, 0.008, 3, with_texture=False)
-        GT, parts = render_scene(shape, [d0], tex, bg, 0.008, 3, with_texture=False, with_mottle=False)
-        one = SimpleNamespace(X=X, GT=GT, discs=[d0], parts=parts)
-        br.clear_cache()
-        ana = br.analyze(X)
-        out = br.render(X, ana, 0.0, 100.0)
-        red = 1.0 - mottle_band_energy(out, one) / mottle_band_energy(X, one)
-        Report.p("S6", single_disc_reduction=red, has_template=ana.template is not None, usable=len(ana.usable))
-        self.assertIsNone(ana.template)
-        self.assertEqual(len(ana.usable), 1)
-        self.assertGreaterEqual(red, 0.80)
-
-    def test_s8_scenes_without_bokeh_are_unchanged_by_smooth(self):
-        H = W = 900
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        target = np.full((H, W), 0.12, np.float32)
-        for cx, cy, R, pitch in ((300, 300, 200, 14), (680, 640, 120, 9), (250, 700, 60, 6)):
-            r = np.hypot(xx - cx, yy - cy)
-            ring = np.where(np.cos(2 * math.pi * r / pitch) > 0, 0.85, 0.03)
-            target = np.where(r < R, ring, target)
-        img1 = np.repeat(target[..., None], 3, axis=2) * np.array([1.0, 0.95, 0.9], np.float32)
-        rng = np.random.default_rng(5)
-        tex = gaussian_filter(rng.random((700, 900)), 1.2).astype(np.float32)
-        tex = 0.05 + 0.9 * (tex - tex.min()) / (tex.max() - tex.min())
-        img2 = np.repeat(tex[..., None], 3, axis=2).astype(np.float32)
-        worst = 0.0
-        for img in (img1.astype(np.float32), img2):
-            br.clear_cache()
-            out = br.refine_bokeh(img, 100.0, smooth_strength=100.0)
-            rel = np.abs(out - img) / np.maximum(np.abs(img), 1e-3)
-            worst = max(worst, float(rel.max()))
-        # 丸い字形だけの背景 + 玉ボケ 4 個（T16 と同じシーン）: 字形の領域は Smooth でも変わらない
-        shape = (1200, 1600)
-        canvas = np.zeros(shape, np.uint8)
-        rng = np.random.default_rng(8)
-        for y in range(40, shape[0], 46):
-            x = int(rng.integers(0, 40))
-            while x < shape[1]:
-                word = "".join(rng.choice(list("OO0Q8oDGBeSa"), size=int(rng.integers(3, 8))))
-                sc_ = float(rng.uniform(0.8, 1.4))
-                cv2.putText(canvas, word, (x, y), cv2.FONT_HERSHEY_SIMPLEX, sc_, 255, 1, cv2.LINE_AA)
-                x += int(len(word) * 26 * sc_) + 26
-        bg = (0.03 + 0.05 * cv2.GaussianBlur(canvas.astype(np.float32) / 255.0, (0, 0), 0.7))[..., None].repeat(3, axis=2)
-        bg = bg.astype(np.float32)
-        tex = Texture(seed=116)
-        rng = np.random.default_rng(16)
-        discs = random_discs(rng, shape, 4, 45, 70, signs=[1], a=(0.8, 1.2), amp=(0.05, 0.09), margin=1.5, gap=1.6)
-        X, _ = render_scene(shape, discs, tex, bg)
-        br.clear_cache()
-        out, ana = br.refine_bokeh(X, 100.0, return_analysis=True, smooth_strength=100.0)
-        far = np.ones(shape, bool)
-        for d in discs:
-            y0, y1, x0, x1 = d.box(shape, margin=0)
-            ys, xs = np.mgrid[y0:y1, x0:x1]
-            far[y0:y1, x0:x1] &= np.hypot(xs - d.cx, ys - d.cy) > d.r * 1.03 + 2
-        rel_g = float((np.abs(out - X)[far] / np.maximum(np.abs(X[far]), 1e-3)).max())
-        # 環の構造のゲートを切っても（文字だらけの背景で玉ボケが全部スキップされているだけでないことの確認）、字形は玉ボケとして扱われない
-        old = (br.ANN_FRAC_FULL, br.ANN_FRAC_ZERO)
-        br.ANN_FRAC_FULL, br.ANN_FRAC_ZERO = 10.0, 20.0
-        try:
-            br.clear_cache()
-            out2, ana2 = br.refine_bokeh(X, 100.0, return_analysis=True, smooth_strength=100.0)
-        finally:
-            br.ANN_FRAC_FULL, br.ANN_FRAC_ZERO = old
-        rel_g2 = float((np.abs(out2 - X)[far] / np.maximum(np.abs(X[far]), 1e-3)).max())
-        Report.p("S8", no_bokeh_worst_rel_change=worst, glyph_region_max_rel_change=rel_g, smooth_units=len(ana.smooth_active),
-                 glyph_region_max_rel_change_without_ring_gate=rel_g2, smooth_units_without_ring_gate=len(ana2.smooth_active))
-        self.assertLess(worst, 0.005)
-        self.assertLess(rel_g, 0.005)
-        self.assertLess(rel_g2, 0.005)
-        self.assertGreater(len(ana2.smooth_active), 0)               # 本物の玉ボケ 4 個は Smooth の対象になっている
-
-    def test_s10_texture_and_smooth_do_not_double_remove(self):
-        # 年輪 + 玉ボケごとのもやもや。Smooth は Texture を引いた後の残差に対して働くので、併用は片方ずつより良く、行き過ぎない
-        sc = build_scene(41, n=15, rmin=20, rmax=60, signs=[1], noise=0.006, mottle={})
-        br.clear_cache()
-        ana = br.analyze(sc.X)
-        e_in = sum(disc_energies(sc.X, sc))
-        d_true = (sc.GT - sc.X)[..., 1]
-        res = {}
-        for name, (a, b) in dict(tex=(100, 0), smooth=(0, 100), both=(100, 100)).items():
-            out = br.render(sc.X, ana, a, b)
-            res[name] = sum(disc_energies(out, sc)) / e_in
-            res[name + "_proj"] = float(((out - sc.X)[..., 1] * d_true).sum() / (d_true * d_true).sum())   # 1 = 真の補正量ちょうど、> 1 = 行き過ぎ
-        Report.p("S10", err_ratio_tex=res["tex"], err_ratio_smooth=res["smooth"], err_ratio_both=res["both"],
-                 correction_proj_both=res["both_proj"])
-        self.assertLess(res["both"], min(res["tex"], res["smooth"]))
-        self.assertLessEqual(res["both_proj"], 1.02)
-        self.assertGreater(res["both_proj"], res["smooth_proj"])
-
-    def test_s11_hdr_values_are_kept(self):
-        shape = (700, 900)
-        rng = np.random.default_rng(23)
-        discs = random_discs(rng, shape, 4, 40, 70, a=(3.0, 8.0), rim=(1.0, 1.4), amp=(0.0, 1e-4))
-        discs[0].a = 20.0
-        attach_mottle(rng, discs, seed0=2300)
-        bg = dark_bg(shape, 0.004, 2e-4)
-        X, _ = render_scene(shape, discs, Texture(seed=3), bg, with_texture=False)
-        GT, parts = render_scene(shape, discs, Texture(seed=3), bg, with_texture=False, with_mottle=False)
-        sc = SimpleNamespace(X=X, GT=GT, discs=discs, parts=parts)
-        br.clear_cache()
-        out = br.refine_bokeh(X, 100.0, smooth_strength=100.0)
-        red = 1.0 - mottle_band_energy(out, sc) / mottle_band_energy(X, sc)
-        Report.p("S11", max_in=float(X.max()), max_gt=float(GT.max()), max_out=float(out.max()), mottle_reduction=red)
-        self.assertTrue(bool((out >= 0).all()))
-        self.assertGreater(float(out.max()), 15.0)                         # 1.0 でクリップされていない
-        self.assertGreater(float(out.max()), 0.95 * float(GT.max()))       # ピークはもやもやの分だけ下がるが、正解（もやもや無し）を下回らない
-        self.assertLess(float(out.max()), float(X.max()))
-        self.assertGreaterEqual(red, 0.5)
-
-    def test_s12_smooth_param_is_not_persisted_at_default(self):
-        eff = effects.BokehRefineEffect()
-        saved = {"switch_details": True, "bokeh_refine": False, "bokeh_refine_texture": 100, "bokeh_refine_smooth": 0, "other": 1}
-        eff.delete_default_param(saved)
-        self.assertEqual(saved, {"other": 1})
-        self.assertEqual(effects.BokehRefineEffect()._get_param({"switch_details": True}, "bokeh_refine_smooth"), 0)
-
-
-def cluster_scene(seed=71, n_groups=10, mottle=True, noise=0.008, shape=(1500, 2000)):
-    rng = np.random.default_rng(seed)
-    discs, gids = cluster_discs(rng, shape, n_groups)
-    if mottle:
-        attach_mottle(rng, discs, seed0=seed * 1000)
-    tex = Texture(seed=5)
-    bg = dark_bg(shape)
-    X, _ = render_scene(shape, discs, tex, bg, noise, 5, with_texture=False)
-    GT, parts = render_scene(shape, discs, tex, bg, noise, 5, with_texture=False, with_mottle=False)
-    return SimpleNamespace(X=X, GT=GT, discs=discs, parts=parts, shape=shape, gids=gids)
-
-
-def union_masks(discs, gids, g, shape):
-    """群れ g の玉ボケの和集合の内側で、どの玉ボケの縁の帯 (max(1.5 px, 0.04 r)) にも入らない画素。ROI の (y0, y1, x0, x1, mask, outside_any)。"""
-    ds = [d for d, k in zip(discs, gids) if k == g]
-    ext = int(max(d.r for d in ds) * 1.6)
-    x0 = max(0, int(min(d.cx for d in ds)) - ext)
-    x1 = min(shape[1], int(max(d.cx for d in ds)) + ext)
-    y0 = max(0, int(min(d.cy for d in ds)) - ext)
-    y1 = min(shape[0], int(max(d.cy for d in ds)) + ext)
-    ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float64)
-    inside = np.zeros(xs.shape, bool)
-    on_rim = np.zeros(xs.shape, bool)
-    for d in ds:
-        dist = np.hypot(xs - d.cx, ys - d.cy)
-        band = max(1.5, 0.04 * d.r)
-        inside |= dist < d.r - band
-        on_rim |= np.abs(dist - d.r) <= band + 0.5
-    return y0, y1, x0, x1, inside & ~on_rim, ds
-
-
-@unittest.skipUnless(br.ENABLE_CLUSTERS, "保留中")
-class ClusterSmoothTest(unittest.TestCase):
-    @staticmethod
-    def _scene():
-        def build():
-            sc = cluster_scene()
-            br.clear_cache()
-            sc.analysis = br.analyze(sc.X)
-            sc.out = br.render(sc.X, sc.analysis, 0.0, 100.0)
-            return sc
-        return _Shared.get("s7", build)
-
-    def test_s7a_overlapping_discs_are_accepted(self):
-        sc = self._scene()
-        matched = match_discs(sc.analysis, sc.discs)
-        usable = sum(1 for m in matched if m is not None and (m.accepted or m.smooth_weight > 0))
-        in_cl = sum(1 for m in matched if m is not None and m.cluster_id >= 0)
-        Report.p("S7a", usable_fraction=usable / len(sc.discs), discs=len(sc.discs), matched_in_clusters=in_cl,
-                 clusters=sc.analysis.n_clusters, th=0.80)
-        self.assertGreaterEqual(usable / len(sc.discs), 0.80)
-        self.assertGreater(sc.analysis.n_clusters, 0)
-
-    def test_s7b_mottle_over_the_union_is_removed(self):
-        sc = self._scene()
-        e_in = e_out = 0.0
-        for g in range(max(sc.gids) + 1):
-            y0, y1, x0, x1, m, ds = union_masks(sc.discs, sc.gids, g, sc.shape)
-            level = np.maximum(sc.GT[y0:y1, x0:x1, 1] - 0.004, 1e-3)
-            rmean = float(np.mean([d.r for d in ds]))
-            for img, acc in ((sc.X, "in"), (sc.out, "out")):
-                err = ((img[y0:y1, x0:x1, 1] - sc.GT[y0:y1, x0:x1, 1]) / level).astype(np.float32)
-                e = float((band_pass(err, rmean)[m] ** 2).sum())
-                if acc == "in":
-                    e_in += e
-                else:
-                    e_out += e
-        red = 1.0 - e_out / e_in
-        Report.p("S7b", union_mottle_reduction=red, th=0.70)
-        self.assertGreaterEqual(red, 0.70)
-
-    def test_s7c_cluster_flux_is_preserved(self):
-        sc = self._scene()
-        worst = 0.0
-        for g in range(max(sc.gids) + 1):
-            y0, y1, x0, x1, _, ds = union_masks(sc.discs, sc.gids, g, sc.shape)
-            diff = (sc.out[y0:y1, x0:x1].astype(np.float64) - sc.GT[y0:y1, x0:x1]).sum()
-            tot = (sc.GT[y0:y1, x0:x1].astype(np.float64) - 0.004).sum()
-            worst = max(worst, abs(float(diff)) / float(tot))
-        diffs_in = []
-        for g in range(max(sc.gids) + 1):
-            y0, y1, x0, x1, _, ds = union_masks(sc.discs, sc.gids, g, sc.shape)
-            diffs_in.append(abs(float((sc.X[y0:y1, x0:x1].astype(np.float64) - sc.GT[y0:y1, x0:x1]).sum())) /
-                            float((sc.GT[y0:y1, x0:x1].astype(np.float64) - 0.004).sum()))
-        Report.p("S7c", cluster_flux_err_max=worst, input_cluster_flux_err_max=max(diffs_in), th=0.01)
-        self.assertLess(worst, 0.01)
-
-    def test_s7d_outside_the_union_is_bit_identical(self):
-        sc = self._scene()
-        mask = np.ones(sc.shape, bool)
-        for d in sc.discs:
-            y0, y1, x0, x1 = d.box(sc.shape, margin=0)
-            ys, xs = np.mgrid[y0:y1, x0:x1]
-            mask[y0:y1, x0:x1] &= ~(np.hypot(xs - d.cx, ys - d.cy) < d.r * CHROMA_SCALE[2] + 1.5)
-        self.assertTrue(np.array_equal(sc.out[mask], sc.X[mask]))
-        self.assertFalse(np.array_equal(sc.out, sc.X))
-
-    def test_s7e_visible_rim_arcs_are_kept(self):
-        # もやもやの無い（レンズの年輪も無い）群れへ Smooth を掛けて、他の玉ボケに隠れていない縁の弧の縁の比が変わらない
-        sc = cluster_scene(mottle=False)
-        br.clear_cache()
-        ana = br.analyze(sc.X)
-        out = br.render(sc.X, ana, 0.0, 100.0)
-        th = (np.arange(180) + 0.5) * (2 * math.pi / 180)
-        worst = 0.0
-        n_arcs = 0
-        for d, g in zip(sc.discs, sc.gids):
-            others = [o for o, k in zip(sc.discs, sc.gids) if k == g and o is not d]
-            rg = d.r * CHROMA_SCALE[1]
-            vis = np.ones(180, bool)
-            for o in others:
-                vis &= np.hypot(d.cx + rg * np.cos(th) - o.cx, d.cy + rg * np.sin(th) - o.cy) > o.r * CHROMA_SCALE[1] + 4.0
-            if vis.sum() < 20:
-                continue
-            rr = np.linspace(0.85, 0.95, 9) * rg
-            px = d.cx + np.outer(np.cos(th[vis]), rr)
-            py = d.cy + np.outer(np.sin(th[vis]), rr)
-
-            def num(img):
-                return float(cv2.remap(img[..., 1], px.astype(np.float32), py.astype(np.float32), cv2.INTER_LINEAR).mean()) - 0.004
-            den = rim_denominator(sc.GT, d)
-            worst = max(worst, abs(num(out) - num(sc.GT)) / den)
-            n_arcs += 1
-        Report.p("S7e", visible_arc_rim_ratio_err=worst, arcs=n_arcs, th=0.04)
-        self.assertGreater(n_arcs, 10)
-        self.assertLessEqual(worst, 0.04)
-
-    def test_summary_text_reports_clusters(self):
-        sc = self._scene()
-        txt = br.summary_text(sc.analysis)
-        self.assertRegex(txt, r"^\d+ discs \(\d+ in clusters\) back \d+ / front \d+, rim [\d.\-]+ / [\d.\-]+$")
-        self.assertGreater(sc.analysis.n_clustered, 0)
-        self.assertEqual(sc.analysis.n_clustered + sc.analysis.n_isolated, len(sc.analysis.usable))
-
-
-@unittest.skipUnless(br.ENABLE_CLUSTERS, "保留中")
-class DenseFieldTest(unittest.TestCase):
-    def test_s9_dense_field_24mp(self):
-        shape = (4000, 6000)
-        rng = np.random.default_rng(91)
-        discs, gids = cluster_discs(rng, shape, 75, rmin=12, rmax=30, sizes=(2, 3), overlap=(0.20, 0.50))
-        n_cl = len(discs)
-        iso = place_discs(rng, shape, 150, 12, 30, margin=1.3, gap=1.3)
-        for (cx, cy, r) in iso:
-            if all(math.hypot(cx - d.cx, cy - d.cy) > 1.6 * (r + d.r) + 10 for d in discs):
-                discs.append(Disc(cx, cy, r, a=float(rng.uniform(0.5, 1.5)), sign=1, amp=0.0,
-                                  rim_q=float(rng.uniform(1.0, 1.5)), sigma=float(rng.uniform(0.7, 1.4))))
-        attach_mottle(rng, discs, seed0=91000)
-        tex = Texture(seed=9)
-        X, _ = render_scene(shape, discs, tex, dark_bg(shape), 0.0, 5, with_texture=False)
-        br.clear_cache()
-        t0 = time.perf_counter()
-        ana = br.analyze(X)
-        t_an = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        out = br.render(X, ana, 100.0, 100.0)
-        t_re = time.perf_counter() - t0
-        Report.p("S9", analyze_s=t_an, render_s=t_re, discs=len(discs), in_clusters_truth=n_cl, usable=len(ana.usable),
-                 clustered=ana.n_clustered, clusters=ana.n_clusters, timings={k: round(v, 2) for k, v in ana.timings.items()})
-        self.assertGreaterEqual(len(discs), 280)
-        self.assertEqual(out.shape, X.shape)
-        self.assertGreater(len(ana.usable), 0.6 * len(discs))
-        self.assertLess(t_an, 12.0)
-        self.assertLess(t_re, 1.0)
-        br.clear_cache()
-
-
-
 # ====================================================================== 頑健性・色崩れ
 def scene_t5():
     shape = (1200, 1600)
@@ -1637,6 +1069,46 @@ def degenerate_images():
     im = base(1.0); _soft_disc(im, 200, 250, 60, 1e4 * tint); _soft_disc(im, 450, 250, 45, 5e3 * tint)
     out["hdr_1e4"] = im
     return out
+
+
+# ====================================================================== 設定・テンプレート提供者の差し替え
+class ConfigAndTemplateModelTest(unittest.TestCase):
+    def test_config_changes_the_result_and_the_cache_key(self):
+        # 設定は解析の入力: 別の設定なら解析し直し、同じ設定ならキャッシュに当たる。設定の差し替えが結果に効く
+        sc = scene_t1()
+        no_loo = replace(br.DEFAULT_CONFIG, template=replace(br.DEFAULT_CONFIG.template, leave_one_out=False))
+        br.clear_cache()
+        a1, hit1 = br.get_analysis(sc.X)
+        _, hit2 = br.get_analysis(sc.X, config=no_loo)
+        a3, hit3 = br.get_analysis(sc.X, config=no_loo)
+        self.assertEqual((hit1, hit2, hit3), (False, False, True))
+        self.assertFalse(np.array_equal(br.render(sc.X, a1, 100.0), br.render(sc.X, a3, 100.0)))
+        # leave-one-out を切っても、模様の除去という目的は果たす（T1 と同じ判定）
+        e_in = sum(disc_energies(sc.X, sc))
+        e_out = sum(disc_energies(br.render(sc.X, a3, 100.0), sc))
+        self.assertGreaterEqual(1 - e_out / e_in, 0.85)
+        br.clear_cache()
+
+    def test_template_model_is_pluggable_by_config_kind(self):
+        # 新しい種類のテンプレートは、クラスを TEMPLATE_MODELS へ足して config.template.kind で選ぶだけで入る（解析本体は変えない）
+        sc = scene_t1()
+        calls = []
+
+        class Spy(br.TEMPLATE_MODELS["global_loo"]):
+            def fit(self, discs):
+                calls.append(len(discs))
+                super().fit(discs)
+
+        br.TEMPLATE_MODELS["spy"] = Spy
+        try:
+            cfg = replace(br.DEFAULT_CONFIG, template=replace(br.DEFAULT_CONFIG.template, kind="spy"))
+            ana = br.analyze(sc.X, config=cfg)
+        finally:
+            del br.TEMPLATE_MODELS["spy"]
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertTrue(np.array_equal(br.render(sc.X, ana, 100.0), sc.out))      # 同じ振る舞いのクラスなら出力は変わらない
+        with self.assertRaises(br.BokehConfigError):
+            br.analyze(sc.X, config=replace(br.DEFAULT_CONFIG, template=replace(br.DEFAULT_CONFIG.template, kind="no_such_model")))
 
 
 class RobustnessTest(unittest.TestCase):

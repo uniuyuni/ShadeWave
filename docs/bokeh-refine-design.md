@@ -1,7 +1,7 @@
 # 玉ボケ補正（Bokeh Refine）設計書
 
 作成日: 2026-10-18
-対象: lv0 エフェクト `lv0['bokeh_refine']`（`cores/bokeh_refine.py`、`effects.BokehRefineEffect`）
+対象: lv0 エフェクト `lv0['bokeh_refine']`（`cores/bokeh_refine/`（パッケージ、§11）、`effects.BokehRefineEffect`）
 状態: Phase 1（Texture）のみ出荷。Smooth モード（5.6）と重なった玉ボケ（5.7）は実装済みだが保留中（10 章、`ENABLE_SMOOTH` / `ENABLE_CLUSTERS` = False）。Phase 2 以降は概要のみ。
 
 ## 1. 目的
@@ -144,7 +144,7 @@ lv0: loading_wait → ai_noise_reduction → [bokeh_refine] → psf_restoration 
 - `switch_details` のグループ（reset 対象）に含める。
 - ガード: `_loading_flag_ready_for_heavy_effects` / `_full_fidelity_ready_for_lens_modifier`（RAW のプレビュー JPEG では何もしない）。
 
-### 5.6 Smooth モード（玉ボケごとの内部の平滑化）【保留中】
+### 5.6 Smooth モード（玉ボケごとの内部の平滑化）【削除済み（履歴 16fc1cd）】
 
 > **Smooth は美的で非物理的な補正である。** 玉ボケの内部に残る玉ボケごとの構造（光源そのものの構造、場所に依存するレンズのムラ、JPEG のブロック）を
 > 取り除くが、その一部は**実際の光源の構造**かもしれない。Texture（5.2 F）のように「全玉ボケに共通する瞳の模様」という物理的な根拠は無い。
@@ -188,7 +188,7 @@ wmap    = 幾何的な信頼度 x ピントの合ったディテールのゲー�
   - 環に構造のある玉ボケ（木の枝や文字の近く）は丸ごとスキップされる。
   - 前後の符号はテンプレートが無いと決まらないので、Smooth だけで補正した玉ボケは情報ラベルの back に数えられる。
 
-### 5.7 重なった玉ボケ（クラスタ）【保留中】
+### 5.7 重なった玉ボケ（クラスタ）【削除済み（履歴 16fc1cd）】
 
 孤立の条件（重なり 15% 以下、縁の可視率 0.6 以上）を満たさない玉ボケの一群を、光の加算性を使って同時に扱う。
 
@@ -280,7 +280,7 @@ Phase 2 の要点:
 
 ## 9. 実装メモ（Phase 1 実装での設計書からの差分と、実測で分かったこと）
 
-実装は `cores/bokeh_refine.py`（純関数）、`effects.BokehRefineEffect`（lv0、ASYNC）、テストは `tests/test_bokeh_refine.py`。
+実装は `cores/bokeh_refine/`（純関数のパッケージ、§11）、`effects.BokehRefineEffect`（lv0、ASYNC）、テストは `tests/test_bokeh_refine.py`。
 2 章の原則（シーンリニア・差分のみ・支持域の外は不変・HDR を切らない・Depth Pro 不使用）は変えていない。
 
 ### 9.1 設計書との差分
@@ -428,16 +428,14 @@ Smooth 0・クラスタ対応後の実測。1 pt を超える変化は無い（�
 ## 10. 保留した機能 (2026-10-22)
 
 Smooth モード（5.6）、重なった玉ボケのクラスタ（5.7、Hough の再探索を含む）、縁の弱い孤立した玉ボケの受理（`WEAK_VIS` 系）は実装したが、
-実写で検証できなかったため出荷しない。コードは `cores/bokeh_refine.py` に残し、モジュールのフラグで止めている。
+実写で検証できなかったため出荷しなかった。当初はモジュールのフラグ（`ENABLE_SMOOTH` / `ENABLE_CLUSTERS` / `ENABLE_WEAK_RIM`、既定 False）で止めていたが、
+**2026-11-12 のコード整理でコードから削除した**（5.6・5.7 は削除済み）。実装は git の履歴、コミット `16fc1cd` の `cores/bokeh_refine.py` から取り出せる。
 
-| フラグ | 既定 | 止める経路 |
-|---|---|---|
-| `ENABLE_SMOOTH` | False | Smooth の描き直しデータ（`_smooth_stage`）。`render()` は `smooth_strength` を無視する |
-| `ENABLE_CLUSTERS` | False | Hough の再探索、クラスタの連結成分・同時フィット |
-| `ENABLE_WEAK_RIM` | False | 縁の可視率が 0.4 以上 0.6 未満の孤立円の受理（従来どおり `visibility` で落とす） |
+整理で残したもの: 隣の円に隠れた縁の判定（`geometry.vis_eff` / `plateau` / `resolve_low_visibility`）。クラスタのために作ったが、
+隠れた縁の円は「補正はしないが、隣の玉ボケの重なり判定・縁の可視率（`vis_eff`）の評価に使う」形で Texture の結果に効いているため、削除すると出力が変わる。
 
-フラグが False のとき、Texture の結果は Phase 1 と一致する（T1 0.9449、T2 0.9275、T4 0.9309、T5 0.9216、T9 0.8335、T10 0.9158、T16 0.9192、T17 0.9486、T7 0、T14 解析 6.9 秒）。
-UI の Smooth スライダーとエフェクトの `bokeh_refine_smooth` は外した。S1-S13・クラスタのテストは `skipUnless` で保留。
+整理の前後で Texture の結果はビット単位で一致する（合成 4 シーン + 実写 3 枚の解析・描き直しの全出力、玉ボケごとの全フィールド。T1 0.9449、T2 0.9275、T4 0.9309、T5 0.9216、T9 0.8335、T10 0.9158、T16 0.9192、T17 0.9486、T7 0、T14 解析 6.9 秒）。
+UI の Smooth スライダーとエフェクトの `bokeh_refine_smooth` は外してある。S1-S13・クラスタのテストは削除した。
 
 ### 10.1 実写の結果（Pentax K-5 + Tamron 28-75、JPEG）
 
@@ -452,6 +450,57 @@ RAW 入力（シーンリニア、JPEG のシャープネス・トーンカー�
 
 ### 10.3 出荷した堅牢化
 
-`_safe_solve`、`analyze()` 内の try/except。退化した入力（同心円・同一円・平坦な領域の円・全白飛びの円・半径 3 の点・全ゼロ・1e4 の HDR）で例外を出さず、
+`linalg.safe_solve`、各段階の try/except（`common.DEGENERATE_ERRORS`）。退化した入力（同心円・同一円・平坦な領域の円・全白飛びの円・半径 3 の点・全ゼロ・1e4 の HDR）で例外を出さず、
 `render()` の出力は有限で、受理された ROI の外は入力とビット単位で一致する（`RobustnessTest`）。Texture 100 で、どの画素も相対 40% 以内、99.9% の画素は 25% 以内、
 チャンネル間の比の差は 25% 以内（`NoColorBreakdownTest`、T1/T4/T5/T17）。
+
+## 11. コード構成 (2026-11-12 整理)
+
+`cores/bokeh_refine.py`（単一ファイル 2710 行）をパッケージ `cores/bokeh_refine/` に分けた。外から使う入口は `__init__.py` の公開 API だけで、
+`effects.py` は `import cores.bokeh_refine as bokeh_refine` のまま `refine_bokeh(src, strength, return_analysis=True)` / `summary_text` / `cached_summary` を使う。
+
+| ファイル | 内容 |
+|---|---|
+| `__init__.py` | 公開 API: `analyze` / `render` / `refine_bokeh` / `get_analysis` / `clear_cache` / `cached_summary` / `summary_text` / `dump_debug` / `image_fingerprint` / `BokehDisc` / `BokehAnalysis` / `BokehConfig` / `DEFAULT_CONFIG` / `TemplateModel` / `TEMPLATE_MODELS` |
+| `config.py` | `BokehConfig`（frozen dataclass。detect / geometry / model / template / confidence / render の段階別）。調整値はすべてここ。モジュール定数・グローバル状態は無い |
+| `types.py` | `BokehDisc`、`BokehAnalysis`、`DiscGeometry`（段階 B の結果） |
+| `pipeline.py` | `analyze()`（段階を順に呼ぶだけ）、`get_analysis` / `refine_bokeh` / `cached_summary` |
+| `detect.py` | 段階 A: 候補の検出（正規化 LoG）、輝度・ノイズ・白飛びレベル |
+| `geometry.py` + `circle.py` | 段階 B: 縁の放射線探索 -> RANSAC 円 -> 支持域、重複の除去、隠れた縁の判定、重なり・白飛び率 |
+| `model.py` | 段階 C: 滑らかなモデル（erf の縁 + 動径多項式 + 低次の角度項）の当てはめ、縁のテーパーの元になる縁からの距離 |
+| `template.py` | 段階 D: 正規化グリッド、同心円プロファイル、`TemplateModel` と `GlobalLooTemplate` |
+| `confidence.py` | 段階 E: 信頼度の重み、当てはめ直後のゲート（縁の比・有効セル・ディテール・外れ値）、ゲイン beta の外れ値ゲート |
+| `tau.py` | 段階 E 後半: 描き直し用データ（tau・edge_weight）と、年輪を除いた縁の磨き直し |
+| `render.py` | 段階 F: 差分の描き直し |
+| `measure.py` | 段階 G: 縁の比・縁の幅の大域フィット、`summary_text` |
+| `linalg.py` / `common.py` | 小さな最小二乗・LM フィット / 画像・数値ユーティリティ |
+| `cache.py` / `debug.py` | 1 件キャッシュ（キーは画像の指紋・白飛びレベル・`BokehConfig`）/ デバッグ出力（`PLATYPUS_BOKEH_REFINE_DEBUG_DIR`） |
+
+配列の形を決める構造定数（`GRID`、`N_RBIN`、`N_POLY`）だけは config ではなく `template.py` / `model.py` に置く（調整値ではないため）。
+
+### 11.1 調整値の差し替え
+
+`analyze(img, config=...)` / `get_analysis` / `refine_bokeh` に `BokehConfig` を渡す。`dataclasses.replace` で一部だけ変える:
+
+```python
+cfg = replace(DEFAULT_CONFIG, confidence=replace(DEFAULT_CONFIG.confidence, rim_ratio_range=(-1e9, 1e9)))
+ana = analyze(img, config=cfg)
+```
+
+テストもモジュール定数を書き換えず、この方法で設定を変える。
+
+### 11.2 テンプレートの拡張点（`TemplateModel`）
+
+模様（年輪・もやもや）のテンプレートの作り方は `template.TemplateModel`（Protocol）で差し替えられる。
+
+```python
+class TemplateModel(Protocol):
+    template: np.ndarray | None          # 表示・デバッグ用の代表テンプレート
+    def fit(self, discs) -> None: ...    # 受理された玉ボケから推定し、各玉ボケの sign / beta / corr_template / corr_concentric を設定
+    def template_for(self, i): ...       # discs[i] から引く模様（後ボケの向き）。作れなければ None
+```
+
+現在の挙動は `GlobalLooTemplate`（画像全体で 1 枚の頑健なテンプレート + 符号・ゲインの交互推定 + 位置合わせ + leave-one-out）で、
+`config.template.kind = "global_loo"`（既定）。将来の「局所 + 回転揃え」のテンプレートは、新しいクラスを `TEMPLATE_MODELS` に足し、
+`kind` をその名前にするだけで入る（`fit` は各玉ボケの `cx, cy, radius, t_grid, fit` を使える）。解析本体（`pipeline` / `confidence`）は変えない。
+`ConfigAndTemplateModelTest` が、差し替えとキャッシュキーを確かめている。
