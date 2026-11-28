@@ -96,3 +96,31 @@ test('missing ICC: EXIF R03, explicit Adobe RGB and ambiguous manual fallback',(
  assert.ok(green[0]<-.39&&green[2]<-.04);
  assert.deepEqual(jpegSegments(tagJPEG(new Uint8Array([255,216,255,217]),a.icc)).icc,a.icc);
 });
+
+
+import {weights,reduceRGBA,orientRGBA} from './public/resize.js';
+import {tagPNG} from './public/display.js';
+import {pngProfile} from './public/icc.js';
+test('linear antialiasing suppresses high-frequency checkerboard during fractional reduction',()=>{
+ const n=240,b=new Uint8ClampedArray(n*n*4);
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){let i=(y*n+x)*4,v=(x+y)%2?255:0;b.set([v,v,v,255],i)}
+ const out=reduceRGBA(n,n,23,23,(y,c)=>b.subarray(y*n*4,(y+c)*n*4));
+ const values=out.filter((_,i)=>i%4===0),min=Math.min(...values),max=Math.max(...values);
+ assert.ok(min>=186&&max<=189&&max-min<=2);
+ for(const t of weights(240,23))assert.ok(Math.abs(t.w.reduce((a,b)=>a+b,0)-1)<1e-10);
+});
+test('linear resize retains flat RGB color, source ICC and EXIF orientation',()=>{
+ let src=new Uint8ClampedArray(19*17*4);for(let i=0;i<src.length;i+=4)src.set([123,55,200,255],i);
+ for(const profile of [null,parseICC(standardAdobeRGB())]){
+  const out=reduceRGBA(19,17,7,9,(y,c)=>src.subarray(y*19*4,(y+c)*19*4),profile);
+  assert.ok(out.every((x,i)=>x===[123,55,200,255][i%4]));
+ }
+ const a=orientRGBA(new Uint8ClampedArray([1,0,0,255,2,0,0,255,3,0,0,255,4,0,0,255,5,0,0,255,6,0,0,255]),3,2,6);
+ assert.equal(a.w,2);assert.equal(a.h,3);assert.deepEqual(Array.from(a.rgba.filter((_,i)=>i%4===0)),[4,1,5,2,6,3]);
+});
+test('lossless display PNG retains source ICC bytes',async()=>{
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+ const icc=standardAdobeRGB(),tagged=await tagPNG(new Blob([png],{type:'image/png'}),icc);
+ const parsed=await pngProfile(new Uint8Array(await tagged.arrayBuffer()));
+ assert.deepEqual(parsed.icc,icc);
+});
