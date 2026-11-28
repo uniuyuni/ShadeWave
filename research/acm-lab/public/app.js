@@ -1,8 +1,9 @@
+import {PLAN_VERSION,planFor,reviewPairs,remaining,report} from './research.js';
 const $=id=>document.getElementById(id), clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const categories=[['global','全','#777'],['red','赤','#c85555'],['orange','橙','#cc8b4d'],['yellow','黄','#b8ad50'],['green','緑','#729b57'],['cyan','青緑','#4d9998'],['blue','青','#537cc0'],['purple','紫','#8b73b0'],['magenta','桃','#b96c99']];
 const labels={hls:'一般HLS（参考）',oklab_fixed:'OKLab・同じ固定マスク',oklab_base:'OKLab・固定色名スコア',oklab_adaptive:'OKLab・画像分布適応'};
 const sliders=[['dl','明度',-100,100,0],['dc','クロマ',-100,100,0],['hue','色相',-100,100,0],['separation','色分離',-100,100,0],['width','対照色域',30,200,100]];
-let category='green',input=null,queue=[],record=null,pair=0,worker=null,cancelled=false,busy=false,token='',rep={L:.60,C:.12,h:2.35},cloudItems=[],localItems=[];
+let category='green',input=null,queue=[],record=null,pair=0,worker=null,cancelled=false,busy=false,token='',rep={L:.60,C:.12,h:2.35},cloudItems=[],localItems=[],reviewBusy=false,voteBusy=false;
 function notice(s){$('notice').textContent=s}
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function options(){let o={category,sweep:$('sweep').checked};for(const [id] of sliders)o[id]=Number($(id).value)/100;return o}
@@ -32,25 +33,106 @@ function dataImage(bytes,w,h,mask=false){let c=canvas(w,h),ctx=c.getContext('2d'
 function demo(){let c=canvas(640,400),ctx=c.getContext('2d'),m=canvas(640,400),mx=m.getContext('2d');ctx.fillStyle='#93b5d0';ctx.fillRect(0,0,640,400);mx.fillStyle='#000';mx.fillRect(0,0,640,400);let seed=7;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};function ellipse(x,y,rx,ry,col,target){for(const [g,fill] of [[ctx,col],[mx,target?'#fff':'#000']]){g.fillStyle=fill;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill()}}for(let i=0;i<55;i++)ellipse(55+random()*365,25+random()*350,20+random()*40,9+random()*20,['#a5b343','#6b8c36','#315a36','#477c64','#9cae69','#75823c'][i%6],true);for(let i=0;i<9;i++)ellipse(475+i%3*48,90+Math.floor(i/3)*80,14,14,['#d0c346','#d1a33e','#a5b343'][i%3],false);let truth=Uint8Array.from({length:640*400},(_,i)=>0),mask=mx.getImageData(0,0,640,400).data;for(let i=0;i<truth.length;i++)truth[i]=mask[i*4]>127?1:0;return {name:'合成見本 v2',w:640,h:400,rgba:ctx.getImageData(0,0,640,400).data,truth,preview:c.toDataURL('image/jpeg',.9)}}
 async function decode(file){if(file.size>50*1024*1024)throw Error('50MBを超えるファイル');let b=await createImageBitmap(file,{imageOrientation:'from-image',colorSpaceConversion:'default'});let scale=Math.min(1,768/Math.max(b.width,b.height)),w=Math.max(1,Math.round(b.width*scale)),h=Math.max(1,Math.round(b.height*scale)),c=canvas(w,h),ctx=c.getContext('2d',{colorSpace:'srgb'});ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(b,0,0,w,h);b.close();return{name:file.name,w,h,rgba:ctx.getImageData(0,0,w,h).data,truth:null,preview:c.toDataURL('image/jpeg',.9)}}
 function showInput(v){input=v;$('source').src=v.preview;$('sourceName').textContent=v.name+' · '+v.w+'×'+v.h}
-$('demo').onclick=()=>{if(busy)return;queue=[];$('files').value='';showInput(demo());notice('合成見本（緑の意図マスクあり）')};
-$('files').onchange=async()=>{if(busy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){queue=[];notice(String(e))}};
+$('demo').onclick=()=>{if(busy||reviewBusy)return;queue=[];$('files').value='';showInput(demo());notice('合成見本（緑の意図マスクあり）')};
+$('files').onchange=async()=>{if(busy||reviewBusy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){queue=[];notice(String(e))}};
 const dbp=new Promise((resolve,reject)=>{let q=indexedDB.open('acm-lab-web',1);q.onupgradeneeded=()=>q.result.createObjectStore('experiments',{keyPath:'id'});q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
 async function dbop(mode,fn){let db=await dbp;return new Promise((resolve,reject)=>{let t=db.transaction('experiments',mode),r=fn(t.objectStore('experiments'));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
 const saveLocal=r=>dbop('readwrite',s=>s.put(r)), getLocal=id=>dbop('readonly',s=>s.get(id));
 async function api(path,init={}){if(!token)throw Error('秘密キーを入力してください');let res=await fetch('/api/'+path,{...init,headers:{Authorization:'Bearer '+token,...init.headers},cache:'no-store'});if(!res.ok){let msg=await res.json().catch(()=>({}));throw Error(msg.error||'HTTP '+res.status)}return res.json()}
 async function sync(r){if(!token)throw Error('先にクラウド接続してください');let body=JSON.stringify({...r,votes:[]});if(new Blob([body]).size>8*1024*1024)throw Error('結果が8MBを超えました。強度を1段階にしてください');await api('experiments/'+r.id,{method:'PUT',headers:{'Content-Type':'application/json','X-Lab-Name':encodeURIComponent(r.name)},body});for(const v of r.votes||[])if(!v.synced){let saved=await api('experiments/'+r.id+'/votes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});Object.assign(v,saved,{synced:true})}r.cloud=true;await saveLocal(r)}
-async function refresh(){try{localItems=await dbop('readonly',s=>s.getAll());}catch(e){localItems=[]}if(token)try{let data=await api('experiments');cloudItems=data.items;$('cloudState').textContent='クラウド接続済み'}catch(e){notice(String(e));$('cloudState').textContent='同期エラー'}else cloudItems=[];let all=new Map(cloudItems.map(x=>[x.id,x]));for(let r of localItems)all.set(r.id,{...all.get(r.id),...r});$('history').replaceChildren();for(const r of [...all.values()].sort((a,b)=>a.id.localeCompare(b.id))){let b=el('button',(cloudItems.some(x=>x.id===r.id)?'☁ ':'端末 ')+(r.name||r.id)+' · '+new Date(r.created).toLocaleString());b.onclick=()=>loadRecord(r.id);$('history').append(b)}if(!all.size)$('history').append(el('small','履歴なし'))}
-async function loadRecord(id){if(busy)return;try{let r=await getLocal(id);if(token&&cloudItems.some(x=>x.id===id)){let remote=await api('experiments/'+id),v=await api('experiments/'+id+'/votes'),pending=(r?.votes||[]).filter(x=>!x.synced);r={...remote,cloud:true,votes:[...v.votes.map(x=>({...x,synced:true})),...pending]};await saveLocal(r)}if(!r)throw Error('結果が見つかりません');record=r;input=null;queue=[];$('files').value='';showRecord();notice('履歴を表示中。再実験する場合は元画像を選択してください。')}catch(e){notice(String(e))}}
+async function refresh(){try{localItems=await dbop('readonly',s=>s.getAll());}catch(e){localItems=[]}if(token)try{let data=await api('experiments');cloudItems=data.items;$('cloudState').textContent='クラウド接続済み'}catch(e){notice(String(e));$('cloudState').textContent='同期エラー'}else cloudItems=[];let all=new Map(cloudItems.map(x=>[x.id,x]));for(let r of localItems)all.set(r.id,{...all.get(r.id),...r});$('history').replaceChildren();for(const r of [...all.values()].sort((a,b)=>a.id.localeCompare(b.id))){let b=el('button',(cloudItems.some(x=>x.id===r.id)?'☁ ':'端末 ')+(r.name||r.id)+' · '+new Date(r.created).toLocaleString());b.onclick=()=>loadRecord(r.id);$('history').append(b)}if(!all.size)$('history').append(el('small','履歴なし'));dashboard()}
+async function loadRecord(id){if(busy||reviewBusy||voteBusy)return;try{let r=await getLocal(id);if(token&&cloudItems.some(x=>x.id===id)){let remote=await api('experiments/'+id),v=await api('experiments/'+id+'/votes'),pending=(r?.votes||[]).filter(x=>!x.synced);r={...remote,cloud:true,votes:[...v.votes.map(x=>({...x,synced:true})),...pending]};await saveLocal(r)}if(!r)throw Error('結果が見つかりません');record=r;input=null;queue=[];$('files').value='';showRecord();notice('履歴を表示中。再実験する場合は元画像を選択してください。')}catch(e){notice(String(e))}}
 $('connect').onclick=async()=>{token=$('token').value.trim();try{await api('experiments');$('token').value='';await refresh();notice('接続成功。同じ秘密キーでスマホから接続できます。')}catch(e){token='';notice(String(e));$('cloudState').textContent='未接続'}};
 $('refresh').onclick=refresh;$('saveCloud').onclick=async()=>{try{if(!record)throw Error('実験結果なし');await sync(record);await refresh();notice('クラウド保存済み')}catch(e){notice(String(e))}};
 function compute(v,o){return new Promise((resolve,reject)=>{worker=new Worker('/engine.js');worker.onmessage=e=>{if(e.data.progress){notice(v.name+' · '+e.data.progress);return}worker.terminate();worker=null;if(e.data.error)reject(Error(e.data.error));else resolve(e.data.result)};worker.onerror=e=>{worker.terminate();worker=null;reject(Error(e.message||'Worker error'))};worker.postMessage({rgba:v.rgba,w:v.w,h:v.h,truth:o.category==='green'?v.truth:null,options:o});cancelCompute=()=>{if(worker){worker.terminate();worker=null;reject(Error('停止しました'))}}})}
 let cancelCompute=()=>{};$('cancel').onclick=()=>{cancelled=true;cancelCompute()};
-function makePairs(results){let pairs=[];for(let i=0;i<results.length-1;i++){if(results[i].strength!==results[i+1].strength)continue;let order=Math.random()<.5?[i,i+1]:[i+1,i];pairs.push(order)}return pairs}
-$('run').onclick=async()=>{if(busy)return;busy=true;cancelled=false;$('run').disabled=true;$('cancel').disabled=false;$('files').disabled=true;$('demo').disabled=true;let opts=options(),files=queue.slice(),count=files.length||1,syncErrors=0;$('progress').max=count;$('progress').value=0;try{for(let i=0;i<count;i++){if(cancelled)break;let v=files.length?await decode(files[i]):input;if(!v)throw Error('画像を選択');if(cancelled)break;showInput(v);let result=await compute(v,opts);let created=new Date().toISOString(),id=String(9999999999999-Date.now()).padStart(13,'0')+'-'+crypto.randomUUID();record={id,created,name:v.name,source:v.preview,w:v.w,h:v.h,options:opts,version:result.version,representative:result.representative,centers:result.centers,results:result.results.map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics,image:dataImage(x.rgba,v.w,v.h),mask:dataImage(x.mask,v.w,v.h,true)})),votes:[]};record.pairs=makePairs(record.results);await saveLocal(record);showRecord();if(token)try{await sync(record)}catch(e){syncErrors++;notice('端末には保存済み・同期失敗: '+e.message)}$('progress').value=i+1;await refresh()}notice(cancelled?'停止しました（完了済みの実験は保存）':'実験完了。ブラインド比較で評価してください。'+(syncErrors?' 同期失敗 '+syncErrors+'件（端末内保存済み）':record?.cloud?' クラウド保存済み。':' 端末内保存。'))}catch(e){notice(String(e))}finally{busy=false;$('run').disabled=false;$('cancel').disabled=true;$('files').disabled=false;$('demo').disabled=false}};
-function showRecord(){pair=0;rep=record.representative;category=record.options.category;for(const [id] of sliders)setSlider(id,record.options[id]??0);$('sweep').checked=record.options.sweep;updateCategory();$('mapNote').textContent='代表色の目標位置（個々の画素の結果ではない）';$('source').src=record.source;$('sourceName').textContent=record.name+' · 保存結果';$('detailPanel').hidden=true;$('blind').hidden=!record.pairs.length;$('emptyBlind').hidden=!!record.pairs.length;showPair()}
-function showPair(){if(!record?.pairs.length)return;let [a,b]=record.pairs[pair];$('imgA').src=record.results[a].image;$('imgB').src=record.results[b].image;$('pairNumber').textContent=(pair+1)+' / '+record.pairs.length;$('votes').textContent='このペアの評価 '+record.votes.filter(x=>x.pair===pair).length+'件';$('reason').value=''}
-$('nextPair').onclick=()=>{if(record){pair=(pair+1)%record.pairs.length;showPair()}};
-for(const b of document.querySelectorAll('[data-vote]'))b.onclick=async()=>{if(!record)return;let r=record,v={pair,choice:b.dataset.vote,reason:$('reason').value,time:new Date().toISOString(),id:crypto.randomUUID(),synced:false};r.votes.push(v);try{await saveLocal(r);if(token&&r.cloud){let x=await api('experiments/'+r.id+'/votes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});Object.assign(v,x,{synced:true});await saveLocal(r)}if(record===r){pair=(pair+1)%r.pairs.length;showPair()}notice('評価を保存しました')}catch(e){notice('評価の端末保存・同期を確認: '+e.message)}};
+async function execute(automatic){
+ if(busy||reviewBusy||voteBusy)return;
+ busy=true;cancelled=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord'])$(id).disabled=true;$('cancel').disabled=false;
+ let opts=options(),files=queue.slice(),count=files.length||1,syncErrors=0,done=0,failures=0,last=null,prepared=[];
+ $('progress').value=0;$('progress').max=count;
+ try{
+  if(automatic&&!files.length&&(!input||input.truth))showInput(demo());
+  if(!files.length&&!input)throw Error('写真を選択してください');
+  // Decode one file at a time. Do not keep all images in memory.
+  $('progress').max=automatic?count*2:count;
+  for(let i=0;i<count;i++){
+   if(cancelled)break;
+   let v;try{v=files.length?await decode(files[i]):input}catch(e){failures++;notice('画像読込失敗: '+e.message);continue}
+   if(cancelled)break;showInput(v);
+   let plans=automatic?planFor(v):[{id:'manual',label:'手動実験',options:opts}];
+   if(automatic&&plans.length===1)$('progress').max=Math.max(1,$('progress').max-1);
+   for(const task of plans){
+    if(cancelled)break;
+    notice((i+1)+'/'+count+'枚 · '+task.label);
+    let result=await compute(v,task.options);
+    let created=new Date().toISOString(),id=String(9999999999999-Date.now()).padStart(13,'0')+'-'+crypto.randomUUID();
+    let r={id,created,name:v.name,source:v.preview,w:v.w,h:v.h,options:task.options,task:{id:task.id,label:task.label,planVersion:automatic?PLAN_VERSION:'manual'},version:result.version,representative:result.representative,centers:result.centers,results:result.results.map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics,image:dataImage(x.rgba,v.w,v.h),mask:dataImage(x.mask,v.w,v.h,true)})),votes:[]};
+    r.pairs=reviewPairs(r.results,automatic);await saveLocal(r);last=r;record=r;done++;$('progress').value=done;renderReport(r);
+    if(token)try{await sync(r)}catch(e){syncErrors++}
+   }
+  }
+ }catch(e){if(!cancelled){failures++;notice('実験中断: '+e.message)}}
+ finally{
+  busy=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord'])$(id).disabled=false;$('cancel').disabled=true;
+  if(last){record=last;showRecord()}
+  await refresh();
+  if(done||cancelled)notice((cancelled?'停止 · ':'')+done+'件の実験を保存。'+(failures?' 失敗 '+failures+'件。':'')+(syncErrors?' 同期失敗 '+syncErrors+'件（端末内保存済み）。':token?' クラウド同期済み。':' 端末内保存。')+'「評価待ちを見る」から確認できます。');
+ }
+}
+$('run').onclick=()=>execute(false);$('autoRun').onclick=()=>execute(true);
+function renderReport(r){
+ $('reportLines').replaceChildren();
+ if(!r)return;
+ $('reportLines').append(el('h3',r.task?.label||'保存済み実験'),el('small',r.name));
+ for(const line of report(r))$('reportLines').append(el('p',line));
+}
+function dashboard(){
+ const ids=new Set([...localItems,...cloudItems].map(r=>r.id));
+ let known=localItems.filter(r=>Array.isArray(r.pairs)),pending=known.reduce((n,r)=>n+remaining(r).length,0),rated=known.reduce((n,r)=>n+r.pairs.length-remaining(r).length,0);
+ $('doneCount').textContent=ids.size;$('pendingCount').textContent=pending;$('ratedCount').textContent=rated;
+ const unknown=cloudItems.filter(r=>!known.some(x=>x.id===r.id)).length;
+ $('countNote').textContent=unknown?'クラウド未確認 '+unknown+'件。評価待ち検索で取得します。':token?'取得済みの端末・クラウド記録から集計（他端末の評価は再取得時に反映）':'端末内の記録から集計（クラウド接続で共有）';
+}
+async function findReview(exclude=null){
+ if(busy||reviewBusy||voteBusy)return;
+ reviewBusy=true;$('reviewNext').disabled=true;$('nextRecord').disabled=true;$('autoRun').disabled=true;
+ try{
+  await refresh();
+  let ids=[...new Set([...cloudItems,...localItems].map(r=>r.id))].sort();
+  if(exclude)ids=ids.filter(id=>id!==exclude);
+  for(let id of ids){
+   let r=await getLocal(id);
+   // For synced records refresh votes before trusting pending state.
+   if(token&&cloudItems.some(x=>x.id===id)){
+    let votes=await api('experiments/'+id+'/votes');
+    if(!r)r=await api('experiments/'+id);
+    let unsynced=(r.votes||[]).filter(x=>!x.synced&&x.id);
+    // A remotely loaded record has an empty vote list, by design.
+    r={...r,cloud:true,votes:[...votes.votes.map(x=>({...x,synced:true})),...unsynced]};await saveLocal(r);
+   }
+   if(r&&remaining(r).length){record=r;input=null;queue=[];$('files').value='';showRecord();await refresh();$('reviewPanel').scrollIntoView({behavior:'smooth',block:'start'});notice('評価待ちの実験を表示中');return}
+  }
+  await refresh();notice('取得済みの実験に未評価の組はありません。');
+ }catch(e){notice('評価待ち検索: '+e.message)}
+ finally{reviewBusy=false;$('reviewNext').disabled=false;$('nextRecord').disabled=false;$('autoRun').disabled=false}
+}
+$('reviewNext').onclick=()=>findReview();$('nextRecord').onclick=()=>findReview(record?.id);
+function showRecord(){pair=remaining(record)[0]??0;renderReport(record);rep=record.representative;category=record.options.category;for(const [id] of sliders)setSlider(id,record.options[id]??0);$('sweep').checked=record.options.sweep;updateCategory();$('mapNote').textContent='代表色の目標位置（個々の画素の結果ではない）';$('source').src=record.source;$('sourceName').textContent=record.name+' · 保存結果';$('detailPanel').hidden=true;$('blind').hidden=!remaining(record).length;$('emptyBlind').hidden=!!remaining(record).length;$('emptyBlind').textContent='この実験の評価は完了しました。「評価待ちを見る」で次へ。';showPair()}
+function showPair(){if(!record?.pairs.length)return;let [a,b]=record.pairs[pair];$('imgA').src=record.results[a].image;$('imgB').src=record.results[b].image;$('pairNumber').textContent=(record.pairs.length-remaining(record).length)+' / '+record.pairs.length+' 評価済み';$('reviewQuestion').textContent=(record.task?.label||'色彩補正')+'：自然で美しく、補正の意図に近い方を選んでください。';$('votes').textContent='このペアの評価 '+record.votes.filter(x=>x.pair===pair).length+'件';$('reason').value=''}
+$('nextPair').onclick=()=>{if(record?.pairs.length&&!voteBusy){let rest=remaining(record),i=rest.indexOf(pair);pair=rest.length?rest[(i+1)%rest.length]:(pair+1)%record.pairs.length;showPair()}};
+for(const button of document.querySelectorAll('[data-vote]'))button.onclick=async()=>{
+ if(!record||busy||reviewBusy||voteBusy)return;
+ voteBusy=true;let buttons=[...document.querySelectorAll('[data-vote]')];buttons.forEach(x=>x.disabled=true);
+ let r=record,v={pair,choice:button.dataset.vote,reason:$('reason').value,time:new Date().toISOString(),id:crypto.randomUUID(),synced:false},saved=false;
+ try{
+  r.votes.push(v);await saveLocal(r);saved=true;
+  if(token&&r.cloud){let x=await api('experiments/'+r.id+'/votes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});Object.assign(v,x,{synced:true});await saveLocal(r)}
+  if(record===r){let rest=remaining(r);if(rest.length){pair=rest[0];showPair()}else{$('blind').hidden=true;$('emptyBlind').hidden=false;$('emptyBlind').textContent='この実験の評価は完了しました。「評価待ちを見る」で次へ。'}renderReport(r)}
+  await refresh();notice('評価を保存しました');
+ }catch(e){if(!saved)r.votes=r.votes.filter(x=>x!==v);notice(saved?'端末に保存済み。同期失敗: '+e.message:'評価保存失敗: '+e.message)}
+ finally{voteBusy=false;buttons.forEach(x=>x.disabled=false)}
+};
 $('reveal').onclick=()=>{if(!record)return;$('detailPanel').hidden=false;$('results').replaceChildren();for(const r of record.results){let box=el('div',undefined,'result'),img=el('img'),mask=el('img'),title=el('h3',labels[r.mode]+' ×'+r.strength);img.src=r.image;mask.src=r.mask;img.alt='補正結果';mask.alt='選択マスク';box.append(title,img,el('small','選択マスク'),mask);for(const [k,v] of Object.entries(r.metrics))box.append(el('div',k+': '+(v===null?'対象外':Number(v).toFixed(4))));$('results').append(box)}let [a,b]=record.pairs[pair];notice('現在のペア: A='+labels[record.results[a].mode]+' / B='+labels[record.results[b].mode])};
 $('export').onclick=()=>{if(!record)return;let out={...record,source:undefined,results:record.results.map(({image,mask,...x})=>x)},url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));let a=el('a');a.href=url;a.download='acm-'+record.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-updateCategory();showInput(demo());notice('合成見本で実験できます');fetch('/api/status').then(r=>r.json()).then(x=>$('cloudState').textContent=x.configured?'秘密キーで接続':'端末内モード（同期未設定）').catch(()=>$('cloudState').textContent='端末内モード');refresh();
+updateCategory();showInput(demo());notice('「自動実験を開始」で、すぐに合成見本を検証できます。');fetch('/api/status').then(r=>r.json()).then(x=>$('cloudState').textContent=x.configured?'秘密キーで接続':'端末内モード（同期未設定）').catch(()=>$('cloudState').textContent='端末内モード');refresh();
