@@ -1,12 +1,12 @@
 {
   "name": "acm-lab",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node --check public/resize.js && node --check public/display.js && node --check public/icc.js && node --check public/research.js && node --check public/app.js && node --check public/engine.js && node --check worker.js && node --test test.mjs",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy --config wrangler.jsonc --no-x-provision"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
