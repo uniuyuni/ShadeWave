@@ -26,9 +26,12 @@ test('cloud endpoints fail closed and authenticated storage round trip',async()=
  async head(k){return map.has(k)?{}:null},
  async list({prefix}){return{objects:[...map].filter(([k])=>k.startsWith(prefix)).map(([k,x])=>({key:k,customMetadata:x.opts?.customMetadata,uploaded:new Date()})),truncated:false}}
  };
- const token='test-only-long-secret-123456789',env={IMAGES:bucket,LAB_TOKEN:token};
+ const token='test-only-long-secret-123456789',env={ACM_RESULTS:bucket,LAB_TOKEN:token};
  const req=(path,method='GET',body,auth=true)=>new Request('https://example.invalid/api/'+path,{method,body,headers:auth?{Authorization:'Bearer '+token}:{}});
  assert.equal((await worker.fetch(req('experiments'),{})).status,503);
+ assert.deepEqual(await (await worker.fetch(req('status'),{})).json(),{version:'0.4.4',storage:false,tokenConfigured:false,configured:false});
+ assert.deepEqual(await (await worker.fetch(req('status'),env)).json(),{version:'0.4.4',storage:true,tokenConfigured:true,configured:true});
+ assert.equal((await worker.fetch(req('experiments'),{ACM_RESULTS:bucket})).status,503);
  assert.equal((await worker.fetch(req('experiments','GET',undefined,false),env)).status,401);
  const id='8234567890123-12345678-1234-1234-1234-123456789012',route='experiments/'+id;
  assert.equal((await worker.fetch(req(route,'PUT','{"test":true}'),env)).status,200);
