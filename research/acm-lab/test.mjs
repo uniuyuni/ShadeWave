@@ -142,3 +142,15 @@ test('sharper positive lowpass step response without ringing',()=>{
  assert.ok(out[31]<=110&&out[32]>=237);
  assert.ok(out.every((x,i)=>!i||x>=out[i-1]));
 });
+
+test('stress diagnostic returns exactly two modes; gamut guard preserves saturated red instead of whitening',()=>{
+ const pix=new Uint8ClampedArray([255,0,0,255,230,10,20,255,160,30,35,255,120,80,75,255,40,40,40,255]);
+ const opts={category:'red',dl:.8,dc:1,hue:0,stressCompare:'red'};
+ const a=run(pix,5,1,opts);
+ assert.deepEqual(a.results.map(x=>x.mode),['oklab_adaptive','oklab_guarded']);
+ assert.ok(a.results[0].rgba[1]>50);
+ assert.deepEqual(Array.from(a.results[1].rgba.slice(0,4)),[255,0,0,255]);
+ assert.ok(a.results[1].metrics.limited_pct>0);
+ assert.deepEqual(run(pix,5,1,{...opts,stressCompare:'hls'}).results.map(x=>x.mode),['hls','oklab_guarded']);
+ assert.equal(run(pix,5,1,{...opts,stressCompare:null}).results.length,4);
+});
