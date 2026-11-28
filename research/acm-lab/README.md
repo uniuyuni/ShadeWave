@@ -1,4 +1,4 @@
-# ACM Lab Cloud 0.4.3
+# ACM Lab Cloud 0.4.4
 
 Adaptive Color Mixer research lab; independent of ShadeWave runtime and VeraTessera. Browser Web Worker performs SDR image processing in float32 OKLab with source RGB gamut. Workers serves static assets and R2 storage API. No PC server, Python, D1 or paid AI needed.
 
@@ -9,9 +9,9 @@ Adaptive Color Mixer research lab; independent of ShadeWave runtime and VeraTess
 - Production branch: main
 - Root directory: research/acm-lab
 - Build command: npm run build
-- Deploy command: npx wrangler deploy
+- Deploy command: npm run deploy (explicit config; automatic provisioning disabled with --no-x-provision)
 - Non-production builds: OFF recommended
-- Before deploying, enable R2 on the same Cloudflare account and create a private Standard-storage bucket named `acm-lab-images` (or reuse that bucket if it already exists). The explicit `IMAGES` binding in wrangler.jsonc avoids inheriting a missing binding on first deployment (API error 10057). Retry the latest main commit after the bucket exists. Do not enable public bucket access.
+- Before deploying, enable R2 on the same Cloudflare account and create a private Standard-storage bucket named `acm-lab-images` (or reuse that bucket if it already exists). The R2 binding is now `ACM_RESULTS` (same existing bucket, no data migration). The deploy script disables Wrangler automatic provisioning to avoid resource-inheritance ambiguity. For error 10057, verify the actual build log shows `npm run deploy` and `--no-x-provision`. If the error persists, inspect the latest uploaded Worker version and compare it with the deployed version; do not delete the bucket or Worker. GET /api/status reports storage and token availability separately without exposing secrets. Do not enable public bucket access.
 - After deployment: Settings > Variables and Secrets > Add > Secret, name LAB_TOKEN, value your own random secret of at least 24 chars (32+ recommended); deploy/save. Do not commit the secret or put it in build variables. Use the same token in browser on Mac and phone. Never expose a public R2 bucket.
 - Without token cloud API fails closed; local IndexedDB experiment mode works. Token kept only in browser memory. Uploaded results include filename, source thumbnail, processed images, masks, settings, numerical metrics and evaluations. All users sharing token can access the same workspace. R2 billing/usage limits apply; free-tier operation is a target, not an enforced billing cap.
 
