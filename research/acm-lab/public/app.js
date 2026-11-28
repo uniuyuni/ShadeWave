@@ -1,12 +1,12 @@
 import {reduceBitmap,orientRGBA,RESIZE_VERSION} from './resize.js';
-import {setManagedImage,releaseManagedImages} from './display.js';
+import {setManagedImage,releaseManagedImages,retryManagedImage} from './display.js';
 import {parseICC,jpegSegments,tagJPEG,pngProfile,applyMatrix,displayCapabilities,resolveInputColor} from './icc.js';
 import {PLAN_VERSION,planFor,reviewPairs,remaining,report} from './research.js';
 const $=id=>document.getElementById(id), clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const categories=[['global','全','#777'],['red','赤','#c85555'],['orange','橙','#cc8b4d'],['yellow','黄','#b8ad50'],['green','緑','#729b57'],['cyan','青緑','#4d9998'],['blue','青','#537cc0'],['purple','紫','#8b73b0'],['magenta','桃','#b96c99']];
 const labels={hls:'一般HLS（参考）',oklab_fixed:'OKLab・同じ固定マスク',oklab_base:'OKLab・固定色名スコア',oklab_adaptive:'OKLab・画像分布適応'};
 const sliders=[['dl','明度',-100,100,0],['dc','クロマ',-100,100,0],['hue','色相',-100,100,0],['separation','色分離',-100,100,0],['width','対照色域',30,200,100]];
-let category='green',input=null,queue=[],record=null,pair=0,worker=null,cancelled=false,busy=false,token='',rep={L:.60,C:.12,h:2.35},cloudItems=[],localItems=[],reviewBusy=false,voteBusy=false,mapProfile=null;
+let category='green',input=null,queue=[],record=null,pair=0,worker=null,cancelled=false,busy=false,token='',rep={L:.60,C:.12,h:2.35},cloudItems=[],localItems=[],reviewBusy=false,voteBusy=false,mapProfile=null,pairTransition=false;
 const displayInfo=displayCapabilities();
 function notice(s){$('notice').textContent=s}
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
@@ -48,7 +48,7 @@ async function decode(file){
  const profile=icc?parseICC(icc):null;
  // The stripped image is decoded as numeric RGB, not color-transformed to sRGB.
  const b=await createImageBitmap(new Blob([info.clean],{type}),{imageOrientation:'none',colorSpaceConversion:'none',premultiplyAlpha:'none'});
- let orient=info.orientation||1,scale=Math.min(1,768/Math.max(b.width,b.height)),bw=Math.max(1,Math.round(b.width*scale)),bh=Math.max(1,Math.round(b.height*scale)),scaled;
+ let orient=info.orientation||1,scale=Math.min(1,1024/Math.max(b.width,b.height)),bw=Math.max(1,Math.round(b.width*scale)),bh=Math.max(1,Math.round(b.height*scale)),scaled;
  try{scaled=reduceBitmap(b,bw,bh,profile)}finally{b.close()}
  const {rgba,w,h}=orientRGBA(scaled,bw,bh,orient);
  return {name:file.name,w,h,rgba,truth:null,profile,icc,colorLabel:resolved.label,colorSource:resolved.source,preview:dataImage(rgba,w,h,false,icc)};
@@ -62,7 +62,7 @@ async function dbop(mode,fn){let db=await dbp;return new Promise((resolve,reject
 const saveLocal=r=>dbop('readwrite',s=>s.put(r)), getLocal=id=>dbop('readonly',s=>s.get(id));
 async function api(path,init={}){if(!token)throw Error('秘密キーを入力してください');let res=await fetch('/api/'+path,{...init,headers:{Authorization:'Bearer '+token,...init.headers},cache:'no-store'});if(!res.ok){let msg=await res.json().catch(()=>({}));throw Error(msg.error||'HTTP '+res.status)}return res.json()}
 async function sync(r){if(!token)throw Error('先にクラウド接続してください');let body=JSON.stringify({...r,votes:[]});if(new Blob([body]).size>8*1024*1024)throw Error('結果が8MBを超えました。強度を1段階にしてください');await api('experiments/'+r.id,{method:'PUT',headers:{'Content-Type':'application/json','X-Lab-Name':encodeURIComponent(r.name)},body});for(const v of r.votes||[])if(!v.synced){let saved=await api('experiments/'+r.id+'/votes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});Object.assign(v,saved,{synced:true})}r.cloud=true;await saveLocal(r)}
-async function refresh(){try{localItems=await dbop('readonly',s=>s.getAll());}catch(e){localItems=[]}if(token)try{let data=await api('experiments');cloudItems=data.items;$('cloudState').textContent='クラウド接続済み'}catch(e){notice(String(e));$('cloudState').textContent='同期エラー'}else cloudItems=[];let all=new Map(cloudItems.map(x=>[x.id,x]));for(let r of localItems)all.set(r.id,{...all.get(r.id),...r});$('history').replaceChildren();for(const r of [...all.values()].sort((a,b)=>a.id.localeCompare(b.id))){let b=el('button',(cloudItems.some(x=>x.id===r.id)?'☁ ':'端末 ')+(r.name||r.id)+' · '+new Date(r.created).toLocaleString());b.onclick=()=>loadRecord(r.id);$('history').append(b)}if(!all.size)$('history').append(el('small','履歴なし'));dashboard()}
+async function refresh(){try{localItems=await dbop('readonly',s=>s.getAll());}catch(e){localItems=[]}if(token)try{let data=await api('experiments');cloudItems=data.items;$('cloudState').textContent='クラウド接続済み'}catch(e){notice(String(e));$('cloudState').textContent='同期エラー'}else cloudItems=[];let all=new Map(cloudItems.map(x=>[x.id,x]));for(let r of localItems)all.set(r.id,{...all.get(r.id),...r});$('history').replaceChildren();for(const r of [...all.values()].sort((a,b)=>a.id.localeCompare(b.id))){let b=el('button',(cloudItems.some(x=>x.id===r.id)?'☁ ':'端末 ')+(r.name||r.id)+(Array.isArray(r.pairs)&&!currentResize(r)?' [旧縮小]':'')+' · '+new Date(r.created).toLocaleString());b.onclick=()=>loadRecord(r.id);$('history').append(b)}if(!all.size)$('history').append(el('small','履歴なし'));dashboard()}
 async function loadRecord(id){if(busy||reviewBusy||voteBusy)return;try{let r=await getLocal(id);if(token&&cloudItems.some(x=>x.id===id)){let remote=await api('experiments/'+id),v=await api('experiments/'+id+'/votes'),pending=(r?.votes||[]).filter(x=>!x.synced);r={...remote,cloud:true,votes:[...v.votes.map(x=>({...x,synced:true})),...pending]};await saveLocal(r)}if(!r)throw Error('結果が見つかりません');record=r;input=null;queue=[];$('files').value='';showRecord();notice('履歴を表示中。再実験する場合は元画像を選択してください。')}catch(e){notice(String(e))}}
 $('connect').onclick=async()=>{token=$('token').value.trim();try{await api('experiments');$('token').value='';await refresh();notice('接続成功。同じ秘密キーでスマホから接続できます。')}catch(e){token='';notice(String(e));$('cloudState').textContent='未接続'}};
 $('refresh').onclick=refresh;$('saveCloud').onclick=async()=>{try{if(!record)throw Error('実験結果なし');await sync(record);await refresh();notice('クラウド保存済み')}catch(e){notice(String(e))}};
@@ -97,21 +97,31 @@ async function execute(automatic){
  }catch(e){if(!cancelled){failures++;notice('実験中断: '+e.message)}}
  finally{
   busy=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord','fallbackColor'])$(id).disabled=false;$('cancel').disabled=true;
-  if(last){record=last;showRecord()}
+  if(last){record=last;showRecord()}updateReviewReady();
   await refresh();
   if(done||cancelled)notice((cancelled?'停止 · ':'')+done+'件の実験を保存。'+(failures?' 失敗 '+failures+'件。':'')+(syncErrors?' 同期失敗 '+syncErrors+'件（端末内保存済み）。':token?' クラウド同期済み。':' 端末内保存。')+'「評価待ちを見る」から確認できます。');
  }
 }
 $('run').onclick=()=>execute(false);$('autoRun').onclick=()=>execute(true);
+function currentResize(r){return ['synthetic-native',RESIZE_VERSION].includes(r.colorManagement?.resize)}
+function updateReviewReady(){
+ const visible=!$('blind').hidden,states=[$('imgA').dataset.resizeState,$('imgB').dataset.resizeState],error=states.includes('error'),ready=visible&&!pairTransition&&states.every(s=>s==='ready');
+ for(const b of document.querySelectorAll('[data-vote]'))b.disabled=!ready||busy||reviewBusy||voteBusy;
+ $('reviewDisplayStatus').textContent=error?'比較画像の表示に失敗しました。再描画してください。':ready?'表示準備完了':visible?'同じ表示条件で画像を準備中…':'';
+ $('retryDisplay').hidden=!error||!visible;
+}
+document.addEventListener('acm-image-state',e=>{if(e.target.id==='imgA'||e.target.id==='imgB')updateReviewReady()});
+$('retryDisplay').onclick=()=>{retryManagedImage($('imgA'));retryManagedImage($('imgB'))};
 function renderReport(r){
  $('reportLines').replaceChildren();
  if(!r)return;
  $('reportLines').append(el('h3',r.task?.label||'保存済み実験'),el('small',r.name));
+ if(!currentResize(r))$('reportLines').append(el('p','旧縮小方式の記録です。新しい方式の評価と混ぜず、元画像から再実験してください。'));
  for(const line of report(r))$('reportLines').append(el('p',line));
 }
 function dashboard(){
  const ids=new Set([...localItems,...cloudItems].map(r=>r.id));
- let known=localItems.filter(r=>Array.isArray(r.pairs)),pending=known.reduce((n,r)=>n+remaining(r).length,0),rated=known.reduce((n,r)=>n+r.pairs.length-remaining(r).length,0);
+ let known=localItems.filter(r=>Array.isArray(r.pairs)),active=known.filter(r=>currentResize(r)||$('includeOld').checked),pending=active.reduce((n,r)=>n+remaining(r).length,0),rated=active.reduce((n,r)=>n+r.pairs.length-remaining(r).length,0);
  $('doneCount').textContent=ids.size;$('pendingCount').textContent=pending;$('ratedCount').textContent=rated;
  const unknown=cloudItems.filter(r=>!known.some(x=>x.id===r.id)).length;
  $('countNote').textContent=unknown?'クラウド未確認 '+unknown+'件。評価待ち検索で取得します。':token?'取得済みの端末・クラウド記録から集計（他端末の評価は再取得時に反映）':'端末内の記録から集計（クラウド接続で共有）';
@@ -133,18 +143,18 @@ async function findReview(exclude=null){
     // A remotely loaded record has an empty vote list, by design.
     r={...r,cloud:true,votes:[...votes.votes.map(x=>({...x,synced:true})),...unsynced]};await saveLocal(r);
    }
-   if(r&&remaining(r).length){record=r;input=null;queue=[];$('files').value='';showRecord();await refresh();$('reviewPanel').scrollIntoView({behavior:'smooth',block:'start'});notice('評価待ちの実験を表示中');return}
+   if(r&&remaining(r).length&&(currentResize(r)||$('includeOld').checked)){record=r;input=null;queue=[];$('files').value='';showRecord();await refresh();$('reviewPanel').scrollIntoView({behavior:'smooth',block:'start'});notice('評価待ちの実験を表示中');return}
   }
-  await refresh();notice('取得済みの実験に未評価の組はありません。');
+  await refresh();notice('現行縮小方式の未評価の組はありません。旧記録は履歴から確認できます。');
  }catch(e){notice('評価待ち検索: '+e.message)}
- finally{reviewBusy=false;$('reviewNext').disabled=false;$('nextRecord').disabled=false;$('autoRun').disabled=false}
+ finally{reviewBusy=false;$('reviewNext').disabled=false;$('nextRecord').disabled=false;$('autoRun').disabled=false;updateReviewReady()}
 }
-$('reviewNext').onclick=()=>findReview();$('nextRecord').onclick=()=>findReview(record?.id);
+$('includeOld').onchange=dashboard;$('reviewNext').onclick=()=>findReview();$('nextRecord').onclick=()=>findReview(record?.id);
 function showRecord(){pair=remaining(record)[0]??0;renderReport(record);rep=record.representative;mapProfile=record.colorManagement?.profile||null;$('colorInput').textContent=record.colorManagement?.input||'旧版記録・sRGB';category=record.options.category;for(const [id] of sliders)setSlider(id,record.options[id]??0);$('sweep').checked=record.options.sweep;updateCategory();$('mapNote').textContent='代表色の目標位置（個々の画素の結果ではない）';setManagedImage($('source'),record.source,record.w,record.h,true);$('sourceName').textContent=record.name+' · 保存結果 · '+(record.colorManagement?.input||'旧版 sRGB');$('detailPanel').hidden=true;$('blind').hidden=!remaining(record).length;$('emptyBlind').hidden=!!remaining(record).length;$('emptyBlind').textContent='この実験の評価は完了しました。「評価待ちを見る」で次へ。';showPair()}
-function showPair(){if(!record?.pairs.length)return;let [a,b]=record.pairs[pair];setManagedImage($('imgA'),record.results[a].image,record.w,record.h);setManagedImage($('imgB'),record.results[b].image,record.w,record.h);$('pairNumber').textContent=(record.pairs.length-remaining(record).length)+' / '+record.pairs.length+' 評価済み';$('reviewQuestion').textContent=(record.task?.label||'色彩補正')+'：自然で美しく、補正の意図に近い方を選んでください。';$('votes').textContent='このペアの評価 '+record.votes.filter(x=>x.pair===pair).length+'件';$('reason').value=''}
+function showPair(){if(!record?.pairs.length){updateReviewReady();return}let [a,b]=record.pairs[pair];pairTransition=true;setManagedImage($('imgA'),record.results[a].image,record.w,record.h);setManagedImage($('imgB'),record.results[b].image,record.w,record.h);pairTransition=false;updateReviewReady();$('pairNumber').textContent=(record.pairs.length-remaining(record).length)+' / '+record.pairs.length+' 評価済み';$('reviewQuestion').textContent=(record.task?.label||'色彩補正')+'：自然で美しく、補正の意図に近い方を選んでください。';$('votes').textContent='このペアの評価 '+record.votes.filter(x=>x.pair===pair).length+'件';$('reason').value=''}
 $('nextPair').onclick=()=>{if(record?.pairs.length&&!voteBusy){let rest=remaining(record),i=rest.indexOf(pair);pair=rest.length?rest[(i+1)%rest.length]:(pair+1)%record.pairs.length;showPair()}};
 for(const button of document.querySelectorAll('[data-vote]'))button.onclick=async()=>{
- if(!record||busy||reviewBusy||voteBusy)return;
+ if(!record||busy||reviewBusy||voteBusy||pairTransition||[$('imgA'),$('imgB')].some(img=>img.dataset.resizeState!=='ready'))return;
  voteBusy=true;let buttons=[...document.querySelectorAll('[data-vote]')];buttons.forEach(x=>x.disabled=true);
  let r=record,v={pair,choice:button.dataset.vote,reason:$('reason').value,time:new Date().toISOString(),id:crypto.randomUUID(),synced:false},saved=false;
  try{
@@ -153,7 +163,7 @@ for(const button of document.querySelectorAll('[data-vote]'))button.onclick=asyn
   if(record===r){let rest=remaining(r);if(rest.length){pair=rest[0];showPair()}else{$('blind').hidden=true;$('emptyBlind').hidden=false;$('emptyBlind').textContent='この実験の評価は完了しました。「評価待ちを見る」で次へ。'}renderReport(r)}
   await refresh();notice('評価を保存しました');
  }catch(e){if(!saved)r.votes=r.votes.filter(x=>x!==v);notice(saved?'端末に保存済み。同期失敗: '+e.message:'評価保存失敗: '+e.message)}
- finally{voteBusy=false;buttons.forEach(x=>x.disabled=false)}
+ finally{voteBusy=false;updateReviewReady()}
 };
 $('reveal').onclick=()=>{if(!record)return;$('detailPanel').hidden=false;releaseManagedImages($('results'));$('results').replaceChildren();for(const r of record.results){let box=el('div',undefined,'result'),img=el('img'),mask=el('img'),title=el('h3',labels[r.mode]+' ×'+r.strength);setManagedImage(img,r.image,record.w,record.h);setManagedImage(mask,r.mask,record.w,record.h);img.alt='補正結果';mask.alt='選択マスク';box.append(title,img,el('small','選択マスク'),mask);for(const [k,v] of Object.entries(r.metrics))box.append(el('div',k+': '+(v===null?'対象外':Number(v).toFixed(4))));$('results').append(box)}let [a,b]=record.pairs[pair]||[];if(a===undefined)return;notice('現在のペア: A='+labels[record.results[a].mode]+' / B='+labels[record.results[b].mode])};
 $('export').onclick=()=>{if(!record)return;let out={...record,source:undefined,results:record.results.map(({image,mask,...x})=>x)},url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));let a=el('a');a.href=url;a.download='acm-'+record.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
