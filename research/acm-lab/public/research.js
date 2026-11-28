@@ -24,7 +24,7 @@ export function reviewPairs(results,automatic=false){
   // Adjacent ablations; comparison strength is identical, not calibrated equal visual effect.
   for(const [a,b] of [['hls','oklab_fixed'],['oklab_fixed','oklab_base'],['oklab_base','oklab_adaptive']]){
    const i=results.findIndex(r=>r.mode===a&&r.strength===1),j=results.findIndex(r=>r.mode===b&&r.strength===1);
-   if(i>=0&&j>=0)pairs.push(Math.random()<.5?[i,j]:[j,i]);
+   if(i>=0&&j>=0&&(!results[i].image||results[i].image!==results[j].image))pairs.push(Math.random()<.5?[i,j]:[j,i]);
   }
  }else for(let i=0;i<results.length-1;i++){if(results[i].strength!==results[i+1].strength)continue;pairs.push(Math.random()<.5?[i,i+1]:[i+1,i])}
  return pairs;
@@ -45,7 +45,11 @@ export function report(record){
  }else lines.push('実写には正解マスクがないため、選択精度の優劣は自動判定しません。');
  if(a&&b){lines.push('補正された面積：固定色名 '+a.metrics.affected_pct.toFixed(1)+'% → 画像適応 '+b.metrics.affected_pct.toFixed(1)+'%。面積だけで良否は決まりません。')}
  const pending=remaining(record).length;
- lines.push(pending?'次に必要な判断：写真を比較して自然さ・好みを評価（残り '+pending+' 組）。':'この実験の比較評価は完了。別の実写でも再現するか確認してください。');
+ const votes=record.votes||[],wins={};let ties=0,rejects=0;
+ for(const v of votes){if(v.choice==='tie'){ties++;continue}if(v.choice==='reject'){rejects++;continue}const indices=record.pairs?.[v.pair],i=indices?.[v.choice==='A'?0:1],mode=r[i]?.mode;if(mode)wins[mode]=(wins[mode]||0)+1;}
+ const titles={hls:'一般HLS',oklab_fixed:'OKLab固定範囲',oklab_base:'固定色名',oklab_adaptive:'画像適応'};
+ if(votes.length)lines.push('官能評価（票数・対戦回数は方式ごとに異なる）：'+Object.entries(wins).map(([k,v])=>(titles[k]||k)+' '+v+'票').concat(['差なし '+ties+'票','両方不適 '+rejects+'票']).join(' / ')+'。');
+ lines.push(pending?'次に必要な判断：写真を比較して自然さ・好みを評価（残り '+pending+' 組）。':(record.pairs?.length?'この実験の比較評価は完了。別の実写でも再現するか確認してください。':'比較候補の表示画像が一致、または比較可能な組がありません。評価は省略。'));
  lines.push('方式の採否は複数画像・公平な補正強度・ShadeWave現行方式との比較後に判断します。');
  return lines;
 }
