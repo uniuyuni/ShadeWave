@@ -1,0 +1,14 @@
+{
+  "name": "acm-lab",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node --check public/app.js && node --check public/engine.js && node --check worker.js && node --test test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
