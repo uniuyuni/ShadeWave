@@ -1,10 +1,10 @@
 {
   "name": "acm-lab",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node --check public/app.js && node --check public/engine.js && node --check worker.js && node --test test.mjs",
+    "build": "node --check public/research.js && node --check public/app.js && node --check public/engine.js && node --check worker.js && node --test test.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
