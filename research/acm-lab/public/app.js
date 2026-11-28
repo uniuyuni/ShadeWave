@@ -188,5 +188,25 @@ for(const button of document.querySelectorAll('[data-vote]'))button.onclick=asyn
  finally{voteBusy=false;updateReviewReady()}
 };
 $('reveal').onclick=()=>{if(!record)return;$('detailPanel').hidden=false;releaseManagedImages($('results'));$('results').replaceChildren();for(const r of record.results){let box=el('div',undefined,'result'),img=el('img'),mask=el('img'),title=el('h3',labels[r.mode]+' ×'+r.strength);setManagedImage(img,r.image,record.w,record.h);setManagedImage(mask,r.mask,record.w,record.h);img.alt='補正結果';mask.alt='選択マスク';box.append(title,img,el('small','選択マスク'),mask);for(const [k,v] of Object.entries(r.metrics))box.append(el('div',k+': '+(v===null?'対象外':Number(v).toFixed(4))));$('results').append(box)}let [a,b]=record.pairs[pair]||[];if(a===undefined)return;notice('現在のペア: A='+labels[record.results[a].mode]+' / B='+labels[record.results[b].mode])};
+// Export all stored evidence in one action, without photos, masks or secrets.
+$('exportAll').onclick=async()=>{
+ if(busy||reviewBusy||voteBusy)return;
+ const button=$('exportAll');button.disabled=true;
+ try{
+  const ids=await dbop('readonly',s=>s.getAllKeys()),records=[];
+  for(const id of ids){
+   const r=await getLocal(id);if(!r)continue;
+   records.push({id:r.id,created:r.created,name:r.name,w:r.w,h:r.h,version:r.version,task:r.task,options:r.options,
+    colorManagement:r.colorManagement,representative:r.representative,centers:r.centers,
+    results:(r.results||[]).map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics})),
+    pairs:r.pairs||[],votes:(r.votes||[]).map(v=>({pair:v.pair,choice:v.choice,reason:v.reason,time:v.time,id:v.id})),screening:r.screening});
+  }
+  if(!records.length){notice('このブラウザに実験記録がありません。実験を行ったブラウザで出力してください。');return}
+  const out={schema:'acm-evidence-1',exported:new Date().toISOString(),scope:'local IndexedDB; not an exhaustive cloud export',records};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'})),a=el('a');
+  a.href=url;a.download='ACM-evidence-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  notice(records.length+'件の実験・評価を一括出力しました。画像は含みません。追加の目視評価は不要です。');
+ }catch(e){notice('一括出力失敗：'+e.message)}finally{button.disabled=false}
+};
 $('export').onclick=()=>{if(!record)return;let out={...record,source:undefined,results:record.results.map(({image,mask,...x})=>x)},url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));let a=el('a');a.href=url;a.download='acm-'+record.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('displayInfo').textContent=displayInfo.gamut+' / P3 Canvas '+(displayInfo.canvasP3?'対応':'未確認')+' / float16 '+(displayInfo.float16?'対応':'未確認')+'（実際のモニターICCの正確性は判定できません）';updateCategory();showInput(demo());notice('「自動実験を開始」で、すぐに合成見本を検証できます。');fetch('/api/status').then(r=>r.json()).then(x=>$('cloudState').textContent=x.configured?'秘密キーで接続':!x.storage?'R2未接続（端末内モード）':'LAB_TOKEN未設定（端末内モード）').catch(()=>$('cloudState').textContent='端末内モード');refresh();
