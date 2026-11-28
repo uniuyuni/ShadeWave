@@ -1,11 +1,11 @@
 // Separable positive low-pass filter. The support grows with reduction ratio.
 // Filter in linear source RGB, then encode using the original profile TRCs.
-export const RESIZE_VERSION='linear-gaussian-v1';
+export const RESIZE_VERSION='linear-gaussian-v2';
 const clip=x=>Math.max(0,Math.min(1,x));
 export function weights(src,dst){
  if(!Number.isInteger(src)||!Number.isInteger(dst)||dst<1||src<dst)throw Error('Invalid reduction dimensions');
  if(src===dst)return Array.from({length:dst},(_,i)=>({start:i,w:[1]}));
- const scale=src/dst,sigma=.55*scale,radius=3*sigma;
+ const scale=src/dst,sigma=.46*scale,radius=3.5*sigma;
  return Array.from({length:dst},(_,i)=>{
   const center=(i+.5)*scale-.5,start=Math.max(0,Math.ceil(center-radius)),end=Math.min(src-1,Math.floor(center+radius));
   const w=Array.from({length:end-start+1},(_,j)=>Math.exp(-.5*((start+j-center)/sigma)**2));
