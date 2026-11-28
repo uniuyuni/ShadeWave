@@ -11,7 +11,7 @@ Adaptive Color Mixer research lab; independent of ShadeWave runtime and VeraTess
 - Build command: npm run build
 - Deploy command: npx wrangler deploy
 - Non-production builds: OFF recommended
-- R2 must be enabled on account. Wrangler automatic provisioning creates/binds IMAGES; if permission or provisioning fails, enable R2 and create a private bucket, then set its bucket_name in wrangler.jsonc.
+- Before deploying, enable R2 on the same Cloudflare account and create a private Standard-storage bucket named `acm-lab-images` (or reuse that bucket if it already exists). The explicit `IMAGES` binding in wrangler.jsonc avoids inheriting a missing binding on first deployment (API error 10057). Retry the latest main commit after the bucket exists. Do not enable public bucket access.
 - After deployment: Settings > Variables and Secrets > Add > Secret, name LAB_TOKEN, value your own random secret of at least 24 chars (32+ recommended); deploy/save. Do not commit the secret or put it in build variables. Use the same token in browser on Mac and phone. Never expose a public R2 bucket.
 - Without token cloud API fails closed; local IndexedDB experiment mode works. Token kept only in browser memory. Uploaded results include filename, source thumbnail, processed images, masks, settings, numerical metrics and evaluations. All users sharing token can access the same workspace. R2 billing/usage limits apply; free-tier operation is a target, not an enforced billing cap.
 
