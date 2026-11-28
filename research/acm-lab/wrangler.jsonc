@@ -13,7 +13,8 @@
   },
   "r2_buckets": [
     {
-      "binding": "IMAGES"
+      "binding": "IMAGES",
+      "bucket_name": "acm-lab-images"
     }
   ]
 }
