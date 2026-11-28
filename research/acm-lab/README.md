@@ -39,3 +39,6 @@ Build validates JS syntax and runs numerical and mock cloud API tests. Real Clou
 
 ## Evidence handoff (0.4.6)
 The report panel's 全実験・評価を一括出力 button exports existing local IndexedDB records, numerical metrics, pair mappings and votes in one JSON file, without image data or credentials. No additional experiment or cloud synchronization is required for the local export. Cloud-only records not loaded on this browser are not included. Keep old and current versions distinct when analyzing evidence; do not interpret missing votes as ties.
+
+## Strong adjustment diagnostic (0.4.7)
+The optional two-image comparison reuses a locally stored, current-resize red preview selected by reject votes and pre-gamut fraction (JPEG preview, not original RAW), or uses the selected input for the HLS comparison. It compares legacy ACM or reference HLS with an experimental line-search gamut guard at L ±80 and C +100. The guard restricts requested OKLab displacement to the source RGB gamut, which can preserve color direction but stall saturated pixels. Equal UI settings are not matched perceptual strengths. Diagnostic images and votes are not saved or synced; this is not an adoption decision.
