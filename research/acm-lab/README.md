@@ -1,4 +1,4 @@
-# ACM Lab Cloud 0.4.5
+# ACM Lab Cloud 0.4.6
 
 Adaptive Color Mixer research lab; independent of ShadeWave runtime and VeraTessera. Browser Web Worker performs SDR image processing in float32 OKLab with source RGB gamut. Workers serves static assets and R2 storage API. No PC server, Python, D1 or paid AI needed.
 
@@ -36,3 +36,6 @@ npm run build
 npm run dev
 
 Build validates JS syntax and runs numerical and mock cloud API tests. Real Cloudflare deployment and mobile hardware tests are separate. Main ShadeWave code unchanged.
+
+## Evidence handoff (0.4.6)
+The report panel's 全実験・評価を一括出力 button exports existing local IndexedDB records, numerical metrics, pair mappings and votes in one JSON file, without image data or credentials. No additional experiment or cloud synchronization is required for the local export. Cloud-only records not loaded on this browser are not included. Keep old and current versions distinct when analyzing evidence; do not interpret missing votes as ties.
