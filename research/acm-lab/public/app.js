@@ -1,4 +1,4 @@
-import {parseICC,jpegSegments,tagJPEG,pngProfile,applyMatrix,displayCapabilities} from './icc.js';
+import {parseICC,jpegSegments,tagJPEG,pngProfile,applyMatrix,displayCapabilities,resolveInputColor} from './icc.js';
 import {PLAN_VERSION,planFor,reviewPairs,remaining,report} from './research.js';
 const $=id=>document.getElementById(id), clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const categories=[['global','全','#777'],['red','赤','#c85555'],['orange','橙','#cc8b4d'],['yellow','黄','#b8ad50'],['green','緑','#729b57'],['cyan','青緑','#4d9998'],['blue','青','#537cc0'],['purple','紫','#8b73b0'],['magenta','桃','#b96c99']];
@@ -42,8 +42,8 @@ async function decode(file){
  if(bytes[0]===255&&bytes[1]===216){info=jpegSegments(bytes);type='image/jpeg'}
  else if(bytes[0]===137&&bytes[1]===80){info=await pngProfile(bytes);type='image/png'}
  else throw Error('ICC対応版ではJPEG・PNGのみ。RAW、HEIC等は未対応です');
- if(!info.icc&&(info.exifAdobe||info.exifColor===2||info.exifColor===65535))throw Error('Adobe RGBまたは未定義のEXIF色空間ですがICCがありません。ICCを埋め込んで書き出してください。');
- const profile=info.icc?parseICC(info.icc):null;
+ const resolved=resolveInputColor(info,$('fallbackColor').value),icc=resolved.icc;
+ const profile=icc?parseICC(icc):null;
  // The stripped image is decoded as numeric RGB, not color-transformed to sRGB.
  const b=await createImageBitmap(new Blob([info.clean],{type}),{imageOrientation:'none',colorSpaceConversion:'none',premultiplyAlpha:'none'});
  let orient=info.orientation||1,swap=orient>=5,scale=Math.min(1,768/Math.max(b.width,b.height)),bw=Math.max(1,Math.round(b.width*scale)),bh=Math.max(1,Math.round(b.height*scale)),w=swap?bh:bw,h=swap?bw:bh,c=canvas(w,h),ctx=c.getContext('2d',{colorSpace:'srgb'});
@@ -51,11 +51,12 @@ async function decode(file){
  let transforms={1:[1,0,0,1,0,0],2:[-1,0,0,1,w,0],3:[-1,0,0,-1,w,h],4:[1,0,0,-1,0,h],5:[0,1,1,0,0,0],6:[0,1,-1,0,w,0],7:[0,-1,-1,0,w,h],8:[0,-1,1,0,0,h]};
  ctx.setTransform(...transforms[orient]);ctx.drawImage(b,0,0,bw,bh);b.close();
  let rgba=ctx.getImageData(0,0,w,h).data;
- return {name:file.name,w,h,rgba,truth:null,profile,icc:info.icc,colorLabel:profile?profile.name:'ICCなし・sRGB仮定',preview:dataImage(rgba,w,h,false,info.icc)};
+ return {name:file.name,w,h,rgba,truth:null,profile,icc,colorLabel:resolved.label,colorSource:resolved.source,preview:dataImage(rgba,w,h,false,icc)};
 }
 function showInput(v){input=v;mapProfile=v.profile||null;drawMap();$('source').src=v.preview;$('sourceName').textContent=v.name+' · '+v.w+'×'+v.h+' · '+(v.colorLabel||'sRGB 合成見本');$('colorInput').textContent=v.colorLabel||'sRGB 合成見本'}
 $('demo').onclick=()=>{if(busy||reviewBusy)return;queue=[];$('files').value='';showInput(demo());notice('合成見本（緑の意図マスクあり）')};
 $('files').onchange=async()=>{if(busy||reviewBusy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){input=null;notice(String(e))}};
+$('fallbackColor').onchange=async()=>{if(busy||reviewBusy||!queue.length)return;try{showInput(await decode(queue[0]));notice('色空間を設定しました。自動実験を開始できます。')}catch(e){input=null;notice(String(e))}};
 const dbp=new Promise((resolve,reject)=>{let q=indexedDB.open('acm-lab-web',1);q.onupgradeneeded=()=>q.result.createObjectStore('experiments',{keyPath:'id'});q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
 async function dbop(mode,fn){let db=await dbp;return new Promise((resolve,reject)=>{let t=db.transaction('experiments',mode),r=fn(t.objectStore('experiments'));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
 const saveLocal=r=>dbop('readwrite',s=>s.put(r)), getLocal=id=>dbop('readonly',s=>s.get(id));
@@ -69,7 +70,7 @@ function compute(v,o){return new Promise((resolve,reject)=>{worker=new Worker('/
 let cancelCompute=()=>{};$('cancel').onclick=()=>{cancelled=true;cancelCompute()};
 async function execute(automatic){
  if(busy||reviewBusy||voteBusy)return;
- busy=true;cancelled=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord'])$(id).disabled=true;$('cancel').disabled=false;
+ busy=true;cancelled=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord','fallbackColor','fallbackColor'])$(id).disabled=true;$('cancel').disabled=false;
  let opts=options(),files=queue.slice(),count=files.length||1,syncErrors=0,done=0,failures=0,last=null,prepared=[];
  $('progress').value=0;$('progress').max=count;
  try{
@@ -88,7 +89,7 @@ async function execute(automatic){
     notice((i+1)+'/'+count+'枚 · '+task.label);
     let result=await compute(v,task.options);
     let created=new Date().toISOString(),id=String(9999999999999-Date.now()).padStart(13,'0')+'-'+crypto.randomUUID();
-    let r={id,created,name:v.name,source:v.preview,w:v.w,h:v.h,colorManagement:{input:v.colorLabel||'sRGB 合成見本',working:'OKLab float32 / source RGB gamut',output:v.profile?'source ICC tagged JPEG':'sRGB JPEG',profile:v.profile?{name:v.profile.name,matrix:v.profile.matrix,inverse:v.profile.inverse}:null,display:displayInfo},options:task.options,task:{id:task.id,label:task.label,planVersion:automatic?PLAN_VERSION:'manual'},version:result.version,representative:result.representative,centers:result.centers,results:result.results.map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics,image:dataImage(x.rgba,v.w,v.h,false,v.icc),mask:dataImage(x.mask,v.w,v.h,true)})),votes:[]};
+    let r={id,created,name:v.name,source:v.preview,w:v.w,h:v.h,colorManagement:{input:v.colorLabel||'sRGB 合成見本',source:v.colorSource||'synthetic-srgb',working:'OKLab float32 / source RGB gamut',output:v.profile?'source ICC tagged JPEG':'sRGB JPEG',profile:v.profile?{name:v.profile.name,matrix:v.profile.matrix,inverse:v.profile.inverse}:null,display:displayInfo},options:task.options,task:{id:task.id,label:task.label,planVersion:automatic?PLAN_VERSION:'manual'},version:result.version,representative:result.representative,centers:result.centers,results:result.results.map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics,image:dataImage(x.rgba,v.w,v.h,false,v.icc),mask:dataImage(x.mask,v.w,v.h,true)})),votes:[]};
     r.pairs=reviewPairs(r.results,automatic);await saveLocal(r);last=r;record=r;done++;$('progress').value=done;renderReport(r);
     if(token)try{await sync(r)}catch(e){syncErrors++}
    }
