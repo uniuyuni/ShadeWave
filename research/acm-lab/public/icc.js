@@ -89,7 +89,42 @@ export async function pngProfile(bytes){
   i=end;if(t==='IEND')break;
  }
  if(!icc&&!srgb&&other){let std=[31270,32900,64000,33000,30000,60000,15000,6000];if(gamma!==45455||!chroma||chroma.some((x,i)=>Math.abs(x-std[i])>5))fail('PNG without ICC has non-sRGB or ambiguous color metadata');}
- return {icc,clean:concat(parts),orientation:1};
+ return {icc,clean:concat(parts),orientation:1,srgb};
 }
 export function applyMatrix(m,r,g,b){return [m[0]*r+m[1]*g+m[2]*b,m[3]*r+m[4]*g+m[5]*b,m[6]*r+m[7]*g+m[8]*b]}
 export function displayCapabilities(){let gamut=matchMedia('(color-gamut: rec2020)').matches?'Rec.2020':matchMedia('(color-gamut: p3)').matches?'P3相当以上':'sRGB相当または不明';let canvasP3=false,float16=false;try{let c=document.createElement('canvas'),x=c.getContext('2d',{colorSpace:'display-p3',colorType:'float16'});canvasP3=x?.getContextAttributes?.().colorSpace==='display-p3';float16=x?.getImageData(0,0,1,1,{colorSpace:'display-p3',pixelFormat:'rgba-float16'}).pixelFormat==='rgba-float16'}catch{}return {gamut,canvasP3,float16,ua:navigator.userAgent}}
+
+// A locally constructed ICC v4 matrix profile for the standard Adobe RGB (1998)
+// encoding, not Adobe's proprietary profile file. D50-adapted primaries and
+// gamma 563/256 from the published encoding specification.
+export function standardAdobeRGB(){
+ const str=(b,o,s)=>b.set(Array.from(s,c=>c.charCodeAt(0)),o);
+ const block=(type,n)=>{let b=new Uint8Array(n);str(b,0,type);return b};
+ const fixed=(b,o,x)=>new DataView(b.buffer).setInt32(o,Math.round(x*65536));
+ const xyz=values=>{let b=block('XYZ ',20);values.forEach((x,i)=>fixed(b,8+4*i,x));return b};
+ const mluc=s=>{let b=block('mluc',28+2*s.length),v=new DataView(b.buffer);v.setUint32(8,1);v.setUint32(12,12);str(b,16,'enUS');v.setUint32(20,2*s.length);v.setUint32(24,28);for(let i=0;i<s.length;i++)v.setUint16(28+2*i,s.charCodeAt(i));return b};
+ const trc=block('curv',14),tv=new DataView(trc.buffer);tv.setUint32(8,1);tv.setUint16(12,563);
+ const chad=block('sf32',44);inv(adapt).forEach((x,i)=>fixed(chad,8+4*i,x));
+ const tags=[['desc',mluc('Adobe RGB (1998) - ACM standard encoding')],['cprt',mluc('ACM generated from public color encoding specification')],['wtpt',xyz([.9642,1,.8249])],['chad',chad],['rXYZ',xyz([.6097559,.3111242,.0194811])],['gXYZ',xyz([.2052401,.625656,.0608902])],['bXYZ',xyz([.149224,.0632197,.7448387])],['rTRC',trc],['gTRC',trc],['bTRC',trc]];
+ const align=n=>(n+3)&~3;
+ let offset=132+12*tags.length,size=offset+tags.reduce((n,[,b])=>n+align(b.length),0),b=new Uint8Array(size),v=new DataView(b.buffer);
+ v.setUint32(0,size);v.setUint32(8,0x04300000);str(b,12,'mntr');str(b,16,'RGB ');str(b,20,'XYZ ');[2026,11,28,0,0,0].forEach((x,i)=>v.setUint16(24+2*i,x));str(b,36,'acsp');v.setUint32(64,1);[.9642,1,.8249].forEach((x,i)=>fixed(b,68+4*i,x));v.setUint32(128,tags.length);
+ tags.forEach(([name,t],i)=>{let o=132+12*i;str(b,o,name);v.setUint32(o+4,offset);v.setUint32(o+8,t.length);b.set(t,offset);offset+=align(t.length)});
+ return b;
+}
+export function resolveInputColor(info, fallback='auto'){
+ if(info.icc)return {icc:info.icc,label:parseICC(info.icc).name,source:'embedded-icc'};
+ // Explicit EXIF 2 is a widely used nonstandard Adobe RGB code. R03 is DCF
+ // Adobe RGB; 65535 by itself is uncalibrated, not an Adobe RGB identifier.
+ if(info.exifAdobe&&info.exifColor===1){
+  if(fallback==='auto')fail('EXIF色空間が矛盾しています。写真の色空間を指定してください。');
+ }else if(info.exifAdobe||info.exifColor===2){
+  return {icc:standardAdobeRGB(),label:'Adobe RGB (1998)・EXIFから判定',source:'exif-adobe'};
+ }else if(info.exifColor===1||info.srgb){
+  return {icc:null,label:'sRGB・メタデータから判定',source:'metadata-srgb'};
+ }
+ if(fallback==='adobe')return {icc:standardAdobeRGB(),label:'Adobe RGB (1998)・手動指定',source:'manual-adobe'};
+ if(fallback==='srgb')return {icc:null,label:'sRGB・手動指定',source:'manual-srgb'};
+ if(info.exifColor!==null&&info.exifColor!==undefined)fail('ICCなし・EXIF色空間が未定義です。「ICCなし画像の色空間」で指定してください。');
+ return {icc:null,label:'ICCなし・sRGB仮定（未確認）',source:'assumed-srgb'};
+}
