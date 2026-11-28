@@ -1,9 +1,11 @@
+import {parseICC,jpegSegments,tagJPEG,pngProfile,applyMatrix,displayCapabilities} from './icc.js';
 import {PLAN_VERSION,planFor,reviewPairs,remaining,report} from './research.js';
 const $=id=>document.getElementById(id), clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const categories=[['global','全','#777'],['red','赤','#c85555'],['orange','橙','#cc8b4d'],['yellow','黄','#b8ad50'],['green','緑','#729b57'],['cyan','青緑','#4d9998'],['blue','青','#537cc0'],['purple','紫','#8b73b0'],['magenta','桃','#b96c99']];
 const labels={hls:'一般HLS（参考）',oklab_fixed:'OKLab・同じ固定マスク',oklab_base:'OKLab・固定色名スコア',oklab_adaptive:'OKLab・画像分布適応'};
 const sliders=[['dl','明度',-100,100,0],['dc','クロマ',-100,100,0],['hue','色相',-100,100,0],['separation','色分離',-100,100,0],['width','対照色域',30,200,100]];
-let category='green',input=null,queue=[],record=null,pair=0,worker=null,cancelled=false,busy=false,token='',rep={L:.60,C:.12,h:2.35},cloudItems=[],localItems=[],reviewBusy=false,voteBusy=false;
+let category='green',input=null,queue=[],record=null,pair=0,worker=null,cancelled=false,busy=false,token='',rep={L:.60,C:.12,h:2.35},cloudItems=[],localItems=[],reviewBusy=false,voteBusy=false,mapProfile=null;
+const displayInfo=displayCapabilities();
 function notice(s){$('notice').textContent=s}
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function options(){let o={category,sweep:$('sweep').checked};for(const [id] of sliders)o[id]=Number($(id).value)/100;return o}
@@ -13,13 +15,13 @@ setSlider('dl',-.15);setSlider('dc',.4);
 for(const [id,name,c] of categories){let b=el('button',name);b.style.background=c;b.dataset.cat=id;b.title=name;b.onclick=()=>{category=id;updateCategory();$('mapNote').textContent='代表色は次の実験で更新'};$('swatches').append(b)}
 function updateCategory(){for(const b of $('swatches').children)b.classList.toggle('active',b.dataset.cat===category);$('mapCategory').textContent=categories.find(c=>c[0]===category)[1];drawMap()}
 function rgb(L,a,b){let l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;return [4.0767416621*l-3.3077115913*m+.2309699292*s,-1.2684380046*l+2.6097574011*m-.3413193965*s,-.0041960863*l-.7034186147*m+1.707614701*s]}
-function color(L,C,h){return 'rgb('+rgb(L,C*Math.cos(h),C*Math.sin(h)).map(v=>{v=clamp(v);return Math.round(255*(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055))}).join(',')+')'}
+function color(L,C,h){let v=rgb(L,C*Math.cos(h),C*Math.sin(h));if(CSS.supports('color','color(xyz-d65 0.2 0.3 0.4)'))return 'color(xyz-d65 '+applyMatrix([.4123907992659595,.357584339383878,.1804807884018343,.2126390058715104,.715168678767756,.0721923153607337,.01933081871559185,.11919477979462599,.9505321522496607],...v).join(' ')+')';return 'rgb('+v.map(v=>{v=clamp(v);return Math.round(255*(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055))}).join(',')+')'}
 const xy=(L,C)=>[28+184*clamp(C/.4),158-143*clamp(L)];
 function drawMap(){let o=options(),g=Math.exp(o.dl),L=rep.L*g/(1-rep.L+rep.L*g+1e-12),C=rep.C*Math.exp(o.dc*.55),[x,y]=xy(rep.L,rep.C),[xx,yy]=xy(L,C);
  for(const [id,cx,cy,l,c] of [['origin',x,y,rep.L,rep.C],['point',xx,yy,L,C]]){$(id).setAttribute('cx',cx);$(id).setAttribute('cy',cy);$(id).setAttribute('fill',color(l,c,rep.h))}
  $('arrow').setAttribute('d','M'+x+' '+y+' L'+xx+' '+yy);let ex=Math.min(198,x+58);
  for(const [id,txt,ey] of [['bright','bt',Math.max(16,y-38)],['chroma','ct',y],['depth','dt',Math.min(148,y+38)]]){$(id).setAttribute('d','M'+x+' '+y+' L'+ex+' '+ey);$(txt).setAttribute('x',Math.min(195,ex+2));$(txt).setAttribute('y',ey-3)}
- let points=[];for(let i=0;i<=32;i++){let l=i/32,lo=0,hi=.45;for(let j=0;j<12;j++){let mid=(lo+hi)/2;if(rgb(l,mid*Math.cos(rep.h),mid*Math.sin(rep.h)).every(v=>v>=-1e-7&&v<=1+1e-7))lo=mid;else hi=mid}points.push(xy(l,lo).join(' '))}
+ let points=[];for(let i=0;i<=32;i++){let l=i/32,lo=0,hi=.45;for(let j=0;j<12;j++){let mid=(lo+hi)/2;let v=rgb(l,mid*Math.cos(rep.h),mid*Math.sin(rep.h));if(mapProfile)v=applyMatrix(mapProfile.inverse,...v);if(v.every(v=>v>=-1e-7&&v<=1+1e-7))lo=mid;else hi=mid}points.push(xy(l,lo).join(' '))}
  $('gamut').setAttribute('d','M28 158 L'+points.join(' L')+' L28 15 Z');
 }
 $('graph').onpointerdown=e=>{$('graph').setPointerCapture(e.pointerId);mapMove(e)};
@@ -29,12 +31,31 @@ $('mapToggle').onclick=()=>{$('map').hidden=!$('map').hidden;drawMap()};$('close
 let drag=null;$('mapHead').onpointerdown=e=>{if(e.target.closest('button'))return;drag={x:e.clientX,y:e.clientY,l:$('map').offsetLeft,t:$('map').offsetTop};$('mapHead').setPointerCapture(e.pointerId)};$('mapHead').onpointermove=e=>{if(!drag)return;let p=$('preview'),m=$('map');m.style.left=clamp(drag.l+e.clientX-drag.x,0,Math.max(0,p.clientWidth-m.offsetWidth))+'px';m.style.top=clamp(drag.t+e.clientY-drag.y,0,Math.max(0,p.clientHeight-m.offsetHeight))+'px'};$('mapHead').onpointerup=$('mapHead').onpointercancel=()=>drag=null;
 $('reset').onclick=()=>{for(const [id,,, ,def] of sliders)setSlider(id,def/100);drawMap()};
 function canvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
-function dataImage(bytes,w,h,mask=false){let c=canvas(w,h),ctx=c.getContext('2d');ctx.putImageData(new ImageData(bytes,w,h),0,0);return c.toDataURL('image/jpeg',mask?.72:.85)}
+function dataImage(bytes,w,h,mask=false,icc=null){let c=canvas(w,h),ctx=c.getContext('2d',{colorSpace:'srgb'});ctx.putImageData(new ImageData(bytes,w,h),0,0);let url=c.toDataURL('image/jpeg',mask?.72:.88);
+ if(mask||!icc)return url;
+ const b=Uint8Array.from(atob(url.split(',')[1]),x=>x.charCodeAt(0)),tagged=tagJPEG(b,icc);let binary='';for(let i=0;i<tagged.length;i+=16384)binary+=String.fromCharCode(...tagged.subarray(i,i+16384));return 'data:image/jpeg;base64,'+btoa(binary);
+}
 function demo(){let c=canvas(640,400),ctx=c.getContext('2d'),m=canvas(640,400),mx=m.getContext('2d');ctx.fillStyle='#93b5d0';ctx.fillRect(0,0,640,400);mx.fillStyle='#000';mx.fillRect(0,0,640,400);let seed=7;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};function ellipse(x,y,rx,ry,col,target){for(const [g,fill] of [[ctx,col],[mx,target?'#fff':'#000']]){g.fillStyle=fill;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill()}}for(let i=0;i<55;i++)ellipse(55+random()*365,25+random()*350,20+random()*40,9+random()*20,['#a5b343','#6b8c36','#315a36','#477c64','#9cae69','#75823c'][i%6],true);for(let i=0;i<9;i++)ellipse(475+i%3*48,90+Math.floor(i/3)*80,14,14,['#d0c346','#d1a33e','#a5b343'][i%3],false);let truth=Uint8Array.from({length:640*400},(_,i)=>0),mask=mx.getImageData(0,0,640,400).data;for(let i=0;i<truth.length;i++)truth[i]=mask[i*4]>127?1:0;return {name:'合成見本 v2',w:640,h:400,rgba:ctx.getImageData(0,0,640,400).data,truth,preview:c.toDataURL('image/jpeg',.9)}}
-async function decode(file){if(file.size>50*1024*1024)throw Error('50MBを超えるファイル');let b=await createImageBitmap(file,{imageOrientation:'from-image',colorSpaceConversion:'default'});let scale=Math.min(1,768/Math.max(b.width,b.height)),w=Math.max(1,Math.round(b.width*scale)),h=Math.max(1,Math.round(b.height*scale)),c=canvas(w,h),ctx=c.getContext('2d',{colorSpace:'srgb'});ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(b,0,0,w,h);b.close();return{name:file.name,w,h,rgba:ctx.getImageData(0,0,w,h).data,truth:null,preview:c.toDataURL('image/jpeg',.9)}}
-function showInput(v){input=v;$('source').src=v.preview;$('sourceName').textContent=v.name+' · '+v.w+'×'+v.h}
+async function decode(file){
+ if(file.size>50*1024*1024)throw Error('50MBを超えるファイル');
+ const bytes=new Uint8Array(await file.arrayBuffer());let info,type;
+ if(bytes[0]===255&&bytes[1]===216){info=jpegSegments(bytes);type='image/jpeg'}
+ else if(bytes[0]===137&&bytes[1]===80){info=await pngProfile(bytes);type='image/png'}
+ else throw Error('ICC対応版ではJPEG・PNGのみ。RAW、HEIC等は未対応です');
+ if(!info.icc&&(info.exifAdobe||info.exifColor===2||info.exifColor===65535))throw Error('Adobe RGBまたは未定義のEXIF色空間ですがICCがありません。ICCを埋め込んで書き出してください。');
+ const profile=info.icc?parseICC(info.icc):null;
+ // The stripped image is decoded as numeric RGB, not color-transformed to sRGB.
+ const b=await createImageBitmap(new Blob([info.clean],{type}),{imageOrientation:'none',colorSpaceConversion:'none',premultiplyAlpha:'none'});
+ let orient=info.orientation||1,swap=orient>=5,scale=Math.min(1,768/Math.max(b.width,b.height)),bw=Math.max(1,Math.round(b.width*scale)),bh=Math.max(1,Math.round(b.height*scale)),w=swap?bh:bw,h=swap?bw:bh,c=canvas(w,h),ctx=c.getContext('2d',{colorSpace:'srgb'});
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
+ let transforms={1:[1,0,0,1,0,0],2:[-1,0,0,1,w,0],3:[-1,0,0,-1,w,h],4:[1,0,0,-1,0,h],5:[0,1,1,0,0,0],6:[0,1,-1,0,w,0],7:[0,-1,-1,0,w,h],8:[0,-1,1,0,0,h]};
+ ctx.setTransform(...transforms[orient]);ctx.drawImage(b,0,0,bw,bh);b.close();
+ let rgba=ctx.getImageData(0,0,w,h).data;
+ return {name:file.name,w,h,rgba,truth:null,profile,icc:info.icc,colorLabel:profile?profile.name:'ICCなし・sRGB仮定',preview:dataImage(rgba,w,h,false,info.icc)};
+}
+function showInput(v){input=v;mapProfile=v.profile||null;drawMap();$('source').src=v.preview;$('sourceName').textContent=v.name+' · '+v.w+'×'+v.h+' · '+(v.colorLabel||'sRGB 合成見本');$('colorInput').textContent=v.colorLabel||'sRGB 合成見本'}
 $('demo').onclick=()=>{if(busy||reviewBusy)return;queue=[];$('files').value='';showInput(demo());notice('合成見本（緑の意図マスクあり）')};
-$('files').onchange=async()=>{if(busy||reviewBusy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){queue=[];notice(String(e))}};
+$('files').onchange=async()=>{if(busy||reviewBusy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){queue=[];input=null;notice(String(e))}};
 const dbp=new Promise((resolve,reject)=>{let q=indexedDB.open('acm-lab-web',1);q.onupgradeneeded=()=>q.result.createObjectStore('experiments',{keyPath:'id'});q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
 async function dbop(mode,fn){let db=await dbp;return new Promise((resolve,reject)=>{let t=db.transaction('experiments',mode),r=fn(t.objectStore('experiments'));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
 const saveLocal=r=>dbop('readwrite',s=>s.put(r)), getLocal=id=>dbop('readonly',s=>s.get(id));
@@ -44,7 +65,7 @@ async function refresh(){try{localItems=await dbop('readonly',s=>s.getAll());}ca
 async function loadRecord(id){if(busy||reviewBusy||voteBusy)return;try{let r=await getLocal(id);if(token&&cloudItems.some(x=>x.id===id)){let remote=await api('experiments/'+id),v=await api('experiments/'+id+'/votes'),pending=(r?.votes||[]).filter(x=>!x.synced);r={...remote,cloud:true,votes:[...v.votes.map(x=>({...x,synced:true})),...pending]};await saveLocal(r)}if(!r)throw Error('結果が見つかりません');record=r;input=null;queue=[];$('files').value='';showRecord();notice('履歴を表示中。再実験する場合は元画像を選択してください。')}catch(e){notice(String(e))}}
 $('connect').onclick=async()=>{token=$('token').value.trim();try{await api('experiments');$('token').value='';await refresh();notice('接続成功。同じ秘密キーでスマホから接続できます。')}catch(e){token='';notice(String(e));$('cloudState').textContent='未接続'}};
 $('refresh').onclick=refresh;$('saveCloud').onclick=async()=>{try{if(!record)throw Error('実験結果なし');await sync(record);await refresh();notice('クラウド保存済み')}catch(e){notice(String(e))}};
-function compute(v,o){return new Promise((resolve,reject)=>{worker=new Worker('/engine.js');worker.onmessage=e=>{if(e.data.progress){notice(v.name+' · '+e.data.progress);return}worker.terminate();worker=null;if(e.data.error)reject(Error(e.data.error));else resolve(e.data.result)};worker.onerror=e=>{worker.terminate();worker=null;reject(Error(e.message||'Worker error'))};worker.postMessage({rgba:v.rgba,w:v.w,h:v.h,truth:o.category==='green'?v.truth:null,options:o});cancelCompute=()=>{if(worker){worker.terminate();worker=null;reject(Error('停止しました'))}}})}
+function compute(v,o){return new Promise((resolve,reject)=>{worker=new Worker('/engine.js');worker.onmessage=e=>{if(e.data.progress){notice(v.name+' · '+e.data.progress);return}worker.terminate();worker=null;if(e.data.error)reject(Error(e.data.error));else resolve(e.data.result)};worker.onerror=e=>{worker.terminate();worker=null;reject(Error(e.message||'Worker error'))};worker.postMessage({rgba:v.rgba,w:v.w,h:v.h,truth:o.category==='green'?v.truth:null,options:o,profile:v.profile||null});cancelCompute=()=>{if(worker){worker.terminate();worker=null;reject(Error('停止しました'))}}})}
 let cancelCompute=()=>{};$('cancel').onclick=()=>{cancelled=true;cancelCompute()};
 async function execute(automatic){
  if(busy||reviewBusy||voteBusy)return;
@@ -67,7 +88,7 @@ async function execute(automatic){
     notice((i+1)+'/'+count+'枚 · '+task.label);
     let result=await compute(v,task.options);
     let created=new Date().toISOString(),id=String(9999999999999-Date.now()).padStart(13,'0')+'-'+crypto.randomUUID();
-    let r={id,created,name:v.name,source:v.preview,w:v.w,h:v.h,options:task.options,task:{id:task.id,label:task.label,planVersion:automatic?PLAN_VERSION:'manual'},version:result.version,representative:result.representative,centers:result.centers,results:result.results.map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics,image:dataImage(x.rgba,v.w,v.h),mask:dataImage(x.mask,v.w,v.h,true)})),votes:[]};
+    let r={id,created,name:v.name,source:v.preview,w:v.w,h:v.h,colorManagement:{input:v.colorLabel||'sRGB 合成見本',working:'OKLab float32 / source RGB gamut',output:v.profile?'source ICC tagged JPEG':'sRGB JPEG',profile:v.profile?{name:v.profile.name,matrix:v.profile.matrix,inverse:v.profile.inverse}:null,display:displayInfo},options:task.options,task:{id:task.id,label:task.label,planVersion:automatic?PLAN_VERSION:'manual'},version:result.version,representative:result.representative,centers:result.centers,results:result.results.map(x=>({mode:x.mode,strength:x.strength,metrics:x.metrics,image:dataImage(x.rgba,v.w,v.h,false,v.icc),mask:dataImage(x.mask,v.w,v.h,true)})),votes:[]};
     r.pairs=reviewPairs(r.results,automatic);await saveLocal(r);last=r;record=r;done++;$('progress').value=done;renderReport(r);
     if(token)try{await sync(r)}catch(e){syncErrors++}
    }
@@ -118,7 +139,7 @@ async function findReview(exclude=null){
  finally{reviewBusy=false;$('reviewNext').disabled=false;$('nextRecord').disabled=false;$('autoRun').disabled=false}
 }
 $('reviewNext').onclick=()=>findReview();$('nextRecord').onclick=()=>findReview(record?.id);
-function showRecord(){pair=remaining(record)[0]??0;renderReport(record);rep=record.representative;category=record.options.category;for(const [id] of sliders)setSlider(id,record.options[id]??0);$('sweep').checked=record.options.sweep;updateCategory();$('mapNote').textContent='代表色の目標位置（個々の画素の結果ではない）';$('source').src=record.source;$('sourceName').textContent=record.name+' · 保存結果';$('detailPanel').hidden=true;$('blind').hidden=!remaining(record).length;$('emptyBlind').hidden=!!remaining(record).length;$('emptyBlind').textContent='この実験の評価は完了しました。「評価待ちを見る」で次へ。';showPair()}
+function showRecord(){pair=remaining(record)[0]??0;renderReport(record);rep=record.representative;mapProfile=record.colorManagement?.profile||null;$('colorInput').textContent=record.colorManagement?.input||'旧版記録・sRGB';category=record.options.category;for(const [id] of sliders)setSlider(id,record.options[id]??0);$('sweep').checked=record.options.sweep;updateCategory();$('mapNote').textContent='代表色の目標位置（個々の画素の結果ではない）';$('source').src=record.source;$('sourceName').textContent=record.name+' · 保存結果 · '+(record.colorManagement?.input||'旧版 sRGB');$('detailPanel').hidden=true;$('blind').hidden=!remaining(record).length;$('emptyBlind').hidden=!!remaining(record).length;$('emptyBlind').textContent='この実験の評価は完了しました。「評価待ちを見る」で次へ。';showPair()}
 function showPair(){if(!record?.pairs.length)return;let [a,b]=record.pairs[pair];$('imgA').src=record.results[a].image;$('imgB').src=record.results[b].image;$('pairNumber').textContent=(record.pairs.length-remaining(record).length)+' / '+record.pairs.length+' 評価済み';$('reviewQuestion').textContent=(record.task?.label||'色彩補正')+'：自然で美しく、補正の意図に近い方を選んでください。';$('votes').textContent='このペアの評価 '+record.votes.filter(x=>x.pair===pair).length+'件';$('reason').value=''}
 $('nextPair').onclick=()=>{if(record?.pairs.length&&!voteBusy){let rest=remaining(record),i=rest.indexOf(pair);pair=rest.length?rest[(i+1)%rest.length]:(pair+1)%record.pairs.length;showPair()}};
 for(const button of document.querySelectorAll('[data-vote]'))button.onclick=async()=>{
@@ -135,4 +156,4 @@ for(const button of document.querySelectorAll('[data-vote]'))button.onclick=asyn
 };
 $('reveal').onclick=()=>{if(!record)return;$('detailPanel').hidden=false;$('results').replaceChildren();for(const r of record.results){let box=el('div',undefined,'result'),img=el('img'),mask=el('img'),title=el('h3',labels[r.mode]+' ×'+r.strength);img.src=r.image;mask.src=r.mask;img.alt='補正結果';mask.alt='選択マスク';box.append(title,img,el('small','選択マスク'),mask);for(const [k,v] of Object.entries(r.metrics))box.append(el('div',k+': '+(v===null?'対象外':Number(v).toFixed(4))));$('results').append(box)}let [a,b]=record.pairs[pair];notice('現在のペア: A='+labels[record.results[a].mode]+' / B='+labels[record.results[b].mode])};
 $('export').onclick=()=>{if(!record)return;let out={...record,source:undefined,results:record.results.map(({image,mask,...x})=>x)},url=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));let a=el('a');a.href=url;a.download='acm-'+record.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-updateCategory();showInput(demo());notice('「自動実験を開始」で、すぐに合成見本を検証できます。');fetch('/api/status').then(r=>r.json()).then(x=>$('cloudState').textContent=x.configured?'秘密キーで接続':'端末内モード（同期未設定）').catch(()=>$('cloudState').textContent='端末内モード');refresh();
+$('displayInfo').textContent=displayInfo.gamut+' / P3 Canvas '+(displayInfo.canvasP3?'対応':'未確認')+' / float16 '+(displayInfo.float16?'対応':'未確認')+'（実際のモニターICCの正確性は判定できません）';updateCategory();showInput(demo());notice('「自動実験を開始」で、すぐに合成見本を検証できます。');fetch('/api/status').then(r=>r.json()).then(x=>$('cloudState').textContent=x.configured?'秘密キーで接続':'端末内モード（同期未設定）').catch(()=>$('cloudState').textContent='端末内モード');refresh();
