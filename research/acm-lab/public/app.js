@@ -38,13 +38,13 @@ function dataImage(bytes,w,h,mask=false,icc=null){let c=canvas(w,h),ctx=c.getCon
  const b=Uint8Array.from(atob(url.split(',')[1]),x=>x.charCodeAt(0)),tagged=tagJPEG(b,icc);let binary='';for(let i=0;i<tagged.length;i+=16384)binary+=String.fromCharCode(...tagged.subarray(i,i+16384));return 'data:image/jpeg;base64,'+btoa(binary);
 }
 function demo(){let c=canvas(640,400),ctx=c.getContext('2d'),m=canvas(640,400),mx=m.getContext('2d');ctx.fillStyle='#93b5d0';ctx.fillRect(0,0,640,400);mx.fillStyle='#000';mx.fillRect(0,0,640,400);let seed=7;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};function ellipse(x,y,rx,ry,col,target){for(const [g,fill] of [[ctx,col],[mx,target?'#fff':'#000']]){g.fillStyle=fill;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill()}}for(let i=0;i<55;i++)ellipse(55+random()*365,25+random()*350,20+random()*40,9+random()*20,['#a5b343','#6b8c36','#315a36','#477c64','#9cae69','#75823c'][i%6],true);for(let i=0;i<9;i++)ellipse(475+i%3*48,90+Math.floor(i/3)*80,14,14,['#d0c346','#d1a33e','#a5b343'][i%3],false);let truth=Uint8Array.from({length:640*400},(_,i)=>0),mask=mx.getImageData(0,0,640,400).data;for(let i=0;i<truth.length;i++)truth[i]=mask[i*4]>127?1:0;return {name:'合成見本 v2',w:640,h:400,rgba:ctx.getImageData(0,0,640,400).data,truth,preview:c.toDataURL('image/jpeg',.9)}}
-async function decode(file){
+async function decode(file,fallback=$('fallbackColor').value){
  if(file.size>50*1024*1024)throw Error('50MBを超えるファイル');
  const bytes=new Uint8Array(await file.arrayBuffer());let info,type;
  if(bytes[0]===255&&bytes[1]===216){info=jpegSegments(bytes);type='image/jpeg'}
  else if(bytes[0]===137&&bytes[1]===80){info=await pngProfile(bytes);type='image/png'}
  else throw Error('ICC対応版ではJPEG・PNGのみ。RAW、HEIC等は未対応です');
- const resolved=resolveInputColor(info,$('fallbackColor').value),icc=resolved.icc;
+ const resolved=resolveInputColor(info,fallback),icc=resolved.icc;
  const profile=icc?parseICC(icc):null;
  // The stripped image is decoded as numeric RGB, not color-transformed to sRGB.
  const b=await createImageBitmap(new Blob([info.clean],{type}),{imageOrientation:'none',colorSpaceConversion:'none',premultiplyAlpha:'none'});
@@ -203,7 +203,7 @@ $('stressRun').onclick=async()=>{
    const ids=await dbop('readonly',s=>s.getAllKeys());let best=null,bestScore=-1;
    for(const id of ids){const r=await getLocal(id);if(!r?.source||!currentResize(r)||r.options?.category!=='red')continue;const score=(r.votes||[]).filter(x=>x.choice==='reject').length*100+Math.max(0,...(r.results||[]).map(x=>x.metrics?.pre_gamut_pct||0));if(score>bestScore){bestScore=score;best=r}}
    if(!best&&queue.length){v=await decode(queue[0]);if(comparison==='hls')cat=planFor(v)[0].options.category}
-   else if(best){const blob=await (await fetch(best.source)).blob();v=await decode(new File([blob],best.name,{type:blob.type}));if(comparison==='hls')cat=best.options.category}
+   else if(best){const blob=await (await fetch(best.source)).blob();v=await decode(new File([blob],best.name,{type:blob.type}),best.colorManagement?.profile?'adobe':'srgb');if(comparison==='hls')cat=best.options.category}
    else throw Error('保存済みの赤の写真がありません。元の写真を選択してください。');
   }
   const o={category:cat,dl:$('stressDirection').value==='depth'?-.8:.8,dc:1,hue:0,separation:0,width:1,sweep:false,stressCompare:comparison};
