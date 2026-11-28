@@ -64,8 +64,30 @@ async function api(path,init={}){if(!token)throw Error('秘密キーを入力し
 async function sync(r){if(!token)throw Error('先にクラウド接続してください');let body=JSON.stringify({...r,votes:[]});if(new Blob([body]).size>8*1024*1024)throw Error('結果が8MBを超えました。強度を1段階にしてください');await api('experiments/'+r.id,{method:'PUT',headers:{'Content-Type':'application/json','X-Lab-Name':encodeURIComponent(r.name)},body});for(const v of r.votes||[])if(!v.synced){let saved=await api('experiments/'+r.id+'/votes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});Object.assign(v,saved,{synced:true})}r.cloud=true;await saveLocal(r)}
 async function refresh(){try{localItems=await dbop('readonly',s=>s.getAll());}catch(e){localItems=[]}if(token)try{let data=await api('experiments');cloudItems=data.items;$('cloudState').textContent='クラウド接続済み'}catch(e){notice(String(e));$('cloudState').textContent='同期エラー'}else cloudItems=[];let all=new Map(cloudItems.map(x=>[x.id,x]));for(let r of localItems)all.set(r.id,{...all.get(r.id),...r});$('history').replaceChildren();for(const r of [...all.values()].sort((a,b)=>a.id.localeCompare(b.id))){let b=el('button',(cloudItems.some(x=>x.id===r.id)?'☁ ':'端末 ')+(r.name||r.id)+(Array.isArray(r.pairs)&&!currentResize(r)?' [旧縮小]':'')+' · '+new Date(r.created).toLocaleString());b.onclick=()=>loadRecord(r.id);$('history').append(b)}if(!all.size)$('history').append(el('small','履歴なし'));dashboard()}
 async function loadRecord(id){if(busy||reviewBusy||voteBusy)return;try{let r=await getLocal(id);if(token&&cloudItems.some(x=>x.id===id)){let remote=await api('experiments/'+id),v=await api('experiments/'+id+'/votes'),pending=(r?.votes||[]).filter(x=>!x.synced);r={...remote,cloud:true,votes:[...v.votes.map(x=>({...x,synced:true})),...pending]};await saveLocal(r)}if(!r)throw Error('結果が見つかりません');record=r;input=null;queue=[];$('files').value='';showRecord();notice('履歴を表示中。再実験する場合は元画像を選択してください。')}catch(e){notice(String(e))}}
-$('connect').onclick=async()=>{token=$('token').value.trim();try{await api('experiments');$('token').value='';await refresh();notice('接続成功。同じ秘密キーでスマホから接続できます。')}catch(e){token='';notice(String(e));$('cloudState').textContent='未接続'}};
-$('refresh').onclick=refresh;$('saveCloud').onclick=async()=>{try{if(!record)throw Error('実験結果なし');await sync(record);await refresh();notice('クラウド保存済み')}catch(e){notice(String(e))}};
+$('connect').onclick=async()=>{token=$('token').value.trim();try{await api('experiments');$('token').value='';await refresh();notice('接続成功。「未同期の結果をまとめて同期」で端末の実験を保存できます。')}catch(e){token='';notice(String(e));$('cloudState').textContent='未接続'}};
+$('refresh').onclick=refresh;
+$('saveCloud').onclick=async()=>{
+ if(busy||reviewBusy||voteBusy)return;
+ if(!token){notice('先に秘密キーを入力して「接続・履歴取得」を押してください。');return}
+ reviewBusy=true;const controls=['saveCloud','connect','refresh','autoRun','run','reviewNext','nextRecord'];for(const id of controls)$(id).disabled=true;updateReviewReady();
+ let sent=0,skipped=0,failed=[];
+ try{
+  // Check authentication before reading or uploading any local records.
+  await api('experiments');
+  const ids=await dbop('readonly',s=>s.getAllKeys());
+  if(!ids.length){notice('このブラウザに保存された実験はありません。クラウドに保存済みの記録は履歴から確認できます。');return}
+  for(let i=0;i<ids.length;i++){
+   let r=await getLocal(ids[i]);if(!r)continue;
+   if(r.cloud&&!(r.votes||[]).some(v=>!v.synced)){skipped++;continue}
+   notice('保存済みの実験を同期中 '+(i+1)+' / '+ids.length);
+   try{await sync(r);sent++;if(record?.id===r.id)record=r}
+   catch(e){failed.push({name:r.name||r.id,error:e.message});if(record?.id===r.id)record=r}
+  }
+  await refresh();
+  notice((failed.length?'同期終了（一部失敗）：':'同期完了：')+'新規・更新 '+sent+'件／同期済み '+skipped+'件'+(failed.length?'／失敗 '+failed.length+'件（端末内に保持）\n'+failed.slice(0,5).map(x=>x.name+'：'+x.error).join('\n'):'。'));
+ }catch(e){notice('同期できませんでした：'+e.message+'。保存済みの結果は削除していません。')}
+ finally{reviewBusy=false;for(const id of controls)$(id).disabled=false;updateReviewReady()}
+};
 function compute(v,o){return new Promise((resolve,reject)=>{worker=new Worker('/engine.js');worker.onmessage=e=>{if(e.data.progress){notice(v.name+' · '+e.data.progress);return}worker.terminate();worker=null;if(e.data.error)reject(Error(e.data.error));else resolve(e.data.result)};worker.onerror=e=>{worker.terminate();worker=null;reject(Error(e.message||'Worker error'))};worker.postMessage({rgba:v.rgba,w:v.w,h:v.h,truth:o.category==='green'?v.truth:null,options:o,profile:v.profile||null});cancelCompute=()=>{if(worker){worker.terminate();worker=null;reject(Error('停止しました'))}}})}
 let cancelCompute=()=>{};$('cancel').onclick=()=>{cancelled=true;cancelCompute()};
 async function execute(automatic){
