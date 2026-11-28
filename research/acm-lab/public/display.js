@@ -3,7 +3,7 @@ import {reduceBitmap} from './resize.js';
 // Generate lossless, ICC-tagged display-sized previews from the saved JPEG.
 // Do not resample the already displayed thumbnail. Never alter experiment data.
 const states=new WeakMap();
-const observer=new ResizeObserver(entries=>{for(const entry of entries)schedule(entry.target)});
+const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(entries=>{for(const entry of entries)schedule(entry.target)});
 function crc32(b){let c=0xffffffff;for(const v of b){c^=v;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0)}return (c^0xffffffff)>>>0}
 function concat(parts){let out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0)),i=0;for(const p of parts){out.set(p,i);i+=p.length}return out}
 export async function tagPNG(blob,icc){
@@ -48,9 +48,9 @@ export function setManagedImage(img,url,w,h,source=false){
  img.style.height='auto';img.style.imageRendering='auto';
  delete img.dataset.resizeWarning;img.removeAttribute('title');
  states.set(img,{original:url,w,h,target:null,objectURL:null,timer:null});img.src=url;
- observer.observe(img);schedule(img);
+ observer?.observe(img);schedule(img);
 }
 export function releaseManagedImages(container){
- for(const img of container.querySelectorAll('img')){let s=states.get(img);if(s){clearTimeout(s.timer);release(s);states.delete(img);observer.unobserve(img)}}
+ for(const img of container.querySelectorAll('img')){let s=states.get(img);if(s){clearTimeout(s.timer);release(s);states.delete(img);observer?.unobserve(img)}}
 }
-window.addEventListener('resize',()=>{for(const img of document.querySelectorAll('img'))if(states.has(img))schedule(img)});
+if(typeof window!=='undefined')window.addEventListener('resize',()=>{for(const img of document.querySelectorAll('img'))if(states.has(img))schedule(img)});
