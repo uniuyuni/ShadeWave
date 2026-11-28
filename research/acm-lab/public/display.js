@@ -16,40 +16,64 @@ export async function tagPNG(blob,icc){
  return new Blob(parts,{type:'image/png'});
 }
 function release(state){if(state.objectURL){URL.revokeObjectURL(state.objectURL);state.objectURL=null}}
+export function displaySize(w,h,cssW,cssH,dpr=1){
+ const scale=Math.min(1,cssW*dpr/w,cssH*dpr/h);
+ return [Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale))];
+}
+function status(img,state,value){
+ if(states.get(img)!==state)return;
+ img.dataset.resizeState=value;img.style.visibility=value==='ready'?'visible':'hidden';
+ img.dispatchEvent(new Event('acm-image-state',{bubbles:true}));
+}
+function fit(img,s){
+ const dpr=window.devicePixelRatio||1;
+ img.style.maxWidth=Math.min(s.w,s.w/dpr)+'px';
+}
 function schedule(img){
  const s=states.get(img);if(!s)return;
+ fit(img,s);
  const r=img.getBoundingClientRect();if(r.width<1||r.height<1)return;
- const scale=Math.min(1,r.width*devicePixelRatio/s.w,r.height*devicePixelRatio/s.h);
- const w=Math.max(1,Math.round(s.w*scale)),h=Math.max(1,Math.round(s.h*scale)),key=w+'x'+h;
+ const [w,h]=displaySize(s.w,s.h,r.width,r.height,window.devicePixelRatio||1),key=w+'x'+h;
  if(s.target===key)return;s.target=key;
- clearTimeout(s.timer);s.timer=setTimeout(()=>render(img,s,w,h,key),80);
+ clearTimeout(s.timer);status(img,s,'loading');s.timer=setTimeout(()=>render(img,s,w,h,key),35);
 }
+async function checkedImage(url){const probe=new Image();probe.src=url;await probe.decode()}
 async function render(img,s,w,h,key){
  const current=()=>states.get(img)===s&&s.target===key;
- if(w===s.w&&h===s.h){if(current()){img.src=s.original;release(s)}return}
- let bitmap=null;
+ let bitmap=null,newURL=null;
  try{
-  const raw=new Uint8Array(await (await fetch(s.original)).arrayBuffer()),info=jpegSegments(raw),profile=info.icc?parseICC(info.icc):null;
+  let url=s.original;
+  if(w!==s.w||h!==s.h){
+   const raw=new Uint8Array(await (await fetch(s.original)).arrayBuffer()),info=jpegSegments(raw),profile=info.icc?parseICC(info.icc):null;
+   if(!current())return;
+   bitmap=await createImageBitmap(new Blob([info.clean],{type:'image/jpeg'}),{colorSpaceConversion:'none',imageOrientation:'none',premultiplyAlpha:'none'});
+   if(!current())return;
+   const data=reduceBitmap(bitmap,w,h,profile),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;canvas.getContext('2d',{colorSpace:'srgb'}).putImageData(new ImageData(data,w,h),0,0);
+   let blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('PNG encode failed')),'image/png'));
+   if(info.icc)blob=await tagPNG(blob,info.icc);
+   if(!current())return;
+   newURL=URL.createObjectURL(blob);url=newURL;
+  }
+  await checkedImage(url);
   if(!current())return;
-  bitmap=await createImageBitmap(new Blob([info.clean],{type:'image/jpeg'}),{colorSpaceConversion:'none',imageOrientation:'none',premultiplyAlpha:'none'});
+  const previous=s.objectURL;
+  img.src=url;await img.decode();
   if(!current())return;
-  const data=reduceBitmap(bitmap,w,h,profile),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;canvas.getContext('2d',{colorSpace:'srgb'}).putImageData(new ImageData(data,w,h),0,0);
-  let blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('PNG encode failed')),'image/png'));
-  if(info.icc)blob=await tagPNG(blob,info.icc);
-  if(!current())return;
-  let url=URL.createObjectURL(blob);release(s);s.objectURL=url;img.src=url;
- }catch(e){if(current()){img.src=s.original;release(s);s.target=null;console.warn('ACM display resize fallback',e);img.dataset.resizeWarning='ブラウザ標準縮小へフォールバック';img.title=img.dataset.resizeWarning;const warning=document.getElementById('resizeWarning');if(warning)warning.hidden=false}}
- finally{bitmap?.close()}
+  s.objectURL=newURL;newURL=null;if(previous)URL.revokeObjectURL(previous);
+  delete img.dataset.resizeWarning;img.removeAttribute('title');status(img,s,'ready');
+ }catch(e){if(current()){console.warn('ACM display resize failed',e);img.dataset.resizeWarning=String(e);img.title='表示処理失敗';status(img,s,'error')}}
+ finally{bitmap?.close();if(newURL)URL.revokeObjectURL(newURL)}
 }
 export function setManagedImage(img,url,w,h,source=false){
  const old=states.get(img);if(old){clearTimeout(old.timer);release(old)}
- img.width=w;img.height=h;img.style.aspectRatio=w+' / '+h;
+ img.removeAttribute('src');img.width=w;img.height=h;img.style.aspectRatio=w+' / '+h;
  img.style.width=source?'min(100%, '+w+'px, '+(72*w/h)+'vh)':'100%';
- img.style.height='auto';img.style.imageRendering='auto';
+ img.style.height='auto';img.style.imageRendering='auto';img.style.marginInline='auto';
  delete img.dataset.resizeWarning;img.removeAttribute('title');
- states.set(img,{original:url,w,h,target:null,objectURL:null,timer:null});img.src=url;
+ const s={original:url,w,h,target:null,objectURL:null,timer:null};states.set(img,s);fit(img,s);status(img,s,'loading');
  observer?.observe(img);schedule(img);
 }
+export function retryManagedImage(img){const s=states.get(img);if(s){s.target=null;schedule(img)}}
 export function releaseManagedImages(container){
  for(const img of container.querySelectorAll('img')){let s=states.get(img);if(s){clearTimeout(s.timer);release(s);states.delete(img);observer?.unobserve(img)}}
 }
