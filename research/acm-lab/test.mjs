@@ -37,3 +37,19 @@ test('cloud endpoints fail closed and authenticated storage round trip',async()=
  assert.equal((await worker.fetch(req(route+'/votes','POST',JSON.stringify({pair:0,choice:'A',reason:'test'})),env)).status,200);
  assert.equal((await (await worker.fetch(req(route+'/votes'),env)).json()).votes.length,1);
 });
+
+
+import {planFor,reviewPairs,remaining,report} from './public/research.js';
+test('automatic presets select dominant color and avoid pretending real masks exist',()=>{
+ const sample={rgba:new Uint8ClampedArray([20,130,20,255,10,100,20,255])};
+ const plans=planFor(sample);assert.equal(plans.length,2);assert.ok(plans.every(x=>x.options.category==='green'&&!x.options.sweep));
+ assert.equal(planFor({...sample,truth:new Uint8Array([1,1])}).length,1);
+ assert.equal(planFor({rgba:new Uint8ClampedArray([128,128,128,255])})[0].options.category,'global');
+});
+test('automatic review tracks unanswered pairs and reports limits',()=>{
+ const results=['hls','oklab_fixed','oklab_base','oklab_adaptive'].map((mode,i)=>({mode,strength:1,image:String(i),metrics:{iou:.5+i*.005,outside_delta_ok:.001,affected_pct:20+i}}));
+ const pairs=reviewPairs(results,true);assert.equal(pairs.length,3);
+ const record={results,pairs,votes:[{pair:1,choice:'tie'}]};assert.deepEqual(remaining(record),[0,2]);assert.ok(report(record).some(x=>x.includes('明確な改善を確認できません')));
+ const real={...record,results:results.map(x=>({...x,metrics:{affected_pct:20}}))};assert.ok(report(real).some(x=>x.includes('正解マスクがない')));
+ assert.equal(reviewPairs(results.map(x=>({...x,image:'same'})),true).length,0);
+});
