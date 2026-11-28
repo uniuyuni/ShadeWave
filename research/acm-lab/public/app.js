@@ -189,6 +189,35 @@ for(const button of document.querySelectorAll('[data-vote]'))button.onclick=asyn
 };
 $('reveal').onclick=()=>{if(!record)return;$('detailPanel').hidden=false;releaseManagedImages($('results'));$('results').replaceChildren();for(const r of record.results){let box=el('div',undefined,'result'),img=el('img'),mask=el('img'),title=el('h3',labels[r.mode]+' ×'+r.strength);setManagedImage(img,r.image,record.w,record.h);setManagedImage(mask,r.mask,record.w,record.h);img.alt='補正結果';mask.alt='選択マスク';box.append(title,img,el('small','選択マスク'),mask);for(const [k,v] of Object.entries(r.metrics))box.append(el('div',k+': '+(v===null?'対象外':Number(v).toFixed(4))));$('results').append(box)}let [a,b]=record.pairs[pair]||[];if(a===undefined)return;notice('現在のペア: A='+labels[record.results[a].mode]+' / B='+labels[record.results[b].mode])};
 // Export all stored evidence in one action, without photos, masks or secrets.
+// Two-image diagnostic, outside the formal review queue. No automatic save or upload.
+$('stressRun').onclick=async()=>{
+ if(busy||reviewBusy||voteBusy)return;
+ reviewBusy=true;const buttons=['stressRun','autoRun','run','reviewNext','nextRecord','saveCloud','connect','refresh','files','demo','fallbackColor'];const prior=buttons.map(id=>$(id).disabled);buttons.forEach(id=>$(id).disabled=true);updateReviewReady();
+ const panel=$('stressPanel'),status=$('stressStatus');panel.open=true;status.textContent='強補正を計算中…';
+ $('stressImages').hidden=true;
+ try{
+  let v,cat='red',comparison=$('stressCompare').value;
+  if(comparison==='hls'&&queue.length){v=await decode(queue[0]);cat=planFor(v)[0].options.category}
+  else{
+   // Reuse the most informative saved red experiment, with ICC-tagged preview intact.
+   const ids=await dbop('readonly',s=>s.getAllKeys());let best=null,bestScore=-1;
+   for(const id of ids){const r=await getLocal(id);if(!r?.source||!currentResize(r)||r.options?.category!=='red')continue;const score=(r.votes||[]).filter(x=>x.choice==='reject').length*100+Math.max(0,...(r.results||[]).map(x=>x.metrics?.pre_gamut_pct||0));if(score>bestScore){bestScore=score;best=r}}
+   if(!best&&queue.length){v=await decode(queue[0]);if(comparison==='hls')cat=planFor(v)[0].options.category}
+   else if(best){const blob=await (await fetch(best.source)).blob();v=await decode(new File([blob],best.name,{type:blob.type}));if(comparison==='hls')cat=best.options.category}
+   else throw Error('保存済みの赤の写真がありません。元の写真を選択してください。');
+  }
+  const o={category:cat,dl:$('stressDirection').value==='depth'?-.8:.8,dc:1,hue:0,separation:0,width:1,sweep:false,stressCompare:comparison};
+  const result=await compute(v,o),[a,b]=result.results;
+  $('stressLeftLabel').textContent=comparison==='hls'?'一般HLS（参考）':'従来の画像適応ACM';
+  $('stressRightLabel').textContent='色域制約付きACM（試験）';
+  $('stressImages').hidden=false;
+  setManagedImage($('stressA'),dataImage(a.rgba,v.w,v.h,false,v.icc),v.w,v.h);
+  setManagedImage($('stressB'),dataImage(b.rgba,v.w,v.h,false,v.icc),v.w,v.h);
+  status.textContent=v.name+' / '+cat+' / 明度 '+(o.dl>0?'+80':'−80')+'・クロマ +100。右の補正制限画素 '+b.metrics.limited_pct.toFixed(1)+'%、平均要求変位の抑制 '+(b.metrics.mean_requested_shift_lost*100).toFixed(1)+'%。同じ操作量ですが、実際の色差は揃えていません。評価・保存は不要です。';
+  panel.scrollIntoView({behavior:'smooth',block:'start'});
+ }catch(e){status.textContent='比較できませんでした：'+e.message}
+ finally{reviewBusy=false;buttons.forEach((id,i)=>$(id).disabled=prior[i]);updateReviewReady()}
+};
 $('exportAll').onclick=async()=>{
  if(busy||reviewBusy||voteBusy)return;
  const button=$('exportAll');button.disabled=true;
