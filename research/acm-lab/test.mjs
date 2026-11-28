@@ -81,3 +81,18 @@ test('ICC engine identity and finite color change',()=>{
  for(const r of a.results){assert.deepEqual(Array.from(r.rgba),Array.from(pix));assert.ok(r.metrics.mean_delta_ok<1e-6)}
  for(const r of run(pix,3,1,{...o,dc:.5},null,()=>{},profile).results)assert.ok(Number.isFinite(r.metrics.mean_delta_ok));
 });
+
+
+import {standardAdobeRGB,resolveInputColor} from './public/icc.js';
+test('missing ICC: EXIF R03, explicit Adobe RGB and ambiguous manual fallback',()=>{
+ const meta={icc:null,exifColor:65535,exifAdobe:true};
+ const a=resolveInputColor(meta);
+ assert.equal(a.source,'exif-adobe');assert.equal(resolveInputColor({exifColor:2}).source,'exif-adobe');
+ assert.throws(()=>resolveInputColor({...meta,exifAdobe:false}));
+ assert.equal(resolveInputColor({...meta,exifAdobe:false},'adobe').source,'manual-adobe');
+ assert.equal(resolveInputColor({exifColor:1},'adobe').source,'metadata-srgb');
+ assert.equal(resolveInputColor({icc:standardAdobeRGB()},'srgb').source,'embedded-icc');
+ const profile=parseICC(a.icc),green=applyMatrix(profile.matrix,0,1,0);
+ assert.ok(green[0]<-.39&&green[2]<-.04);
+ assert.deepEqual(jpegSegments(tagJPEG(new Uint8Array([255,216,255,217]),a.icc)).icc,a.icc);
+});
