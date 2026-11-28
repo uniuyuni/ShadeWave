@@ -53,3 +53,31 @@ test('automatic review tracks unanswered pairs and reports limits',()=>{
  const real={...record,results:results.map(x=>({...x,metrics:{affected_pct:20}}))};assert.ok(report(real).some(x=>x.includes('正解マスクがない')));
  assert.equal(reviewPairs(results.map(x=>({...x,image:'same'})),true).length,0);
 });
+
+
+import {parseICC,jpegSegments,tagJPEG,applyMatrix} from './public/icc.js';
+function adobeFixture(){
+ const tags=[['rXYZ',[.6097559,.3111242,.0194811]],['gXYZ',[.2052401,.625656,.0608902]],['bXYZ',[.149224,.0632197,.7448387]],['rTRC',null],['gTRC',null],['bTRC',null]];
+ const b=new Uint8Array(132+12*tags.length+20*tags.length),v=new DataView(b.buffer);
+ const str=(i,s)=>b.set(Array.from(s,c=>c.charCodeAt(0)),i),fix=(i,x)=>v.setInt32(i,Math.round(x*65536));
+ v.setUint32(0,b.length);b[8]=2;str(12,'mntr');str(16,'RGB ');str(20,'XYZ ');str(36,'acsp');fix(68,.9642);fix(72,1);fix(76,.8249);v.setUint32(128,tags.length);
+ tags.forEach(([k,c],j)=>{let i=132+j*12,o=132+12*tags.length+20*j;str(i,k);v.setUint32(i+4,o);v.setUint32(i+8,20);if(c){str(o,'XYZ ');c.forEach((x,n)=>fix(o+8+n*4,x))}else{str(o,'curv');v.setUint32(o+8,1);v.setUint16(o+12,563)}});
+ return b;
+}
+test('Adobe RGB matrix retains colors outside sRGB and inverts accurately',()=>{
+ const profile=parseICC(adobeFixture()),green=applyMatrix(profile.matrix,0,1,0),back=applyMatrix(profile.inverse,...green);
+ assert.ok(green[0]<-.39&&green[0]>-.41&&green[2]<-.04&&Math.abs(green[1]-1)<.001);
+ assert.ok(Math.abs(back[0])+Math.abs(back[1]-1)+Math.abs(back[2])<1e-9);
+ assert.ok(Math.abs(profile.curves[0].decode[128]-(128/255)**(563/256))<1e-6);
+});
+test('JPEG ICC bytes round trip, invalid profile rejected',()=>{
+ const icc=adobeFixture(),tagged=tagJPEG(new Uint8Array([255,216,255,217]),icc),parts=jpegSegments(tagged);
+ assert.deepEqual(parts.icc,icc);assert.deepEqual(parts.clean,new Uint8Array([255,216,255,217]));
+ const bad=icc.slice();bad[36]=0;assert.throws(()=>parseICC(bad));
+});
+test('ICC engine identity and finite color change',()=>{
+ const profile=parseICC(adobeFixture()),pix=new Uint8ClampedArray([0,255,0,255,128,128,128,255,50,90,40,255]),o={category:'global',dl:0,dc:0,hue:0};
+ const a=run(pix,3,1,o,null,()=>{},profile);
+ for(const r of a.results){assert.deepEqual(Array.from(r.rgba),Array.from(pix));assert.ok(r.metrics.mean_delta_ok<1e-6)}
+ for(const r of run(pix,3,1,{...o,dc:.5},null,()=>{},profile).results)assert.ok(Number.isFinite(r.metrics.mean_delta_ok));
+});
