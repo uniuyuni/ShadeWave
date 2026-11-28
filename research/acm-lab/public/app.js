@@ -55,7 +55,7 @@ async function decode(file){
 }
 function showInput(v){input=v;mapProfile=v.profile||null;drawMap();$('source').src=v.preview;$('sourceName').textContent=v.name+' · '+v.w+'×'+v.h+' · '+(v.colorLabel||'sRGB 合成見本');$('colorInput').textContent=v.colorLabel||'sRGB 合成見本'}
 $('demo').onclick=()=>{if(busy||reviewBusy)return;queue=[];$('files').value='';showInput(demo());notice('合成見本（緑の意図マスクあり）')};
-$('files').onchange=async()=>{if(busy||reviewBusy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){queue=[];input=null;notice(String(e))}};
+$('files').onchange=async()=>{if(busy||reviewBusy)return;queue=Array.from($('files').files);if(queue.length)try{showInput(await decode(queue[0]));notice(queue.length+'枚を選択')}catch(e){input=null;notice(String(e))}};
 const dbp=new Promise((resolve,reject)=>{let q=indexedDB.open('acm-lab-web',1);q.onupgradeneeded=()=>q.result.createObjectStore('experiments',{keyPath:'id'});q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
 async function dbop(mode,fn){let db=await dbp;return new Promise((resolve,reject)=>{let t=db.transaction('experiments',mode),r=fn(t.objectStore('experiments'));t.oncomplete=()=>resolve(r.result);t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)})}
 const saveLocal=r=>dbop('readwrite',s=>s.put(r)), getLocal=id=>dbop('readonly',s=>s.get(id));
