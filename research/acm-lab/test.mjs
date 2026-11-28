@@ -124,3 +124,18 @@ test('lossless display PNG retains source ICC bytes',async()=>{
  const parsed=await pngProfile(new Uint8Array(await tagged.arrayBuffer()));
  assert.deepEqual(parsed.icc,icc);
 });
+
+
+import {displaySize} from './public/display.js';
+test('display target is physical pixels, never larger than source',()=>{
+ assert.deepEqual(displaySize(768,512,500,333,2),[768,512]);
+ assert.deepEqual(displaySize(1024,768,300,225,1),[300,225]);
+ assert.deepEqual(displaySize(1024,768,300,225,2),[600,450]);
+});
+test('sharper positive lowpass step response without ringing',()=>{
+ const src=new Uint8ClampedArray(256*4);
+ for(let i=0;i<256;i++){let z=i<128?0:255;src.set([z,z,z,255],i*4)}
+ const out=reduceRGBA(256,1,64,1,()=>src).filter((_,i)=>i%4===0);
+ assert.ok(out[31]<=110&&out[32]>=237);
+ assert.ok(out.every((x,i)=>!i||x>=out[i-1]));
+});
