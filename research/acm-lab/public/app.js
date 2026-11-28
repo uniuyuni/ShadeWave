@@ -70,7 +70,7 @@ function compute(v,o){return new Promise((resolve,reject)=>{worker=new Worker('/
 let cancelCompute=()=>{};$('cancel').onclick=()=>{cancelled=true;cancelCompute()};
 async function execute(automatic){
  if(busy||reviewBusy||voteBusy)return;
- busy=true;cancelled=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord','fallbackColor','fallbackColor'])$(id).disabled=true;$('cancel').disabled=false;
+ busy=true;cancelled=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord','fallbackColor'])$(id).disabled=true;$('cancel').disabled=false;
  let opts=options(),files=queue.slice(),count=files.length||1,syncErrors=0,done=0,failures=0,last=null,prepared=[];
  $('progress').value=0;$('progress').max=count;
  try{
@@ -96,7 +96,7 @@ async function execute(automatic){
   }
  }catch(e){if(!cancelled){failures++;notice('実験中断: '+e.message)}}
  finally{
-  busy=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord'])$(id).disabled=false;$('cancel').disabled=true;
+  busy=false;for(const id of ['run','autoRun','files','demo','reviewNext','nextRecord','fallbackColor'])$(id).disabled=false;$('cancel').disabled=true;
   if(last){record=last;showRecord()}
   await refresh();
   if(done||cancelled)notice((cancelled?'停止 · ':'')+done+'件の実験を保存。'+(failures?' 失敗 '+failures+'件。':'')+(syncErrors?' 同期失敗 '+syncErrors+'件（端末内保存済み）。':token?' クラウド同期済み。':' 端末内保存。')+'「評価待ちを見る」から確認できます。');
