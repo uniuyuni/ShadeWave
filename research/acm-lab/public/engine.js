@@ -28,24 +28,26 @@ function runACM(rgba,w,h,options,truth=null,progress=()=>{},profile=null){
   for(let i=0;i<N;i++){let j=i*3,L=Q[j],a=Q[j+1],b=Q[j+2],max=-Infinity,logs=[];for(const m of models){let z=m.logdet-.25*((L-m.c[0])**2/m.v[0]+(a-m.c[1])**2/m.v[1]+(b-m.c[2])**2/m.v[2]);logs.push(z);max=Math.max(max,z)}let num=0,den=0;for(let k=0;k<models.length;k++){let v=Math.exp(logs[k]-max);num+=v*models[k].member;den+=v}adaptive[i]=(.45*base[i]+.55*(den?num/den:base[i]))*smooth(Math.hypot(a,b)/.012)}
  }
  let sw=0,sl=0,sa=0,sb=0;for(let i=0;i<N;i++){let m=base[i],j=i*3;sw+=m;sl+=m*Q[j];sa+=m*Q[j+1];sb+=m*Q[j+2]}let representative={L:sw?sl/sw:.5,C:sw?Math.hypot(sa,sb)/sw:0,h:Math.atan2(sb,sa)};
- let results=[],modes=options.separation?['oklab_fixed','oklab_base','oklab_adaptive']:['hls','oklab_fixed','oklab_base','oklab_adaptive'];
+ let results=[],modes=options.stressCompare?(options.stressCompare==='hls'?['hls','oklab_guarded']:['oklab_adaptive','oklab_guarded']):options.separation?['oklab_fixed','oklab_base','oklab_adaptive']:['hls','oklab_fixed','oklab_base','oklab_adaptive'];
  let valid=r=>r.every(v=>v>=-1e-7&&v<=1+1e-7);
  for(let strength of (options.sweep?[.5,1]:[1]))for(const mode of modes){
-  const t0=Date.now(),mask=mode==='hls'||mode==='oklab_fixed'?fixed:mode==='oklab_base'?base:adaptive,out=new Uint8ClampedArray(rgba),mimg=new Uint8ClampedArray(N*4),deltas=new Float32Array(N);let total=0,bad=0,affected=0,tp=0,union=0,inD=0,outD=0,inN=0,outN=0,muA=0,muB=0,mw=0;
+  const t0=Date.now(),mask=mode==='hls'||mode==='oklab_fixed'?fixed:mode==='oklab_base'?base:adaptive,out=new Uint8ClampedArray(rgba),mimg=new Uint8ClampedArray(N*4),deltas=new Float32Array(N);let total=0,bad=0,limited=0,limitSum=0,affected=0,tp=0,union=0,inD=0,outD=0,inN=0,outN=0,muA=0,muB=0,mw=0;
   let dl=clamp(options.dl||0,-1,1)*strength,dc=clamp(options.dc||0,-1,1)*strength,hh=clamp(options.hue||0,-1,1)*strength,sep=clamp(options.separation||0,-1,1)*strength;
   if(sep)for(let i=0;i<N;i++){let j=i*3;mw+=mask[i];muA+=mask[i]*Q[j+1];muB+=mask[i]*Q[j+2]}muA/=mw||1;muB/=mw||1;
   let gain=Math.exp(dl),cg=Math.exp(dc*.55),angle=hh*Math.PI/6,cs=Math.cos(angle),sn=Math.sin(angle),sg=Math.exp(sep*.4)-1;
   for(let i=0;i<N;i++){let j=i*3,k=i*4,m=mask[i],L=Q[j],a=Q[j+1],b=Q[j+2],v=[rgba[k]/255,rgba[k+1]/255,rgba[k+2]/255];
    if(m>0&&(dl||dc||hh||sep)){
     if(mode==='hls'){v=fromHls((H[j]+m*hh*30+360)%360,clamp(H[j+1]+m*dl*.20),clamp(H[j+2]*Math.exp(m*dc*.55)))}
-    else{let l=L+m*(L*gain/(1-L+L*gain+1e-12)-L),aa=a+m*((a*cs-b*sn)*cg+(a-muA)*sg-a),bb=b+m*((a*sn+b*cs)*cg+(b-muB)*sg-b),r=toOutput(l,aa,bb);if(!valid(r)){bad++;l=clamp(l);let lo=0,hi=1;for(let it=0;it<14;it++){let mid=(lo+hi)/2;if(valid(toOutput(l,aa*mid,bb*mid)))lo=mid;else hi=mid}r=toOutput(l,aa*lo,bb*lo)}v=r.map(encodeOutput)}
+    else{let l=L+m*(L*gain/(1-L+L*gain+1e-12)-L),aa=a+m*((a*cs-b*sn)*cg+(a-muA)*sg-a),bb=b+m*((a*sn+b*cs)*cg+(b-muB)*sg-b),r=toOutput(l,aa,bb);if(!valid(r)){bad++;if(mode==='oklab_guarded'){// Preserve the requested direction; stop before the source gamut boundary.
+ let lo=0,hi=1;for(let it=0;it<16;it++){let t=(lo+hi)/2;if(valid(toOutput(L+t*(l-L),a+t*(aa-a),b+t*(bb-b))))lo=t;else hi=t}r=lo>0?toOutput(L+lo*(l-L),a+lo*(aa-a),b+lo*(bb-b)):toOutput(L,a,b);limited++;limitSum+=1-lo;
+ }else{l=clamp(l);let lo=0,hi=1;for(let it=0;it<14;it++){let mid=(lo+hi)/2;if(valid(toOutput(l,aa*mid,bb*mid)))lo=mid;else hi=mid}r=toOutput(l,aa*lo,bb*lo)}}v=r.map(encodeOutput)}
     out[k]=Math.round(v[0]*255);out[k+1]=Math.round(v[1]*255);out[k+2]=Math.round(v[2]*255);
    }
    let q=toLab(out[k]/255,out[k+1]/255,out[k+2]/255),d=Math.hypot(q[0]-L,q[1]-a,q[2]-b);deltas[i]=d;total+=d;if(d>.005)affected++;
    let mv=Math.round(m*255);mimg[k]=mimg[k+1]=mimg[k+2]=mv;mimg[k+3]=255;
    if(truth){let t=!!truth[i],s=m>=.5;if(t&&s)tp++;if(t||s)union++;if(t){inD+=d;inN++}else{outD+=d;outN++}}
   }
-  deltas.sort();let metrics={mean_delta_ok:total/N,p95_delta_ok:deltas[Math.floor((N-1)*.95)],affected_pct:100*affected/N,pre_gamut_pct:mode==='hls'?null:100*bad/N,elapsed_ms:Date.now()-t0};if(truth)Object.assign(metrics,{iou:tp/Math.max(1,union),inside_delta_ok:inD/Math.max(1,inN),outside_delta_ok:outD/Math.max(1,outN)});
+  deltas.sort();let metrics={mean_delta_ok:total/N,p95_delta_ok:deltas[Math.floor((N-1)*.95)],affected_pct:100*affected/N,pre_gamut_pct:mode==='hls'?null:100*bad/N,elapsed_ms:Date.now()-t0};if(mode==='oklab_guarded')Object.assign(metrics,{limited_pct:100*limited/N,mean_requested_shift_lost:limitSum/N});if(truth)Object.assign(metrics,{iou:tp/Math.max(1,union),inside_delta_ok:inD/Math.max(1,inN),outside_delta_ok:outD/Math.max(1,outN)});
   results.push({mode,strength,metrics,rgba:out,mask:mimg});progress(mode+' '+strength);
  }
  return {representative,results,centers,version:'0.4-icc.1'};
