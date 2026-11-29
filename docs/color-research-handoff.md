@@ -1,0 +1,46 @@
+# ShadeWave 色彩研究 引継ぎ（2026-11-29）
+この文書を次チャットの開始点とする。過去設計・研究報告と矛盾する場合、ここに記載した最新の採否判断を優先。ただし、本体の実際の仕様とローカル変更は現行ソースで確認する。本体への組込みは未実施、研究コードは試験実装であり製品完成ではない。
+
+## 目的とユーザー確定事項
+- ShadeWaveは撮影時の空気感、透明感、立体感、色彩の響きを表現するRAW現像。ACMは従来HSLの範囲指定の煩雑さ・混色境界の不自然さを解消する。Color Harmonyは独立した色調・配色関係編集。VeraTesseraは別のデモザイク研究。
+- 既存の粗い局所マスクを使う。遠方の同系色まで自動分離する必要はない。ただしマスク内の緑など非対象色への漏れは許容しない。被写体の完全分離、詳細なtrimap、光学層の完全復元は対象外。
+- 実写の前ボケ・透過・反射・霞で補正後の色彩変化の連続性を重視。マスクのIoU・平滑性だけを指標にしない。補正量を弱めただけの改善は不可。
+- UIは既存マスクを利用。KivyからネイティブUIへの移行は別チャット。本研究ではUI非依存の演算のみ。既存HSLは保持。新たな必須スライダーを増やさない。1717色スライダーはネタ（正式機能化未決定）。
+- 102組の目視評価を繰り返さない。理論・既知正解の合成試験・少数の実写評価を優先。写真、RAW、辞典、認証情報を無断でGitHubに上げない。
+
+## 必読（順序）
+1. [統合仕様](color-editing-integration-p0.md) — 共通色彩演算、パイプライン、sidecar、キャッシュ、ICC、テスト。
+2. [Color Harmony詳細設計](color-harmony-design.md) — 合意した透明フローティングUI、Correction/Look、色彩マップと操作。
+3. [混色理論](../research/acm-lab/experiments/mixing-theory-design.md) — 線形光で I=alpha F+(1-alpha)B、編集差分 D=alpha(T(F)-F)、成立条件、非識別性。ガラスは反射・透過の加算/吸収を別扱い。
+4. [混色P0設計](acm-mixed-boundary-p0-final.md) — 変位場の凸最適化と統合。ただしその後のユーザー評価で緑への漏れが発覚。初回方式を既定採用しない。
+5. [漏れの原因](../research/acm-lab/experiments/real-mixture-leakage-report.md)、[自動色代表点](../research/acm-lab/experiments/auto-chromatic-endpoints-report.md)、[信頼度の反例](../research/acm-lab/experiments/chromatic-confidence-report.md)、[全色対応・最新結果](../research/acm-lab/experiments/generalized-mixture-report.md) — 最新の方式と未解決点。
+
+## その他の研究記録
+research/acm-lab/experiments/ の color-name-benchmark-report.md（独仏の回答による色名推定）、dictionary-prior-benchmark-report.md（辞典単純混合を不採用）、spatial-mask-benchmark-report.md（単純ぼかしは細線破壊、joint bilateralは条件付き）、real-mixed-boundary-report.md、real-joint-boundary-report.md（色域圧縮と境界の相互作用、探索的パラメータ）、unknown-mixture-psf-report.md（PSF事前知識の有効性と反例）。JSベンチマークも同ディレクトリにある。ACM Labのブラウザ版 research/acm-lab/ は研究用8bit JPEG/ICC・Workers/R2・ローカル計測、製品処理と区別。LAB_TOKEN等の秘密は再発行・公開しない。実験報告のバージョンやコードを混同しない。
+
+## 現在の採用判断
+- 共通演算: float32 scene-linear ProPhoto D50、Bradford D65を経てOKLab（signed cbrt）と逆変換。負値、1超を保持。出力色域制約と作業色空間を分離。既存RAW、ハイライト復元、ICC契約、LUT順序は現行本体と照合。
+- 色選択: 固定OKLabを基準に、実測色名認識と画像分布適応は採用候補。独仏データの改善は一般化保証でなく、実写・日本語・全色の確認は残る。RGB辞典は名称→代表色用途、回答確率には単純混合しない。周辺色知覚の係数は未校正で保留。バイラテラルは条件付き。
+- 混色: 自動代表色（Otsu式1D二分、OKLab ab射影）+線形RGBの定方向変位場を試験モードとする。色名スコアもab射影も物理alphaではない。初回の黄スコアを前景スコアで除算した方式は植生に過大な漏れ。手動背景指定を経て自動推定。5領域平均漏れは初回の2.74%に低下（512px、中央明度一致）、境界平均明度は73.02%に低下。guardで漏れ0.81%だが境界67.71%、過度抑制を既定化しない。手動評価ROIは真値ではなく独立検証でもない。
+- 信頼度: 分散比R=d²/(d²+12sigma²)はヒューリスティックで成功確率ではない。ab/Lは正の一様光量変化に不変だが緩やかな色変化は誤認。自動ブレンド・PSFフィット・mattingは既定化しない。
+- 全8色×L/C/h正負に拡張済み。合成432試験、対向色では誤差改善、ノイズ付き同色では失敗。完全均一のみfallback。通常ACMを既定、混色方式はopt-in。複合操作、skin、brilliance/depth/separation、実測色名統合、全解像度等は未検証。
+- 色域: 出力色域を越えない方向制約は飽和色のC+を止める。黄色JPEGで確認、赤にも同種の問題。次の最優先は色域内で補正意図を維持すること（色相・明度・クロマ間の明示的なトレードオフ、滑らかな肩、単調性、no-op、勾配、出力変換との整合）。物理的に達成不可能な彩度上昇を保証しない。作業RGBにSDR clampを持ち込まない。現行の有界方向制限を製品の最終色域処理にしない。
+- 辞典カラーホイールの別件: apply_modifiersが無修飾でもS,Vを制限するため元RGBが変わる。厳密no-opを後で修正。辞典の出典・RGB色空間・ライセンス未確定。
+
+## コード
+[acm_generalized.py](../research/acm-lab/experiments/acm_generalized.py) と依存 [acm_mixture_candidate.py](../research/acm-lab/experiments/acm_mixture_candidate.py) は今回追加保存。ローカル実験ファイルとGit blob SHAが一致（83b202ba5bfebe02f9a7e71e4a5afc6ffb6217e8 / 486f4abf444b556d741731c6ef729b6c1d883d92）。試験用、現行本体へ未接続。mixture_field_reference.py は整理版で別API、generalizedの依存ではない。旧 acm_mixture_candidate.apply は既定 bounds=(0,1) なのでRAWでは明示的にNoneが必要、generalized.applyはbounds=Noneが既定。
+チャット添付 ShadeWave_color_research_handoff_2026-11-29.zip に全手元Python実験、計測JSON、初期詳細設計 adaptive-color-mixer-design.md、最新Harmony v8 HTML、Lab初期ZIP、ACM初期A/Bエビデンスを保存。写真/RAW/画像出力/色辞典/トークンは含めない。GitHub未保存の詳細設計・テストはこのZIPから復元可能。初期設計は歴史資料で最新判断を優先。一部スクリプトは/mnt/data固定パスや同階層JPEGを前提とするため、移行先でパスを調整。ZIPはGitHubにはないので必要なら次チャットへ添付する。
+
+## 実写基準とユーザー意図
+- _DSF9281.jpg / _DSF9281.RAF: 黄葉の大きな前ボケを明るく。Lightroomではボケ境界が不自然になるか弱補正にするしかなかった。初回新方式は欲しい仕上がりに近いが緑漏れが大きいというユーザー評価。後続の自動推定画像について最終目視評価は未実施。
+- _DSF9353.JPG / _DSF9353.RAF: ガラス越しの写り込み。具体的な補正意図未指定なので安全性試験候補、未試験。
+- 両JPEG 2048x1365、埋め込みICC sRGB（引継ぎ時再確認）。RAF未現像。原画像は手元/元チャットにのみ保存し、必要なら再添付。研究のために画像を公開しない。
+- 実写の計測では手動近似粗マスク・ROI、縮小画像、実験用HSL/OKLabを利用。Lightroom実機比較やShadeWave現行HLS比較ではない。高周波差分はハロー/自然さの補助指標、正解ではない。
+
+## 次にやること（優先順位）
+1. 色域制御: 既存研究と規格に照らし、出力の目標と制約を明確に定義。赤/黄のC+が停止する条件で、同じ強度条件の合成テスト・実写テスト。漫然とパラメータを増やさない。
+2. 通常ACMを本体統合するため、ローカルHEAD・未コミット変更・色空間・Effect/sidecar/マスク・キャッシュを確認。UI移行と独立。旧HLSとOFFの完全一致、preview/export一致、M1性能、広色域/HDRとICCを検証。
+3. 混色はopt-in試験経路として統合。ノイズ付き同色の誤分離・複数色分布・飽和・解像度依存を検証。信頼度の根拠なく自動切替を既定化しない。
+4. Harmony P0を独立に実装。色名・マップUIは合意設計を維持。
+5. 必要な時だけ前ボケの強補正を少数比較。追加の大量A/B評価を要求しない。
+研究・設計の保存と、本体の実装完了は別。今後のチャットはこの引継ぎから再開し、同じ研究を繰り返さない。
