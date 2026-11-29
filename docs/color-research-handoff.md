@@ -59,3 +59,6 @@ research/acm-lab/experiments/ の color-name-benchmark-report.md（独仏の回�
 
 ## 2026-11-29 追加：IGC Phase 5（最新）
 [局所色域境界の連続化報告](../research/acm-lab/experiments/intent-gamut-local-envelope-report.md) を読む。中性色から連結したt=C/L上限のLipschitz下包絡（0.01°grid、K=1/°暫定）を既存到達制約に追加。108000断面中sRGBの6点のみ包絡が変化。初期方式は上側成分への新しい急変、ハード除外は入力C方向の急変を発生させ不採用。v3は分離中から一貫して上限適用。青の旧掃引で平均dC整合（0.079%差）、最大隣接LC差0.007338→0.000552（92.47%減）、平均|dL|0.004232→0.004295。追加1885点でC逆転なし、最大急変0.023790→0.002241（同じ要求強度）。ただし既に実現可能な補正の追加誤差最大0.015819、階調平坦化と全域連続性未解決、既定化しない。元の赤/黄/ガラスJPEGには該当青色相帯でC>=.10の画素なし、実写の青の裏付けなし。コア[local_envelope.py](../research/acm-lab/experiments/local_envelope.py)実行版SHA一致、全実行・データ・旧fixtureはチャットZIP ShadeWave_IGC_phase5_2026-11-29.zip。青の狭い特殊条件の追試をここで保留し、次は出力色域外の入力・HDRからSDRへのトーン/色域処理とICC統合を優先する。本体/Web Lab未変更。旧ACMの採否維持。
+
+## 2026-11-29 追加：IGC Phase 6 RAW診断（最新）
+[RAW段階診断](../research/acm-lab/experiments/intent-gamut-raw-diagnostic.md) を参照。ユーザーから3枚の元RAWを受領、LibRaw 0.21.4で展開成功。PEF赤は上限16383到達11標本、WB後1超56825標本。黄葉・ガラスはセンサー上限到達あり、黄葉Bは16323に集積。24x24 CFAブロック平均、上限64以内の標本を含むブロック除外、WB・近似カメラ行列で線形sRGB診断。赤・黄は負RGBが約36%・34%で正の輝度スケールでは解消しない。RAFの実行環境rgb_camは単位行列のためLibRaw開発者公表X-T5行列を暫定使用。正確なRAW現像・プロファイル校正・JPEGとの画素対応未検証。実行コードと全JSONはチャットZIP ShadeWave_IGC_phase6_RAW_diagnostics.zip、GitHubは報告書のみ、元RAW非公開。次は現行本体のRAW色管理契約の確認とHDR/広色域出力マッピング比較。既存ACM採否と青研究保留を維持。本体/Web Lab未変更。
