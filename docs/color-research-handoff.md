@@ -44,3 +44,8 @@ research/acm-lab/experiments/ の color-name-benchmark-report.md（独仏の回�
 4. Harmony P0を独立に実装。色名・マップUIは合意設計を維持。
 5. 必要な時だけ前ボケの強補正を少数比較。追加の大量A/B評価を要求しない。
 研究・設計の保存と、本体の実装完了は別。今後のチャットはこの引継ぎから再開し、同じ研究を繰り返さない。
+
+## 2026-11-29 追加：高彩度色研究 IGC の実写段階
+この追記を色域研究の最新判断とする。先行記録 [IGC理論・合成試験](../research/acm-lab/experiments/intent-gamut-control-report.md)、[実写・強度整合試験](../research/acm-lab/experiments/intent-gamut-real-report.md) を順に読む。旧ZIPを復元し、ユーザー再添付の3 JPEG（IMGP1299高彩度赤、_DSF9281黄葉、_DSF9353ガラス、すべてsRGB）で検証済み。赤では最小誤差型が方向制限より約3.8倍クロマ増加するが質感の下位勾配保持を悪化。旧肩は実現可能な要求も弱める。固定Lの余地Fをアンカーとする新しい肩は赤でその問題を解消、ただし平均クロマ増加量・勾配RMSを含めた優越未確定。最小誤差は比較基準、新肩は採用候補。RAW処理、既定ACM、既存混色採否は変更しない。
+実行済みコード [gamut_reference.py](../research/acm-lab/experiments/gamut_reference.py)、[real_benchmark.py](../research/acm-lab/experiments/real_benchmark.py)、[matched_benchmark.py](../research/acm-lab/experiments/matched_benchmark.py)、旧ICC loaderを含む [acm_candidate_test.py](../research/acm-lab/experiments/acm_candidate_test.py) をGitHubに保存。チャット添付 ShadeWave_IGC_real_2026-11-29.zip は全計測JSONと依存コード、写真なし。再実行時は元JPEGをローカルパスで指定し、出力写真をcommitしない。Web ACM Lab本体・アプリは未変更。
+次の優先は新肩の全色・3色空間・Cusp/青・明度ランプ・単調性と同等達成クロマでの階調維持。既存合成・実写の同じ比較を反復せず、旧結果を基準に新候補のみ追加。赤の結果から黄・ガラスへの一般化を確認し、少数の実写比較で判断。広色域・HDR出力変換と統合は別検証。
