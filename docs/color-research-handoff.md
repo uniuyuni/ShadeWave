@@ -107,3 +107,10 @@ P2の実行コード・同一24合成fixture・黄葉1440x960 PNG・スポイト
 
 ### 自動色選択の文献再調査（最新・2026-11-29）
 ユーザー指示により独自係数調整から文献調査へ戻る。[文献再調査と比較計画](color-selection-literature-restart.md) に15文献と優先順位を保存。既存設計のRGBXY/ColorfulCurves/LoCoPalettesを再利用、Antialias Map（2012）、Aksoy soft color segmentation（2017）、LLE edit propagation、Blind Color Separation（2022）、PASTEL（2026-11-13）等を比較候補に追加。次はRGBXY公開実装の再現と境界の編集伝播対照。分類所属、編集意図、混合重みを分離し、内部基底数はUIの3点から独立。今回実行・実写・本体変更なし、全文精読/ライセンス/RAW未確認。旧P0–P3の結果とUI合意を維持。
+
+### 色彩構造研究・一人評議会 第1ラウンド
+ユーザーが明示起動。Libraryのcollaboration SKILL.md（2026-11-24）全文確認。目的別編成、短報告→再指示、コスト抑制、収束・停滞時報告とユーザー判断を採用。実際の独立モデル/サブエージェント起動機能はなく単一モデル内の役割別検討。文献、理論、反証/検証の3役から開始。既存UI・本体・ACM既定・IGC/PYM採否を維持。
+文献役：RGBXY (https://cragl.cs.gmu.edu/fastlayers/) の著者実装 JianchaoTan/fastLayerDecomposition のREADMEとRGBXY_method.pyを確認。RGB+正規化位置の5D凸包、RGBのstar triangulation、5D Delaunay、重みの積を確認。GitHub repository metadata license=null、rootにLICENSEなし。公開コードは利用許諾と同義でない。論文に基づく独自実装と利用条件確認を優先。Antialiased Edit Propagation 2012（https://www.sciencedirect.com/science/article/abs/pii/S0097849312001367）は境界画素を周辺色で補間、ColorfulCurves（https://cragl.cs.gmu.edu/colorfulcurves/）は色別明度カーブ、Aksoy SCS（https://yaksoy.github.io/scs/）は統計的色分解。候補を統合前に別々に評価する。
+理論役：H1 多成分線形RGB分解＋成分変位再合成（既存文献系）。H2 分解不要の編集変位場を疎な編集/保護条件から推定し、局所色線で混合整合性を課す（LLE/Antialias Mapを参考にする仮説）。色選択確率を光学alphaと同一視しない。物理分解の一意性は要求せず編集意図に対する結果を評価。
+反証役：同一観測RGB x=(F+B)/2 と単一素材xは入力が一致しても編集意図による正解が異なる。色分解の再構成誤差ゼロは編集正解の証明にならない。局所アフィン変位 D((1-t)B+tF)=(1-t)D(B)+tD(F) は2色混合に整合するが、単一素材の非線形カーブ意図とは一般に両立しない。ユーザーの追加スポイトで曖昧性を減らし、必要時は選択可能な保守的経路を残す。
+統合判断：RGBXY単独を採用せず、同じfixtureと強度でH1/H2を比較。まず真値のある独立3/4色混合、同一観測で異なる意図、単一素材の階調、非連続複数色の追加指示、極端カーブの検証を先に設計。原著実装の再現条件/ライセンス、linear ProPhoto signed HDR拡張を別検証。実写黄/赤/ガラスは二次評価。実装・数値実験は未実施、文献全精読未実施。次ラウンドは理論候補の最小比較実験、計算コストも計測。停滞時は報告し方針を尋ねる。今回収束判断なし。
