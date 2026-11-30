@@ -1,0 +1,4 @@
+# 共通研究データ保管
+Macで設定済みの rclone remote research: (= ~/ResearchData) を使用。クラウド未接続でも利用。各プロジェクトのルートは research:<Project>/。ShadeWaveのChat資産は research:ShadeWave/chat-archive/ 以下の color-harmony, acm, color-structure, atr, shared。
+各トラックの datasets/{raw,originals,synthetic,ground-truth} と experiments/<ID>/{src,results,masks}、metrics.json, config.json, README.md。元ZIPは archives/ に原本保存。共有入力は複製せず台帳参照。原本名と相対パス、byte size、SHA-256、由来、利用権、ICC/RAW現像条件、コードcommit、round、回収状態を記録する。
+rclone lsf research: で接続確認。mkdirで必要フォルダを用意。rclone copy SOURCE research:ShadeWave/chat-archive/DEST --immutable --dry-run で事前確認後に --dry-run を外す。rclone check SOURCE DEST --one-way --download で内容を確認（SOURCEとDESTは同じ階層）。SHA-256を別途記録し、原本保存後も移行元は削除しない。上書き・sync・move・purgeは禁止（別途承認が必要）。競合は別名の版として保存。クラウド利用可能時もcopy、容量超過時停止、課金しない。秘密は環境設定のみ。RAW/写真/マスク等はGitHubにアップロードしない。現環境ではMacへの保存は実施していない。
