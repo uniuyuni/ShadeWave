@@ -1,0 +1,6 @@
+---
+name: research-data
+description: Preserve and retrieve reproducible research assets using the configured rclone research remote across projects.
+---
+# Research data
+Use research:<Project>/ as the local archive. Never assume a remote exists; check with rclone lsf research:. Identify the project and experiment ID. Preserve original archives and source inputs unchanged. Use datasets/raw, originals, synthetic, ground-truth and experiments/<ID>/src, results, masks with metrics.json, config.json, README.md. Record original filename, relative path, size, SHA-256, provenance, license, input hash, code commit, settings, color profile and evaluation. Record missing assets as missing; do not fabricate originals. Use rclone copy --immutable --dry-run before copying, then remove dry-run and verify with rclone check --one-way --download and SHA-256. Never delete or overwrite originals, use sync/move/purge, disclose credentials, or automatically incur charges. Store code and non-sensitive manifests in Git; private images and RAW in research:. Keep failures and successes. Report verified copies, missing assets and any errors. Install through the user's existing Rulesync workflow only after checking its current skill layout; this file is a candidate, not installed.
