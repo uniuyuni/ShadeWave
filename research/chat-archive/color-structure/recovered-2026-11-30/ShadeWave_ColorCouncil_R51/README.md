@@ -1,0 +1,1 @@
+R51: R50 H control; guided RGB residual retention using local RGB structure tensor coherence and local residual mean power ratio. Sigma 2/5; thresholds .25/.8. Same JPEG and H downstream. Not a calibrated noise estimator; no independent image validation. Run experiment.py with _DSF9281(1).jpg.

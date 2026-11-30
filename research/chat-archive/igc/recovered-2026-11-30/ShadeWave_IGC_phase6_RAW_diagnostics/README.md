@@ -1,0 +1,6 @@
+# Phase 6 RAW diagnostics (2026-11-29)
+Private files are not included. LibRaw 0.21.4 C ABI, NumPy. The pointer access in raw_probe.py assumes the libraw_data_t image pointer is the first field; only tested on this installed ABI. Do not use as production decoder. Run:
+
+python raw_stage.py /private/IMGP1299.PEF /private/_DSF9281.RAF /private/_DSF9353.RAF
+
+Counts use all CFA sites in LibRaw raw2image dimensions, including potential padded zeros; no EXIF crop/orientation alignment. Sensor threshold is decoder nominal white, not a measured physical saturation level. Yellow blue samples pile up at 16323. Color diagnostics use 24x24 CFA block means (not demosaic), black subtraction and nominal white normalization, green-normalized As Shot WB, PEF runtime camera matrix, X-T5 approximate matrix from https://www.libraw.org/comment/7977 (developer-reported Camera2RGB, row-normalized). Runtime RAF matrix identity is not valid camera-to-sRGB. No independent calibration, full RAW render or highlight restoration. Exclude any block with a sample >= nominal white-64. Tone example x/(1+max(Y,0)), no final gamut mapping. Negative RGB and above-1 rates are independent diagnostics; overlaps possible. Exposure scales are illustrative. No private images or RAW in this archive.

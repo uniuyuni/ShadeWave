@@ -1,4 +1,6 @@
-# ShadeWave — TECHNICAL DIGEST v2 / 2026-11-30
+# ShadeWave — TECHNICAL DIGEST v2 + 原本回収追補 / 2026-11-30
+
+更新: [RECOVERY_HANDOFF.md](RECOVERY_HANDOFF.md) がR57–67の最新状態。以下の「R57未実行」「その他原本未回収」はv2作成時点の記録で、回収台帳RECOVERY_INDEX.jsonと追補を優先。元本文は研究の来歴として維持。
 対象：Chatでの色彩研究・実装引継ぎ。正本は GitHub uniuyuni/ShadeWave @ e83a62e747ffc97144c83547d0ea49aeb1301519 の docs/ と research/acm-lab/experiments/。本書は高密度再開資料であり、未回収コードの完全な再現仕様ではない。記号：[確]合意仕様、[候]実装・比較候補、[実]既報実験（今回再実行なし）、[否]既定不採用、[未]未検証。数値は特記なき限りOKLab単位。製品本体への統合未確認。
 
 ## 0 共通契約・実装順

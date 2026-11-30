@@ -1,0 +1,4 @@
+# R24–33: 10段階の連続試験
+R23の17候補を再利用。R24–26: 基礎学習35、領域ルータ学習37、調整22、評価68（28/20/20）。領域ルータは画素特徴・9x9の平均/分散・画像距離から、適応合成とパレットの絶対誤差差をExtraTreesで予測。smoothstep幅.02と1px平滑は調整で選択。R27: 正負スポイト24枚、R6証拠とR4局所色線を未確定指標で連続合成。R28–31: R20の4識別器を再学習・単純平均、8px間隔33pxパッチ、補正変位のゲートを比較。42枚（14/8/8/12）、前3群は68評価の部分集合。自然写真素材はscikit-image内蔵画像の切り出しから生成した人工alpha合成と全領域編集4枚、実撮影のalpha真値ではない。R32: 7枚の2倍補間。R33: 既出160px写真3枚、PYM後の中心強度整合。
+不具合: 低Cでスポイト近傍の有効標本が空になる旧seedのNaNを、空の場合のみ既定下限幅で回避（1画像、5呼出し）。製品未変更。初回実験の全配列保存がタイムアウトしたためモデルのみ再構築（train_models.py）。second.pyの実写段階で幅変数と重みの衝突が発生、修正してreal.pyで再実行。ログは実行時の記録、最終コードは修正済み。全試験群の最終結果はresults.json。
+実行: ZIP展開先で OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python color_council_r24_33/series.py 、続いて同様に second.py。既存元写真をcolor_council_r8/{yellow,red,glass}_original.pngに用意する（写真は非同梱）。実写だけ再実行する場合はreal.py。モデルはtrain_models.pyでも再構築可能。依存: numpy, scipy, scikit-learn, scikit-image, Pillow, joblib。models.joblibは同梱せず再生成。RAW/ProPhoto/M1、自然実写真値、独立撮影、製品統合未検証。

@@ -1,0 +1,1 @@
+R50: H control, guided linear RGB selection only, sigma 2/5, epsilon .0001. Input ICC JPEG; original RGB edit preserved. Mask high-frequency residual is not a noise ground truth. No independent image test. Original overrange whites locked as in R49. Run experiment.py with input JPEG.

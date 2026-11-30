@@ -1,0 +1,2 @@
+# R47 pilot
+Run `python run.py /path/to/_DSF9281\(1\).jpg` with numpy, scipy, scikit-image, Pillow. Input must have embedded ICC. Uses R46 selection and radial display mapping. E fixed 24px; F radius 5–72 via multiscale gradient ratio; G signed local affine luminance residual; H hybrid. Radius is heuristic, not optical PSF. Existing overrange white pixels are immutable by design. No ground truth, independent images, or calibrated boundary-width evaluation yet. Counts are diagnostics only. Parameters provisional. Input photos excluded.
