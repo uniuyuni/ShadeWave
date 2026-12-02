@@ -132,3 +132,19 @@ def score(out, c: Case, gt):
     rms = lambda e, s: float(np.sqrt(np.mean(e[s] ** 2))) / ref
     return dict(band=rms(err, band), core=rms(err, core), leak=float(np.abs(out - c.I).mean(-1)[outside].mean()) / ref,
                 grad_band=float(np.sqrt(np.mean((gy ** 2 + gx ** 2)[band]))) / ref, ref_edit=ref)
+
+
+SOURCES = {'yellow': ('_DSF9281.RAF', 'red'), 'red': ('IMGP1299.PEF', 'yellow')}
+
+
+def materials(raw_dir):
+    """F/B/F2 texture patches for each source (same procedure as run_r69.py)."""
+    from research.color_range.r68 import layers as L, pure as P
+    mats = {}
+    for src, (f, _) in SOURCES.items():
+        x = P.decode_raw(raw_dir / f)
+        r = L.layer1_range(x, src, to_lab=cc.prophoto_to_oklab, from_lab=cc.oklab_to_prophoto)
+        mats[src] = dict(F=patch(x, r.m, True), B=patch(x, r.m, False, min_chroma=.03))
+    for src, (_, other) in SOURCES.items():
+        mats[src]['F2'] = mats[other]['F']
+    return mats
