@@ -26,6 +26,8 @@ LABEL = {'spot': 'A spot m', 'spot_ml': 'B spot ml (R68)', 'acm_base': 'C ACM fi
          'acm_adapt': 'D ACM adaptive', 'spot_norm': 'E candidate'}
 
 raw, out = Path(sys.argv[1]), Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
+# optional 3rd arg: JSON file {image_key: {"fx": .., "fy": ..}} with spots as fractions of width/height
+USER_SPOTS = json.loads(Path(sys.argv[3]).read_text()) if len(sys.argv) > 3 else {}
 
 # ---------------- synthetic
 mats = S.materials(raw)
@@ -60,7 +62,9 @@ def overlay(disp, m):
 summary = {}
 for name, f in RAW.items():
     x = P.decode_raw(raw / f)
-    ms, r, ci = RM.all_methods(x, name)
+    u = USER_SPOTS.get(name) or USER_SPOTS.get(name.lstrip('_'))
+    spot = (u['fx'] * 640, u['fy'] * 640 * x.shape[0] / x.shape[1]) if u else None
+    ms, r, ci = RM.all_methods(x, name, spot=spot)
     disp = P.to_display(x)
     tiles = [('original', disp)] + [(LABEL[k], overlay(disp, ms[k])) for k in METHODS]
     h, w = disp.shape[:2]; s = 480 / w

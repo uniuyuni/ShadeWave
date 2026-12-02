@@ -78,9 +78,10 @@ def layer1_range(x, name, gain=3.0, to_lab=None, from_lab=None, spot=None) -> Ra
     """to_lab/from_lab default to R67's linear-sRGB OKLab; R68 pure passes ProPhoto ones."""
     to_lab = to_lab or (lambda v: lab(v, N)); from_lab = from_lab or (lambda v: rgb(v, N))
     h, w = x.shape[:2]
-    spot = spot if spot is not None else SPOTS[name]  # (x, y) on a 640-px-wide scale
+    user_spot = spot is not None
+    spot = spot if user_spot else SPOTS.get(name)  # (x, y) on a 640-px-wide scale
     low = lch(to_lab(resize(x, (214, 320, 3), anti_aliasing=True, preserve_range=True)))
-    if name == 'yellow':
+    if name == 'yellow' and not user_spot:  # R63 fixed seeds; a given spot overrides them
         _, s = seed(low, 271, 117); a, _ = seed(low, 265, 143); crop = (450, 50, 850, 350)
     else:
         if spot is None:
