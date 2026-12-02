@@ -1,0 +1,6 @@
+{"note": "User range judgments, round 2 (2026-12-02 13:49 JST), methods A-G, criterion: target colour picked up neither more nor less; views: lines, strength heat, left/right diff, applied hue/sat/light edits (direct blend, no layer 2/4). 'none' = no method acceptable. Notes empty.",
+ "judgments": {"red": "E", "yellow": "D", "glass": "G", "IMGP1239": "G", "IMGP1508": "F", "IMGP1322": "C",
+               "IMG2338": "none", "IMGP1241": "none", "IMGP1620": "none", "IMGP2139": "none", "IMGP2166": "none"},
+ "round1": {"red": "E", "IMGP1322": "E", "IMGP1620": "E", "IMGP2139": "B", "IMGP1241": "D",
+            "yellow": "none", "glass": "none", "IMG2338": "none", "IMGP2166": "none", "IMGP1239": "none", "IMGP1508": "none"},
+ "spots": "user_spots.json (fractions of width/height; others use r68/layers.py SPOTS)"}
