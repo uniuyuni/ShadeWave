@@ -21,9 +21,9 @@ RAW = {'_IMG2338': '_IMG2338.DNG', 'IMGP2139': 'IMGP2139.PEF', 'IMGP2166': 'IMGP
        'IMGP1241': 'IMGP1241.PEF', 'IMGP1239': 'IMGP1239.PEF', 'IMGP1322': 'IMGP1322.PEF',
        'IMGP1508': 'IMGP1508.PEF', 'IMGP1620': 'IMGP1620.PEF', 'yellow': '_DSF9281.RAF',
        'red': 'IMGP1299.PEF', 'glass': '_DSF9353.RAF'}
-METHODS = ['spot', 'spot_ml', 'acm_base', 'acm_adapt', 'spot_norm', 'spot_full']
+METHODS = ['spot', 'spot_ml', 'acm_base', 'acm_adapt', 'spot_norm', 'spot_full', 'spot_full_l']
 LABEL = {'spot': 'A spot m', 'spot_ml': 'B spot ml (R68)', 'acm_base': 'C ACM fixed',
-         'acm_adapt': 'D ACM adaptive', 'spot_norm': 'E candidate', 'spot_full': 'F full-res seed'}
+         'acm_adapt': 'D ACM adaptive', 'spot_norm': 'E candidate', 'spot_full': 'F full-res seed', 'spot_full_l': 'G F + lightness'}
 
 raw, out = Path(sys.argv[1]), Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
 # optional 3rd arg: JSON file {image_key: {"fx": .., "fy": ..}} with spots as fractions of width/height

@@ -9,6 +9,7 @@ E  spot_norm: B normalised so the seed core reaches 1, with a log-ratio chroma d
 F  spot_full: R70b candidate after the user's judgments. Seed colour read at full resolution
              around the eyedropper pixel (7x7 median), widths from that patch, lightness term,
              near-neutral seeds use plain OKLab distance instead of hue, weak tails cut.
+G  spot_full_l: F plus a lightness distance around the seed (user asked to compare both).
 Memberships are selection weights, not physical alpha. Research only.
 """
 from __future__ import annotations
@@ -76,7 +77,9 @@ def all_methods(x, name, spot=None):
     ci = int(np.argmin(_cdist(anchor_h, NAME_HUES)))
     base = acm_base(q, ci)
     out = dict(spot=r.m, spot_ml=r.ml, acm_base=base, acm_adapt=acm_adaptive(q, base), spot_norm=spot_norm(q, r))
-    out['spot_full'] = spot_full(q, spot_pixel(name, q.shape[0], q.shape[1], spot))
+    px = spot_pixel(name, q.shape[0], q.shape[1], spot)
+    out['spot_full'] = spot_full(q, px)                    # F: colour only
+    out['spot_full_l'] = spot_full(q, px, l_weight=.5)     # G: colour + some lightness
     return out, r, ci
 
 
@@ -91,8 +94,10 @@ def spot_pixel(name, h, w, spot=None):
     sx, sy = L.SPOTS[name]; return int(sx * w / 640), int(sy * w / 640)
 
 
-def spot_full(q, px, half=3, neutral_c=.025):
-    """Candidate F. All distances are measured from the colour actually under the eyedropper."""
+def spot_full(q, px, half=3, neutral_c=.025, l_weight=0.0):
+    """Candidate F. All distances are measured from the colour actually under the eyedropper.
+    l_weight = 0: colour only (sun and shade of the same thing stay in, the default);
+    > 0 adds a lightness distance around the seed's lightness."""
     h, w = q.shape[:2]; x0, y0 = min(max(px[0], 0), w - 1), min(max(px[1], 0), h - 1)
     patch = q[max(y0 - half, 0):y0 + half + 1, max(x0 - half, 0):x0 + half + 1].reshape(-1, 3)
     seed = np.median(patch, 0)
@@ -104,14 +109,14 @@ def spot_full(q, px, half=3, neutral_c=.025):
         # near-grey seed: hue is meaningless, use the a/b distance directly
         sab = max(.012, 2.5 * float(np.sqrt(((patch[:, 1:] - seed[1:]) ** 2).sum(1).mean())))
         zab = np.hypot(q[..., 1] - seed[1], q[..., 2] - seed[2]) / sab
-        m = np.exp(-.5 * (zab ** 2 + .5 * zl ** 2))
+        m = np.exp(-.5 * (zab ** 2 + l_weight * zl ** 2))
     else:
         hs_ = float(np.degrees(np.arctan2(seed[2], seed[1])) % 360)
         hp = _hue_deg(patch[None])[0]
         hw = max(8.0, 2.5 * float(np.sqrt(np.mean(_cdist(hp, hs_) ** 2))))
         zc = np.log(np.maximum(C, 1e-6) / Cs) / np.log(1.7)
         zh = _cdist(_hue_deg(q), hs_) / hw
-        m = np.exp(-.5 * (zc ** 2 + zh ** 2 + .25 * zl ** 2)) * smooth((C - .5 * neutral_c) / (.5 * neutral_c))
+        m = np.exp(-.5 * (zc ** 2 + zh ** 2 + l_weight * zl ** 2)) * smooth((C - .5 * neutral_c) / (.5 * neutral_c))
     m = m * smooth((m - .08) / .17)  # cut the weak tail that spreads over fine low-chroma texture
     ref = float(np.quantile(m[max(y0 - half, 0):y0 + half + 1, max(x0 - half, 0):x0 + half + 1], .5))
     return np.clip(m / max(ref, 1e-6), 0, 1).astype(np.float32)
