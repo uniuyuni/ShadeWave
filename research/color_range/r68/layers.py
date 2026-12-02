@@ -74,10 +74,12 @@ class Range:
     crop: tuple
 
 
-def layer1_range(x, name, gain=3.0) -> Range:
+def layer1_range(x, name, gain=3.0, to_lab=None, from_lab=None) -> Range:
+    """to_lab/from_lab default to R67's linear-sRGB OKLab; R68 pure passes ProPhoto ones."""
+    to_lab = to_lab or (lambda v: lab(v, N)); from_lab = from_lab or (lambda v: rgb(v, N))
     h, w = x.shape[:2]
     spot = SPOTS[name]
-    low = lch(lab(resize(x, (214, 320, 3), anti_aliasing=True, preserve_range=True), N))
+    low = lch(to_lab(resize(x, (214, 320, 3), anti_aliasing=True, preserve_range=True)))
     if name == 'yellow':
         _, s = seed(low, 271, 117); a, _ = seed(low, 265, 143); crop = (450, 50, 850, 350)
     else:
@@ -89,8 +91,8 @@ def layer1_range(x, name, gain=3.0) -> Range:
         crop = (cx, cy, min(cx + 320, w), min(cy + 240, h))
     if not np.isfinite(s).all():
         s = np.array([.06, .035, 12])
-    q = lab(x, N).astype(np.float32)
-    d = (rgb(q + np.array([.08, 0, 0], np.float32), N) - x).astype(np.float32)
+    q = to_lab(x).astype(np.float32)
+    d = (from_lab(q + np.array([.08, 0, 0], np.float32)) - x).astype(np.float32)
 
     def mask(z):
         p = lch(z); c = coordinates(p, a, s)
