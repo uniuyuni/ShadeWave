@@ -67,11 +67,11 @@ def is_noop(op):
 # ------------------------------------------------------------------ pipeline
 
 
-def run(x, name, op):
+def run(x, name, op, spot=None):
     """Returns dict with the direct (membership-only) and mixed results in ProPhoto, plus layers."""
     if is_noop(op):
         return dict(direct=x, mixed=x, ok=True)
-    r = L.layer1_range(x, name, to_lab=cc.prophoto_to_oklab, from_lab=cc.oklab_to_prophoto)
+    r = L.layer1_range(x, name, to_lab=cc.prophoto_to_oklab, from_lab=cc.oklab_to_prophoto, spot=spot)
     T = target_rgb(x, op)
     d = T - x
     direct = x + r.ml[..., None] * d
