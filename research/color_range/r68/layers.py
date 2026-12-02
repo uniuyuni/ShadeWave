@@ -166,8 +166,8 @@ class Mixing:
     local: np.ndarray  # both endpoints present nearby
 
 
-def layer2_mixing(x, r: Range) -> Mixing:
-    F, alpha, gate = endpoints(x, r.m, 24)   # raises ValueError when no endpoint seeds
+def layer2_mixing(x, r: Range, sigma=24) -> Mixing:
+    F, alpha, gate = endpoints(x, r.m, sigma)   # raises ValueError when no endpoint seeds
     core = r.m > .8
     dist = distance_transform_edt(~core)
     gate = gate * smooth((.85 - r.m) / .35) * smooth(r.m / .04) * (1 - smooth(dist / 64))
