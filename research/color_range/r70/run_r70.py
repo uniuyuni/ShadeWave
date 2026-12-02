@@ -21,9 +21,9 @@ RAW = {'_IMG2338': '_IMG2338.DNG', 'IMGP2139': 'IMGP2139.PEF', 'IMGP2166': 'IMGP
        'IMGP1241': 'IMGP1241.PEF', 'IMGP1239': 'IMGP1239.PEF', 'IMGP1322': 'IMGP1322.PEF',
        'IMGP1508': 'IMGP1508.PEF', 'IMGP1620': 'IMGP1620.PEF', 'yellow': '_DSF9281.RAF',
        'red': 'IMGP1299.PEF', 'glass': '_DSF9353.RAF'}
-METHODS = ['spot', 'spot_ml', 'acm_base', 'acm_adapt', 'spot_norm']
+METHODS = ['spot', 'spot_ml', 'acm_base', 'acm_adapt', 'spot_norm', 'spot_full']
 LABEL = {'spot': 'A spot m', 'spot_ml': 'B spot ml (R68)', 'acm_base': 'C ACM fixed',
-         'acm_adapt': 'D ACM adaptive', 'spot_norm': 'E candidate'}
+         'acm_adapt': 'D ACM adaptive', 'spot_norm': 'E candidate', 'spot_full': 'F full-res seed'}
 
 raw, out = Path(sys.argv[1]), Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
 # optional 3rd arg: JSON file {image_key: {"fx": .., "fy": ..}} with spots as fractions of width/height
@@ -69,7 +69,7 @@ for name, f in RAW.items():
     tiles = [('original', disp)] + [(LABEL[k], overlay(disp, ms[k])) for k in METHODS]
     h, w = disp.shape[:2]; s = 480 / w
     th, tw = int(h * s), 480
-    sheet = Image.new('RGB', (tw * 3, (th + 22) * 2), 'white'); dr = ImageDraw.Draw(sheet)
+    sheet = Image.new('RGB', (tw * 3, (th + 22) * ((len(tiles) + 2) // 3)), 'white'); dr = ImageDraw.Draw(sheet)
     for i, (lab, im) in enumerate(tiles):
         X, Y = (i % 3) * tw, (i // 3) * (th + 22)
         sheet.paste(Image.fromarray(im).resize((tw, th)), (X, Y + 22)); dr.text((X + 4, Y + 4), lab, fill='black')
