@@ -285,7 +285,8 @@
   }
   // mode 'strong' = R89 wgf32s, 'strongn' = R89b wgf32n (never weaker than the direct edit), 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
   function applyPointEdge(y, m, op, img, mode, mix) {
-    if (mode === 'isos') return applyIsos(y, m, op, img);
+    if (mode === 'isos') return applyIsos(y, m, op, img, .4, true);
+    if (mode === 'isos1') return applyIsos(y, m, op, img, .1, false);
     if (mode === 'gain') { // hue/saturation: strong + keep-inside on the additive delta; lightness: the same fit on the log2 exposure gain
       if (op.dh || op.cLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null }, img, 'strongn');
       if (op.lLUT) {
@@ -318,17 +319,17 @@
   // R89d 'isos': inside the range = current edit; the edge gets only the tone-order deficit (edited edge darker than
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
   // edited luminance and by the strong+keep-inside lift. Port of research/color_range/r89/edge_order.py isos().
-  function applyIsos(y, m, op, img) {
+  function applyIsos(y, m, op, img, delta, cap) {
     const { w, h, n } = img, x = Float32Array.from(y), Yof = (a, i) => YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2];
     const yc = Float32Array.from(x); applyPoint(yc, m, op);
-    const yn = Float32Array.from(x); applyPointEdge(yn, m, op, img, 'strongn');
+    const yn = Float32Array.from(x); if (cap) applyPointEdge(yn, m, op, img, 'strongn');
     const li = new Float64Array(n), lc = new Float64Array(n), lw = new Float64Array(n), Yc = new Float64Array(n);
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i < n; i++) { const Yi = Math.max(Yof(x, i), 1e-6); Yc[i] = Math.max(Yof(yc, i), 1e-6); li[i] = Math.log2(Yi); lc[i] = Math.log2(Yc[i]);
-      lw[i] = Math.log2(Math.max(Yof(yn, i), 1e-6) / Yc[i]); if (m[i] > .01) { if (li[i] < lo) lo = li[i]; if (li[i] > hi) hi = li[i]; } }
+      lw[i] = cap ? Math.log2(Math.max(Yof(yn, i), 1e-6) / Yc[i]) : 99; if (m[i] > .01) { if (li[i] < lo) lo = li[i]; if (li[i] > hi) hi = li[i]; } }
     const g = new Float64Array(n);
     if (lo < hi) {
-      const lis = gblur(li, w, h, 4), lcs = gblur(lc, w, h, 4), step = .25, soft = .15, delta = .4, sup0 = .06;
+      const lis = gblur(li, w, h, 4), lcs = gblur(lc, w, h, 4), step = .25, soft = .15, sup0 = .06;
       const l0 = Math.floor(lo) - 1, K = Math.ceil((hi + 1 - l0) / step) + 1;
       const k0 = new Int32Array(n), u = new Float32Array(n), num = new Float64Array(n), den = new Float64Array(n);
       for (let i = 0; i < n; i++) { const f = Math.min(Math.max((lis[i] - delta - l0) / step, 0), K - 1.001); k0[i] = Math.floor(f); u[i] = f - k0[i]; }
@@ -339,7 +340,7 @@
         const N = bx(wy), D = bx(wv);
         for (let i = 0; i < n; i++) { if (k0[i] === k) { num[i] += (1 - u[i]) * N[i]; den[i] += (1 - u[i]) * D[i]; } else if (k0[i] + 1 === k) { num[i] += u[i] * N[i]; den[i] += u[i] * D[i]; } }
       }
-      const clo = box(runExt(runExt(lcs, w, h, 49, true), w, h, 49, false), w, h, 5), gw = gblur(lw, w, h, 4);
+      const clo = box(runExt(runExt(lcs, w, h, 49, true), w, h, 49, false), w, h, 5), gw = cap ? gblur(lw, w, h, 4) : lw;
       for (let i = 0; i < n; i++) {
         const lfl = Math.log2(Math.max(num[i] / Math.max(den[i], 1e-9), 1e-6)), top = Math.min(lfl, clo[i]);
         g[i] = Math.min(smooth(den[i] / sup0) * Math.max(top - lcs[i], 0), Math.max(gw[i], 0));
