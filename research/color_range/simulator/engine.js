@@ -380,12 +380,24 @@
       const l0 = Math.floor(lo) - 1, K = Math.ceil((hi + 1 - l0) / step) + 1;
       const k0 = new Int32Array(n), u = new Float32Array(n), num = new Float64Array(n), den = new Float64Array(n);
       for (let i = 0; i < n; i++) { const f = Math.min(Math.max((lis[i] - delta - l0) / step, 0), K - 1.001); k0[i] = Math.floor(f); u[i] = f - k0[i]; }
-      const bx = (z) => box(box(z, w, h, 65), w, h, 65), wv = new Float64Array(n), wy = new Float64Array(n);
+      // the level fields are low-pass (double box r=32), so they are built on a 1/4 grid and sampled bilinearly
+      const F = 2, w2 = Math.ceil(w / F), h2 = Math.ceil(h / F), n2 = w2 * h2, bx = (z) => box(box(z, w2, h2, 33), w2, h2, 33);
+      const cell = new Int32Array(n), cnt = new Float64Array(n2), m2 = new Float64Array(n), wv = new Float64Array(n2), wy = new Float64Array(n2), Ns = [], Ds = [];
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const i = yy * w + xx, c = (yy >> 1) * w2 + (xx >> 1); cell[i] = c; cnt[c]++; m2[i] = m[i] * m[i]; }
       for (let k = 0; k < K; k++) {
-        const t = l0 + k * step;
-        for (let i = 0; i < n; i++) { const ww = m[i] * m[i] / (1 + Math.exp(Math.min(Math.max((li[i] - t) / soft, -40), 40))); wv[i] = ww; wy[i] = ww * Yc[i]; }
-        const N = bx(wy), D = bx(wv);
-        for (let i = 0; i < n; i++) { if (k0[i] === k) { num[i] += (1 - u[i]) * N[i]; den[i] += (1 - u[i]) * D[i]; } else if (k0[i] + 1 === k) { num[i] += u[i] * N[i]; den[i] += u[i] * D[i]; } }
+        const t = l0 + k * step; wv.fill(0); wy.fill(0);
+        for (let i = 0; i < n; i++) { const mm = m2[i]; if (mm < 1e-8) continue; const ww = mm / (1 + Math.exp(Math.min(Math.max((li[i] - t) / soft, -40), 40))), c = cell[i]; wv[c] += ww; wy[c] += ww * Yc[i]; }
+        for (let c = 0; c < n2; c++) { wv[c] /= cnt[c]; wy[c] /= cnt[c]; }
+        Ns.push(bx(wy)); Ds.push(bx(wv));
+      }
+      for (let yy = 0; yy < h; yy++) {
+        const fy = Math.min(Math.max((yy + .5) / F - .5, 0), h2 - 1), y0 = Math.min(Math.floor(fy), h2 - 2 < 0 ? 0 : h2 - 2), ty = fy - y0, y1 = Math.min(y0 + 1, h2 - 1);
+        for (let xx = 0; xx < w; xx++) {
+          const fx = Math.min(Math.max((xx + .5) / F - .5, 0), w2 - 1), x0 = Math.min(Math.floor(fx), w2 - 2 < 0 ? 0 : w2 - 2), tx = fx - x0, x1 = Math.min(x0 + 1, w2 - 1);
+          const i = yy * w + xx, a00 = y0 * w2 + x0, a01 = y0 * w2 + x1, a10 = y1 * w2 + x0, a11 = y1 * w2 + x1, c00 = (1 - tx) * (1 - ty), c01 = tx * (1 - ty), c10 = (1 - tx) * ty, c11 = tx * ty;
+          const sm = (Z) => c00 * Z[a00] + c01 * Z[a01] + c10 * Z[a10] + c11 * Z[a11], k = k0[i], uu = u[i];
+          num[i] = (1 - uu) * sm(Ns[k]) + uu * sm(Ns[k + 1]); den[i] = (1 - uu) * sm(Ds[k]) + uu * sm(Ds[k + 1]);
+        }
       }
       const clo = box(runExt(runExt(lcs, w, h, 49, true), w, h, 49, false), w, h, 5), gw = cap ? gblur(lw, w, h, 4) : lw;
       for (let i = 0; i < n; i++) {
