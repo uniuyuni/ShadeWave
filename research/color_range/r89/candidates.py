@@ -106,4 +106,5 @@ CANDS = {
     'wgf32sk': lambda x, m: wgf(x, m, 32, keep=2, soft=True, guard=False),
     'wgfmix32': lambda x, m: wgf_mix(x, m, 32),
     'wgf32n': lambda x, m: wgf_n(x, m, 32),
+    'isos': lambda x, m: __import__('research.color_range.r89.edge_order', fromlist=['isos']).isos(x, m),
 }
