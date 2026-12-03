@@ -243,12 +243,12 @@
   }
   // Purity-weighted guided filter of the edit delta D = m(T(x)-x): only local light/dark extremes vote in the
   // affine fit (linear RGB guide normalised by the local level), so a mixed edge gets the edit of the colour line.
-  function wgfDelta(x, Df, m, w, h, r) {
+  function wgfDelta(x, Df, m, w, h, r, raw) {
     const n = w * h, eps = 4e-3, K = 2 * r + 1, B = (z) => box(z, w, h, K);
     const Yl = new Float64Array(n); for (let i = 0; i < n; i++) Yl[i] = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2];
     const mu = box(Yl, w, h, 4 * r + 1); for (let i = 0; i < n; i++) mu[i] = Math.max(mu[i], 1e-3);
     const G = [0, 1, 2].map(c => { const g = new Float64Array(n); for (let i = 0; i < n; i++) g[i] = x[3 * i + c] / mu[i]; return g; });
-    const P = [0, 1, 2].map(c => { const p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = m[i] * Df[3 * i + c] / mu[i]; return p; });
+    const P = [0, 1, 2].map(c => { const p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = m[i] * Df[3 * i + c] / (raw ? 1 : mu[i]); return p; });
     const pl = new Float64Array(n); for (let i = 0; i < n; i++) pl[i] = YP[0] * G[0][i] + YP[1] * G[1][i] + YP[2] * G[2][i];
     const lo = B(runExt(pl, w, h, 4 * r + 1, false)), hi = B(runExt(pl, w, h, 4 * r + 1, true));
     const wt = new Float64Array(n);
@@ -277,7 +277,7 @@
       }
       const a0 = B(A0), a1 = B(A1), a2 = B(A2), bb = B(Bk);
       for (let i = 0; i < n; i++) {
-        const v = (a0[i] * G[0][i] + a1[i] * G[1][i] + a2[i] * G[2][i] + bb[i]) * mu[i], df = Df[3 * i + k];
+        const v = (a0[i] * G[0][i] + a1[i] * G[1][i] + a2[i] * G[2][i] + bb[i]) * (raw ? 1 : mu[i]), df = Df[3 * i + k];
         out[3 * i + k] = Math.min(Math.max(v, Math.min(0, df)), Math.max(0, df));
       }
     }
@@ -285,6 +285,19 @@
   }
   // mode 'strong' = R89 wgf32s, 'strongn' = R89b wgf32n (never weaker than the direct edit), 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
   function applyPointEdge(y, m, op, img, mode, mix) {
+    if (mode === 'gain') { // hue/saturation: strong + keep-inside on the additive delta; lightness: the same fit on the log2 exposure gain
+      if (op.dh || op.cLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null }, img, 'strongn');
+      if (op.lLUT) {
+        const n = img.n, ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], lg = new Float32Array(3 * n), x = Float32Array.from(y);
+        for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o);
+          const Y0 = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2], Y1 = YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2];
+          lg[3 * i] = lg[3 * i + 1] = lg[3 * i + 2] = Math.log2(Math.max(Y1, 1e-9) / Math.max(Y0, 1e-9)); }
+        const Dp = wgfDelta(x, lg, m, img.w, img.h, 32, true);
+        for (let i = 0; i < n; i++) { const g = lg[3 * i], d = m[i] * g, s = g >= 0 ? Math.max(Dp[3 * i], d) : Math.min(Dp[3 * i], d), f = Math.pow(2, s);
+          y[3 * i] = x[3 * i] * f; y[3 * i + 1] = x[3 * i + 1] * f; y[3 * i + 2] = x[3 * i + 2] * f; }
+      }
+      return;
+    }
     const { w, h, n } = img, ed = editor(op), o = [0, 0, 0], Df = new Float32Array(n * 3), x = Float32Array.from(y);
     for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); Df[3 * i] = o[0] - x[3 * i]; Df[3 * i + 1] = o[1] - x[3 * i + 1]; Df[3 * i + 2] = o[2] - x[3 * i + 2]; }
     const Dp = wgfDelta(x, Df, m, w, h, 32);
@@ -338,6 +351,6 @@
     return rgba;
   }
 
-  const API = { applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
+  const API = { wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
