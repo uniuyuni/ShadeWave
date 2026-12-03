@@ -58,7 +58,6 @@ a{color:var(--acc)}
         <button id="vAfter" class="on">補正後</button>
         <button id="vBefore">補正前</button>
         <button id="vRange">範囲</button>
-        <button id="mixT" class="small">縁の混色も補正: オフ</button>
         <span class="sp"></span>
         <button id="zFit" class="on small">全体</button>
         <button id="z2" class="small">2 倍</button>
@@ -179,7 +178,7 @@ $("note").innerHTML='<b>この画面で使っている決定事項</b><ul>'+
  '<li>明度: カーブをリニアの倍率でかける露出型。彩度: OKLab C のカーブ(横軸は資料で未決のため仮)</li>'+
  '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
  '<li>点同士は A → B → C の順に重ねがけ。範囲はどれも元画像で測る</li>'+
- '<li>縁の混色も補正(試作、初期オフ): 範囲の内側と外側の色を近くから求め、縁の画素を「葉の色と背景の混ざり」とみなして、葉の割合ぶん同じ補正を足す(R67 の混色処理)</li></ul>'+
+ '<li>縁の混色補正(R67 の混色処理)は試したが不採用: 黄葉で縁に補正の盛り上がりが出る。明度を上げたとき葉の縁が暗い帯に見える点は未解決</li></ul>'+
  '<p style="margin:8px 0 0">詳しい経緯は <a href="https://claude.ai/artifact/FBpQdDWfXs1e3fXiLpwqia" target="_blank" rel="noopener">研究まとめ</a> にあります。キー 1〜3 で A〜C を選べます。</p>';
 
 // ---------- view buttons
@@ -277,8 +276,6 @@ cc.addEventListener("dblclick",e=>{const p=act(),pts=p[state.curveKind],[x,y]=cP
   const k=pts.findIndex((q,k)=>k>0&&k<pts.length-1&&Math.hypot(toC(q)[0]-x,toC(q)[1]-y)<24);if(k>0){pts.splice(k,1);onCurve()}});
 function onCurve(){const p=act();delete p.lut[state.curveKind];refresh();if(state.view!=="after")setView("after");else paint()}
 
-// ---------- mixed boundary toggle
-$("mixT").onclick=()=>{state.mix=!state.mix;$("mixT").textContent="縁の混色も補正: "+(state.mix?"オン":"オフ");$("mixT").classList.toggle("on",state.mix);if(state.mix)recompute();else paint()};
 
 // ---------- presets used on the judging pages
 const PRE={sat:[[0,0],[1/1.733,1],[1,1]],light:[[0,0],[0.2,0.289],[0.4,0.579],[0.5,0.724],[0.6,0.868],[0.7,0.981],[0.8,0.999],[1,1]]};
@@ -318,7 +315,7 @@ async function recompute(){
     if(p.h0===null){const s=E.seedOf(st.img,p.px);p.h0=s.h;p.neutral=s.neutral}
     const k=p.px.join(",")+"|"+p.shade;
     if(p.maskKey!==k){await tick();if(my!==gen)return;p.mask=E.range(st.img,p.px,p.shade).m;p.maskKey=k;p.mix=null;hist(st.img,p)}
-    if(state.mix&&!p.mix){busy.textContent="縁の混色を計算中…";await tick();if(my!==gen)return;p.mix=E.mixing(st.img,p.mask,12)}}
+}
   if(my!==gen)return;busy.style.display="none";refresh();paint();
 }
 function hist(img,p){const N=64,hL=new Float64Array(N),hC=new Float64Array(N),q=img.q,m=p.mask;
@@ -332,7 +329,7 @@ function paintNow(){
   else if(state.view==="range"){const p=act(),m=p.mask&&p.on?p.mask:null,b=st.base,d=id.data;
     for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+v*(255-g);d[4*i]=d[4*i+1]=d[4*i+2]=o;d[4*i+3]=255}}
   else{const y=Float32Array.from(st.img.x);
-    cur().forEach(p=>{if(!p.on||!p.mask)return;const cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(p.dh||cL||lL)E.applyPoint(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL},state.mix?p.mix:null)});
+    cur().forEach(p=>{if(!p.on||!p.mask)return;const cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(p.dh||cL||lL)E.applyPoint(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL})});
     E.display(y,id.data)}
   ctx.putImageData(id,0,0);
 }
