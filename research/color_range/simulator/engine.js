@@ -367,9 +367,13 @@
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
   // edited luminance and by the strong+keep-inside lift. Port of research/color_range/r89/edge_order.py isos().
   function applyIsos(y, m, op, img, delta, cap) {
-    const { w, h, n } = img, x = Float32Array.from(y), Yof = (a, i) => YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2];
-    const yc = Float32Array.from(x); applyPoint(yc, m, op);
-    const yn = Float32Array.from(x); if (cap) applyPointEdge(yn, m, op, img, 'strongn');
+    const x = Float32Array.from(y), yc = Float32Array.from(x); applyPoint(yc, m, op);
+    const yn = cap ? Float32Array.from(x) : null; if (cap) applyPointEdge(yn, m, op, img, 'strongn');
+    isosCore(y, x, yc, m, img, delta, yn);
+  }
+  // Tone-order deficit lift (R89d). x = input, yc = edited, m = range; yn (optional) = cap from wgf32n. Writes y.
+  function isosCore(y, x, yc, m, img, delta, yn, gate) {
+    const { w, h, n } = img, cap = !!yn, Yof = (a, i) => YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2];
     const li = new Float64Array(n), lc = new Float64Array(n), lw = new Float64Array(n), Yc = new Float64Array(n);
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i < n; i++) { const Yi = Math.max(Yof(x, i), 1e-6); Yc[i] = Math.max(Yof(yc, i), 1e-6); li[i] = Math.log2(Yi); lc[i] = Math.log2(Yc[i]);
@@ -406,7 +410,7 @@
       }
     }
     const gs = gblur(g, w, h, 2);
-    for (let i = 0; i < n; i++) { const f = Math.pow(2, gs[i]); y[3 * i] = yc[3 * i] * f; y[3 * i + 1] = yc[3 * i + 1] * f; y[3 * i + 2] = yc[3 * i + 2] * f; }
+    for (let i = 0; i < n; i++) { const f = Math.pow(2, gs[i] * (gate ? gate[i] : 1)); y[3 * i] = yc[3 * i] * f; y[3 * i + 1] = yc[3 * i + 1] * f; y[3 * i + 2] = yc[3 * i + 2] * f; }
   }
 
   // ---------- R90c: bright side of the same object must not be overtaken by the lifted interior
@@ -510,6 +514,18 @@
     return rgba;
   }
 
-  const API = { wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  // Where two anchors' ranges meet (lantern _DSF6470: blue fringe against an almost neutral wall), each range covers the shared edge
+  // only partly and the partial edits leave a dark band. There the chosen result is blended toward the same anchors done with the
+  // strong version + keep inside (wgf32n), whose colour-guided refit carries each edit to same-coloured pixels. pts: [{m}].
+  let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
+  function pairGate(pts, img) {
+    const { w, h, n } = img, K = pts.length, g = new Float32Array(n); if (K < 2) return g;
+    const supp = pts.map(p => gblur(Float64Array.from(p.m), w, h, PGS));
+    for (let i = 0; i < n; i++) { let s1 = 0, s2 = 0; for (let k = 0; k < K; k++) { const v = supp[k][i]; if (v > s1) { s2 = s1; s1 = v; } else if (v > s2) s2 = v; } g[i] = smooth((s2 - PGT) / (3 * PGT)); }
+    const gs = gblur(Float64Array.from(g), w, h, PGS / 2); for (let i = 0; i < n; i++) g[i] = gs[i];
+    return g;
+  }
+  function blendPair(y, ys, g) { for (let i = 0; i < g.length; i++) { const t = g[i]; if (t <= 0) continue; for (let c = 0; c < 3; c++) { const j = 3 * i + c; y[j] += t * (ys[j] - y[j]); } } }
+  const API = { setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);

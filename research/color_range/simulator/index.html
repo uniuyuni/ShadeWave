@@ -70,6 +70,7 @@ a{color:var(--acc)}
         <button id="eRamp" class="small">ramp+isos</button>
         <button id="eOlip" class="small">olip+isos</button>
         <button id="eOlip1" class="small">olip+isos 調整版</button>
+        <button id="eOlipP" class="small">olip+isos 調整版+境目</button>
         <span class="sp"></span>
         <button id="zFit" class="on small">全体</button>
         <button id="z2" class="small">2 倍</button>
@@ -220,7 +221,7 @@ $("note").innerHTML='<b>この画面で使っている決定事項</b><ul>'+
  '<li>明度: カーブをリニアの倍率でかける露出型。彩度: OKLab C のカーブ。横軸は (C÷L) ÷(その色相で Rec.2020 が出せる最大の C÷L)。ProPhoto の最大は実在しないシアンまで含むので使わない。右端より鮮やかな色はカーブ右端の倍率のまま(試作、資料では未決)</li>'+
  '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
  '<li>点同士は A → B → C の順に重ねがけ。範囲はどれも元画像で測る</li>'+
- '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。強い版+内側保持=範囲の内側は今の補正より弱めない版(R89b wgf32n、内側の段数の目減りとムラを防ぐ)。倍率版=明度は足す量ではなく露出の倍率(段数)で同じ当て直しをし、内側は弱めない(にじみが強い版の 1/2〜1/3)。色相・彩度は強い版+内側保持と同じ。新案 isos(R89d)=範囲の内側は今のまま、補正後に縁が内側より暗くなる「明暗の逆転」の分だけを、なめらかな段数で縁に上乗せ(計算は 1 点 2〜3 秒。なめらかな部分を 1/2 の解像度で計算して速くした)。os085(R90c)=スポイトより明るい側では範囲の明るさ条件を外し、明るい画素ほど持ち上げを減らして内側に追い越されないようにする(縁の処理なし)。ramp+isos(R90c)=isos のあと、同じ色(色相と彩度÷明度)で自分より暗い場合の仕上がりを下回らないよう、明るい画素を持ち上げる。olip+isos(R90c 推奨)=isos のあと、近くの範囲内と同じ色みで、それより明るい画素にだけ「追い越されない最低限」の持ち上げを足す。olip+isos 調整版=縁の部分を isos 調整版にしたもの。isos 調整版=逆転とみなす差を 0.4 段→0.1 段にし、強い版による上限を外したもの(範囲に半分しか入らない葉の輪っかを消す、他の写真のにじみは増える)。安全版(改善が半分)は全写真で強い版が良いとの判定で外した。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
+ '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。強い版+内側保持=範囲の内側は今の補正より弱めない版(R89b wgf32n、内側の段数の目減りとムラを防ぐ)。倍率版=明度は足す量ではなく露出の倍率(段数)で同じ当て直しをし、内側は弱めない(にじみが強い版の 1/2〜1/3)。色相・彩度は強い版+内側保持と同じ。新案 isos(R89d)=範囲の内側は今のまま、補正後に縁が内側より暗くなる「明暗の逆転」の分だけを、なめらかな段数で縁に上乗せ(計算は 1 点 2〜3 秒。なめらかな部分を 1/2 の解像度で計算して速くした)。os085(R90c)=スポイトより明るい側では範囲の明るさ条件を外し、明るい画素ほど持ち上げを減らして内側に追い越されないようにする(縁の処理なし)。ramp+isos(R90c)=isos のあと、同じ色(色相と彩度÷明度)で自分より暗い場合の仕上がりを下回らないよう、明るい画素を持ち上げる。olip+isos(R90c 推奨)=isos のあと、近くの範囲内と同じ色みで、それより明るい画素にだけ「追い越されない最低限」の持ち上げを足す。olip+isos 調整版=縁の部分を isos 調整版にしたもの。olip+isos 調整版+境目=2 点以上の範囲が接する所(灯籠の青い縁とクリームの壁など)だけ「強い版+内側保持」に寄せたもの。境目ではどちらの範囲も半分しか効かず、足しても補正が足りずに帯になるため。強い版は色の近い画素へ補正を運び直すので帯が消える。境目から離れた所は olip+isos 調整版のまま(計算は 2 倍ほどかかる)。isos 調整版=逆転とみなす差を 0.4 段→0.1 段にし、強い版による上限を外したもの(範囲に半分しか入らない葉の輪っかを消す、他の写真のにじみは増える)。安全版(改善が半分)は全写真で強い版が良いとの判定で外した。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
  '<p style="margin:8px 0 0">詳しい経緯は <a href="https://claude.ai/artifact/FBpQdDWfXs1e3fXiLpwqia" target="_blank" rel="noopener">研究まとめ</a> にあります。キー 1〜3 で A〜C を選べます。</p>';
 
 // ---------- view buttons
@@ -386,14 +387,19 @@ function edgeKey(){if(state.edge==="none")return null;const P=state.photo;
 let edgeTimer=0,edgeGen=0;
 function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=setTimeout(async()=>{
   const P=state.photo,st=state.imgs[P.key];busy.style.display="block";busy.textContent="縁の補正を計算中…";await tick();
-  const y=Float32Array.from(st.img.x);
-  for(const o of pairOps()){E.applyPointEdge(y,o.m,o.op,st.img,state.edge==='safe'?'strongn':state.edge,null,o.px,o.shade);await tick();if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return}}
-  for(const p of cur()){if(!p.on||!p.mask)continue;const cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(!(p.dh||cL||lL))continue;
-    if(state.edge==="safe"&&!p.mix)p.mix=E.mixing(st.img,p.mask,12);
-    E.applyPointEdge(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL},st.img,state.edge,p.mix,p.px,p.shade);await tick();if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return}}
+  const stale=()=>{if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return true}return false};
+  const pairMode=state.edge==="olipisos1pair",live=cur().filter(p=>p.on&&p.mask&&(p.dh||lutOf(p,"sat")||lutOf(p,"light")));
+  const runAll=async mode=>{const y=Float32Array.from(st.img.x);
+    for(const o of pairOps()){E.applyPointEdge(y,o.m,o.op,st.img,mode==='safe'?'strongn':mode,null,o.px,o.shade);await tick();if(stale())return null}
+    for(const p of live){const cL=lutOf(p,"sat"),lL=lutOf(p,"light");
+      if(mode==="safe"&&!p.mix)p.mix=E.mixing(st.img,p.mask,12);
+      E.applyPointEdge(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL},st.img,mode,p.mix,p.px,p.shade);await tick();if(stale())return null}
+    return y};
+  const y=await runAll(pairMode?"olipisos1":state.edge);if(!y)return;
+  if(pairMode&&live.length>1){busy.textContent="2 点の境目を計算中…";await tick();const ys=await runAll("strongn");if(!ys)return;E.blendPair(y,ys,E.pairGate(live.map(p=>({m:p.mask})),st.img))}
   const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d};busy.style.display="none";paint()},350)}
-const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
-$("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eIsos1").onclick=()=>setEdge("isos1");$("eOs").onclick=()=>setEdge("os");$("eRamp").onclick=()=>setEdge("rampisos");$("eOlip").onclick=()=>setEdge("olipisos");$("eOlip1").onclick=()=>setEdge("olipisos1");$("eStrong").onclick=()=>setEdge("strong");
+const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"],["eOlipP","olipisos1pair"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
+$("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eIsos1").onclick=()=>setEdge("isos1");$("eOs").onclick=()=>setEdge("os");$("eRamp").onclick=()=>setEdge("rampisos");$("eOlip").onclick=()=>setEdge("olipisos");$("eOlip1").onclick=()=>setEdge("olipisos1");$("eOlipP").onclick=()=>setEdge("olipisos1pair");$("eStrong").onclick=()=>setEdge("strong");
 selectPhoto(PHOTOS[0].key);
 })();
 </script>
