@@ -129,25 +129,69 @@
 
   function range(img, px, t) { const r = rawRange(img, px, t); return { m: guided(img, r.m), seed: r.seed }; }
 
-  // Edit of one point applied to the current image y (in place), membership m.
-  // hue, sat, light in -1..1: hue 30deg*u, chroma x e^{.55u} (ACM P0), lightness = exposure 1.6u stops with soft shoulder.
+  // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
+  function curveLUT(pts, n) {
+    n = n || 1024; const P = pts.slice().sort((a, b) => a[0] - b[0]), k = P.length, lut = new Float32Array(n + 1);
+    const dx = [], sl = [], m = new Array(k).fill(0);
+    for (let i = 0; i < k - 1; i++) { dx[i] = Math.max(P[i + 1][0] - P[i][0], 1e-9); sl[i] = (P[i + 1][1] - P[i][1]) / dx[i]; }
+    m[0] = sl[0]; m[k - 1] = sl[k - 2];
+    for (let i = 1; i < k - 1; i++) m[i] = sl[i - 1] * sl[i] <= 0 ? 0 : (sl[i - 1] + sl[i]) / 2;
+    for (let i = 0; i < k - 1; i++) {
+      if (sl[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+      const a = m[i] / sl[i], b = m[i + 1] / sl[i], h = a * a + b * b;
+      if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * sl[i]; m[i + 1] = t * b * sl[i]; }
+    }
+    let j = 0;
+    for (let s = 0; s <= n; s++) {
+      const x = s / n; while (j < k - 2 && x > P[j + 1][0]) j++;
+      if (x <= P[0][0]) { lut[s] = P[0][1]; continue; } if (x >= P[k - 1][0]) { lut[s] = P[k - 1][1]; continue; }
+      const t = (x - P[j][0]) / dx[j], t2 = t * t, t3 = t2 * t;
+      lut[s] = (2 * t3 - 3 * t2 + 1) * P[j][1] + (t3 - 2 * t2 + t) * dx[j] * m[j] + (-2 * t3 + 3 * t2) * P[j + 1][1] + (t3 - t2) * dx[j] * m[j + 1];
+    }
+    return lut;
+  }
+  const lookup = (lut, x) => { const n = lut.length - 1, f = Math.min(Math.max(x, 0), 1) * n, i = Math.min(Math.floor(f), n - 1), t = f - i; return lut[i] + t * (lut[i + 1] - lut[i]); };
+  const CMAX = .32;
+
+  // Edit of one anchor applied to the current image y (in place), membership m.
+  // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
+  // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
   function applyPoint(y, m, op) {
-    const n = m.length, t = op.hue * 30 * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), k = Math.exp(.55 * op.sat);
-    const g = Math.pow(2, 1.6 * op.light), knee = .7, sh = v => v > knee ? knee + (1 - knee) * Math.tanh((v - knee) / (1 - knee)) : v;
-    const o = [0, 0, 0], r = [0, 0, 0], doLab = op.hue !== 0 || op.sat !== 0;
+    const n = m.length, t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT;
+    const o = [0, 0, 0], r = [0, 0, 0], doLab = op.dh !== 0 || cL;
     for (let i = 0; i < n; i++) {
       const w = m[i]; if (w <= 0) continue;
       const x0 = y[3 * i], x1 = y[3 * i + 1], x2 = y[3 * i + 2];
       let t0 = x0, t1 = x1, t2 = x2;
-      if (doLab) { toLab(x0, x1, x2, o); const a = o[1], b = o[2]; fromLab(o[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2]; }
-      if (op.light !== 0) {
-        const Y0 = Math.max(YP[0] * t0 + YP[1] * t1 + YP[2] * t2, 1e-6); let s = g;
-        if (op.light > 0) { const Yy = Y0 * g; s = (Y0 + sh(Yy) - sh(Y0)) / Y0; }
-        t0 *= s; t1 *= s; t2 *= s;
+      if (doLab || lL) toLab(x0, x1, x2, o);
+      if (doLab) {
+        let a = o[1], b = o[2], k = 1;
+        if (cL) { const C = Math.hypot(a, b); if (C > 1e-6) { const u = C / CMAX; k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; } }
+        fromLab(o[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
+      }
+      if (lL && o[0] > 1e-4) {
+        const L = o[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
+        const q = Math.max(L2, 0) / L, g = q * q * q; t0 *= g; t1 *= g; t2 *= g;
       }
       y[3 * i] = x0 + w * (t0 - x0); y[3 * i + 1] = x1 + w * (t1 - x1); y[3 * i + 2] = x2 + w * (t2 - x2);
     }
   }
+  // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
+  function applyPointACM(y, m, op) {
+    const n = m.length, t = op.hue * 30 * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), k = Math.exp(.55 * op.sat);
+    const g = Math.pow(2, 1.6 * op.light), knee = .7, sh = v => v > knee ? knee + (1 - knee) * Math.tanh((v - knee) / (1 - knee)) : v;
+    const o = [0, 0, 0], r = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const w = m[i]; if (w <= 0) continue;
+      const x0 = y[3 * i], x1 = y[3 * i + 1], x2 = y[3 * i + 2];
+      toLab(x0, x1, x2, o); const a = o[1], b = o[2]; fromLab(o[0], k * (a * ct - b * st), k * (a * st + b * ct), r);
+      let t0 = r[0], t1 = r[1], t2 = r[2];
+      if (op.light) { const Y0 = Math.max(YP[0] * t0 + YP[1] * t1 + YP[2] * t2, 1e-6); const s = (Y0 + sh(Y0 * g) - sh(Y0)) / Y0; t0 *= s; t1 *= s; t2 *= s; }
+      y[3 * i] = x0 + w * (t0 - x0); y[3 * i + 1] = x1 + w * (t1 - x1); y[3 * i + 2] = x2 + w * (t2 - x2);
+    }
+  }
+  function labOf(r, g, b) { const o = [0, 0, 0]; toLab(r, g, b, o); return o; }
+  function srgbOfLab(L, a, b) { const p = [0, 0, 0]; fromLab(L, a, b, p); const rgba = new Uint8ClampedArray(4); display(Float32Array.from(p), rgba); return [rgba[0], rgba[1], rgba[2]]; }
 
   // ProPhoto -> linear sRGB -> R67 radial -> sRGB 8-bit, into RGBA.
   function display(y, rgba) {
@@ -170,6 +214,6 @@
     return rgba;
   }
 
-  const API = { decode, prepare, rawRange, guided, range, applyPoint, display, seedOf, SHADE };
+  const API = { decode, prepare, rawRange, guided, range, applyPoint, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
