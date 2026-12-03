@@ -87,7 +87,7 @@
   }
 
   // Raw (unsmoothed) range for one eyedropper point with the shade slider t (0 = R73b spot_full L.25).
-  function rawRange(img, px, t) {
+  function rawRange(img, px, t, brightFree) {
     const s0 = seedOf(img, px), n = img.n, q = img.q, m = new Float32Array(n);
     const steps = t > 0 ? SHADE.n : 1, seeds = [];
     for (let j = 0; j < steps; j++) {
@@ -101,8 +101,8 @@
       const L = q[3 * i], C = img.C[i], H = img.H[i]; let best = 0;
       for (const s of seeds) {
         let z2;
-        if (s0.neutral) { const za = Math.hypot(q[3 * i + 1] - s.a, q[3 * i + 2] - s.b) / s0.sab, zl = (L - s.L) / s.sL; z2 = za * za + LW * zl * zl; }
-        else { const zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, zh = cdist(H, s.h) / s.hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + LW * zl * zl; }
+        if (s0.neutral) { const za = Math.hypot(q[3 * i + 1] - s.a, q[3 * i + 2] - s.b) / s0.sab, zl = (L - s.L) / s.sL; z2 = za * za + (brightFree && L > s0.L ? 0 : LW) * zl * zl; }
+        else { const zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, zh = cdist(H, s.h) / s.hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + (brightFree && L > s0.L ? 0 : LW) * zl * zl; }
         const v = Math.exp(-.5 * z2); if (v > best) best = v;
       }
       if (!s0.neutral) best *= smooth((C - .5 * NEUTRAL_C) / (.5 * NEUTRAL_C));
@@ -284,7 +284,9 @@
     return out;
   }
   // mode 'strong' = R89 wgf32s, 'strongn' = R89b wgf32n (never weaker than the direct edit), 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
-  function applyPointEdge(y, m, op, img, mode, mix) {
+  function applyPointEdge(y, m, op, img, mode, mix, px, t) {
+    if (mode === 'os') return applyOneSided(y, m, op, img, px, t || 0, .85);
+    if (mode === 'rampisos') { const x = Float32Array.from(y); applyIsos(y, m, op, img, .4, true); return applyRamp(y, x, op, img, px, .10); }
     if (mode === 'isos') return applyIsos(y, m, op, img, .4, true);
     if (mode === 'isos1') return applyIsos(y, m, op, img, .1, false);
     if (mode === 'gain') { // hue/saturation: strong + keep-inside on the additive delta; lightness: the same fit on the log2 exposure gain
@@ -348,6 +350,48 @@
     }
     const gs = gblur(g, w, h, 2);
     for (let i = 0; i < n; i++) { const f = Math.pow(2, gs[i]); y[3 * i] = yc[3 * i] * f; y[3 * i + 1] = yc[3 * i + 1] * f; y[3 * i + 2] = yc[3 * i + 2] * f; }
+  }
+
+  // ---------- R90c: bright side of the same object must not be overtaken by the lifted interior
+  const lumP = (a, i) => Math.max(YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2], 1e-6);
+  // 'os085' (verification member): on the bright side of the seed the range ignores lightness; the lightness gain there
+  // is slope-limited (k stops less per input stop above the bright end of the decided range). Hue/saturation use m.
+  function applyOneSided(y, m, op, img, px, t, k) {
+    const { n } = img, x = Float32Array.from(y);
+    applyPoint(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null });
+    if (!op.lLUT) return;
+    const mo = guided(img, rawRange(img, px, t, true).m); for (let i = 0; i < n; i++) if (m[i] > mo[i]) mo[i] = m[i];
+    const ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], sf = new Float32Array(n), l = new Float32Array(n), ins = [];
+    for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); const Y0 = lumP(x, i); l[i] = Math.log2(Y0);
+      sf[i] = Math.log2(Math.max(YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], 1e-6) / Y0); if (m[i] > .9) ins.push(l[i]); }
+    let l0 = Infinity, S0 = 0;
+    if (ins.length) { const srt = Float32Array.from(ins).sort(); l0 = srt[Math.min(srt.length - 1, Math.floor(.95 * srt.length))];
+      let a = 0, c = 0; for (let i = 0; i < n; i++) if (m[i] > .9 && Math.abs(l[i] - l0) < .08) { a += sf[i]; c++; } S0 = c ? a / c : 0; }
+    for (let i = 0; i < n; i++) {
+      let s = sf[i]; if (S0 > 0 && s > 0) s = Math.min(s, Math.max(0, S0 - k * Math.max(l[i] - l0, 0)));
+      const f = 1 + mo[i] * (Math.pow(2, s) - 1); y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f;
+    }
+  }
+  // 'ramp' (reframer B): pointwise in colour. A pixel brighter than the seed may not end below its own darker
+  // 'ancestors' (same hue and C/L, luminance r*Y) after they get the edit with the membership they would have.
+  function sameMaterial(img, px) {
+    const s0 = seedOf(img, px), n = img.n, q = img.q, r = new Float32Array(n), ss = s0.C / Math.max(s0.L, 1e-3), lnk = Math.log(1.7);
+    for (let i = 0; i < n; i++) { const C = img.C[i], zc = Math.log(Math.max(C / Math.max(q[3 * i], 1e-3), 1e-6) / ss) / lnk, zh = cdist(img.H[i], s0.h) / s0.hw;
+      const v = Math.exp(-.5 * (zc * zc + zh * zh)) * smooth((C - .5 * NEUTRAL_C) / (.5 * NEUTRAL_C)); r[i] = v * smooth((v - .08) / .17); }
+    return { s: guided(img, r), seed: s0 };
+  }
+  function applyRamp(y, x, op, img, px, kappa) {   // y: already edited base (current or isos), x: input
+    if (!op.lLUT) return;
+    const { n, q } = img, { s, seed } = sameMaterial(img, px), lut = op.lLUT, N = 48, rmin = .08, rs = [], r3 = [], rk = [];
+    for (let j = 0; j < N; j++) { const r = rmin + (1 - rmin) * j / N; rs.push(r); r3.push(Math.cbrt(r)); rk.push(Math.pow(r, -kappa)); }
+    for (let i = 0; i < n; i++) {
+      const L = Math.max(q[3 * i], 1e-3); if (L <= seed.L || s[i] <= .01) continue;
+      const Y = lumP(x, i); let P = 0;
+      for (let j = 0; j < N; j++) { const La = L * r3[j]; if (La < seed.L) continue;
+        const zl = (La - seed.L) / seed.sL, ma = s[i] * Math.exp(-.5 * LW * zl * zl), L2 = La <= 1 ? lookup(lut, La) : La * lookup(lut, 1), g = Math.pow(Math.max(L2, 0) / La, 3);
+        const v = Y * rs[j] * (1 + ma * (g - 1)) * rk[j]; if (v > P) P = v; }
+      const f = P / lumP(y, i); if (f > 1) { y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f; }
+    }
   }
   // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
   function applyPointACM(y, m, op) {
