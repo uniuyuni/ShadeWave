@@ -1,0 +1,263 @@
+// ShadeWave eyedropper colour-range simulator engine (research port, R70-R88 decisions).
+// Same maths as the Python research code: spot_full (l_weight .25), shade slider (segment of 9 hills),
+// colour-guided filter (OKLab L,2a,2b; r=8, eps=1e-3), ACM hue/saturation, exposure-type lightness, R67 radial display.
+(function (root) {
+  const FWD = [[0.7153871655464172, 0.3528085947036743, -0.06826406717300415], [0.2744342088699341, 0.6678289771080017, 0.057756002992391586], [0.10983819514513016, 0.18630312383174896, 0.7041946649551392]];
+  const INV = [[1.7385765314102173, -0.9880999326705933, 0.24957728385925293], [-0.7071694731712341, 1.9343637228012085, -0.2272033393383026], [-0.08408784866333008, -0.3576381504535675, 1.4412428140640259]];
+  const M2 = [[0.21045425534248352, 0.7936177849769592, -0.004072046838700771], [1.9779984951019287, -2.4285922050476074, 0.4505937099456787], [0.025904037058353424, 0.7827717661857605, -0.8086757659912109]];
+  const M2I = [[1.0, 0.3963377773761749, 0.21580375730991364], [1.0, -0.10556134581565857, -0.0638541728258133], [1.0, -0.08948418498039246, -1.2914855480194092]];
+  const P2S = [[2.0343995094299316, -0.7274498343467712, -0.3067905902862549], [-0.22880785167217255, 1.2317016124725342, -0.0029167779721319675], [-0.008567693643271923, -0.1532498449087143, 1.161577582359314]];
+  const YP = [0.2880402, 0.7118741, 0.0000857];        // ProPhoto luminance (exposure-type lightness)
+  const WS = [0.2126390058715104, 0.715168678767756, 0.0721923153607337]; // sRGB luminance (radial display)
+  const R = 8, EPS = 1e-3, HALF = 3, NEUTRAL_C = .025, LW = .25;
+  const SHADE = { kL: .45, kC: .45, kH: 1.0, n: 9 };
+
+  const smooth = t => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+  const cdist = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  const cbrt = Math.cbrt;
+
+  function decode(u16) { // log2 code -> scene-linear ProPhoto
+    const x = new Float32Array(u16.length), k = 30 / 65535;
+    for (let i = 0; i < u16.length; i++) x[i] = Math.pow(2, u16[i] * k - 20);
+    return x;
+  }
+  function toLab(r, g, b, o) {
+    const l = cbrt(FWD[0][0] * r + FWD[0][1] * g + FWD[0][2] * b), m = cbrt(FWD[1][0] * r + FWD[1][1] * g + FWD[1][2] * b), s = cbrt(FWD[2][0] * r + FWD[2][1] * g + FWD[2][2] * b);
+    o[0] = M2[0][0] * l + M2[0][1] * m + M2[0][2] * s; o[1] = M2[1][0] * l + M2[1][1] * m + M2[1][2] * s; o[2] = M2[2][0] * l + M2[2][1] * m + M2[2][2] * s;
+  }
+  function fromLab(L, a, b, o) {
+    let l = M2I[0][0] * L + M2I[0][1] * a + M2I[0][2] * b, m = M2I[1][0] * L + M2I[1][1] * a + M2I[1][2] * b, s = M2I[2][0] * L + M2I[2][1] * a + M2I[2][2] * b;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    o[0] = INV[0][0] * l + INV[0][1] * m + INV[0][2] * s; o[1] = INV[1][0] * l + INV[1][1] * m + INV[1][2] * s; o[2] = INV[2][0] * l + INV[2][1] * m + INV[2][2] * s;
+  }
+
+  // scipy.ndimage.uniform_filter, size k, mode 'reflect' (d c b a | a b c d), separable.
+  function box(src, w, h, k, out) {
+    const r = k >> 1, tmp = new Float64Array(w * h); out = out || new Float64Array(w * h);
+    const refl = (i, n) => { while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; return i; };
+    for (let y = 0; y < h; y++) {
+      const row = y * w; let s = 0;
+      for (let i = -r; i <= r; i++) s += src[row + refl(i, w)];
+      for (let x = 0; x < w; x++) { tmp[row + x] = s / k; s += src[row + refl(x + r + 1, w)] - src[row + refl(x - r, w)]; }
+    }
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += tmp[refl(i, h) * w + x];
+      for (let y = 0; y < h; y++) { out[y * w + x] = s / k; s += tmp[refl(y + r + 1, h) * w + x] - tmp[refl(y - r, h) * w + x]; }
+    }
+    return out;
+  }
+
+  function prepare(x, w, h) {
+    const n = w * h, q = new Float32Array(n * 3), C = new Float32Array(n), H = new Float32Array(n), o = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      toLab(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); q[3 * i] = o[0]; q[3 * i + 1] = o[1]; q[3 * i + 2] = o[2];
+      C[i] = Math.hypot(o[1], o[2]); H[i] = ((Math.atan2(o[2], o[1]) * 180 / Math.PI) + 360) % 360;
+    }
+    // guide statistics (depend only on the image): means and inverse covariance + eps
+    const k = 2 * R + 1, G = [0, 1, 2].map(c => { const g = new Float64Array(n), s = c ? 2 : 1; for (let i = 0; i < n; i++) g[i] = q[3 * i + c] * s; return g; });
+    const mG = G.map(g => box(g, w, h, k)), prod = (a, b) => { const p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = a[i] * b[i]; return p; };
+    const pairs = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]], Vb = pairs.map(([i, j]) => box(prod(G[i], G[j]), w, h, k));
+    const Vi = new Float64Array(n * 6);
+    for (let p = 0; p < n; p++) {
+      const a = Vb[0][p] - mG[0][p] * mG[0][p] + EPS, b = Vb[1][p] - mG[0][p] * mG[1][p], c = Vb[2][p] - mG[0][p] * mG[2][p],
+        d = Vb[3][p] - mG[1][p] * mG[1][p] + EPS, e = Vb[4][p] - mG[1][p] * mG[2][p], f = Vb[5][p] - mG[2][p] * mG[2][p] + EPS;
+      const A = d * f - e * e, B = c * e - b * f, Cc = b * e - c * d, det = a * A + b * B + c * Cc;
+      Vi[6 * p] = A / det; Vi[6 * p + 1] = B / det; Vi[6 * p + 2] = Cc / det;
+      Vi[6 * p + 3] = (a * f - c * c) / det; Vi[6 * p + 4] = (b * c - a * e) / det; Vi[6 * p + 5] = (a * d - b * b) / det;
+    }
+    return { x, w, h, n, q, C, H, G, mG, Vi };
+  }
+
+  function median(a) { const s = Float64Array.from(a).sort(), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+  function patchIdx(img, px) {
+    const x0 = Math.min(Math.max(px[0], 0), img.w - 1), y0 = Math.min(Math.max(px[1], 0), img.h - 1), ids = [];
+    for (let y = Math.max(y0 - HALF, 0); y <= Math.min(y0 + HALF, img.h - 1); y++) for (let x = Math.max(x0 - HALF, 0); x <= Math.min(x0 + HALF, img.w - 1); x++) ids.push(y * img.w + x);
+    return ids;
+  }
+  function seedOf(img, px) {
+    const ids = patchIdx(img, px), q = img.q;
+    const L = median(ids.map(i => q[3 * i])), a = median(ids.map(i => q[3 * i + 1])), b = median(ids.map(i => q[3 * i + 2]));
+    const Ls = ids.map(i => q[3 * i]), mL = Ls.reduce((s, v) => s + v, 0) / Ls.length;
+    const sL = Math.max(.06, 2.5 * Math.sqrt(Ls.reduce((s, v) => s + (v - mL) ** 2, 0) / Ls.length));
+    const C = Math.hypot(a, b), h = ((Math.atan2(b, a) * 180 / Math.PI) % 360 + 360) % 360;
+    const hw = Math.max(8, 2.5 * Math.sqrt(ids.reduce((s, i) => s + cdist(img.H[i], h) ** 2, 0) / ids.length));
+    const sab = Math.max(.012, 2.5 * Math.sqrt(ids.reduce((s, i) => s + (q[3 * i + 1] - a) ** 2 + (q[3 * i + 2] - b) ** 2, 0) / ids.length));
+    return { L, a, b, C, h, sL, hw, sab, ids, neutral: C < NEUTRAL_C };
+  }
+
+  // Raw (unsmoothed) range for one eyedropper point with the shade slider t (0 = R73b spot_full L.25).
+  function rawRange(img, px, t) {
+    const s0 = seedOf(img, px), n = img.n, q = img.q, m = new Float32Array(n);
+    const steps = t > 0 ? SHADE.n : 1, seeds = [];
+    for (let j = 0; j < steps; j++) {
+      const u = steps === 1 ? 0 : j / (steps - 1);
+      const f = 1 + u * ((1 - SHADE.kC * t) - 1);   // chroma ratio along the segment (log-linear == linear ratio here)
+      seeds.push({ L: s0.L + u * (s0.L * (1 - SHADE.kL * t) - s0.L), C: s0.C * Math.exp(u * Math.log(1 - SHADE.kC * t || 1)), h: s0.h,
+        hw: s0.hw + u * (s0.hw * (1 + SHADE.kH * t) - s0.hw), sL: s0.sL, a: s0.a * (s0.C ? Math.exp(u * Math.log(1 - SHADE.kC * t || 1)) : 1), b: s0.b * (s0.C ? Math.exp(u * Math.log(1 - SHADE.kC * t || 1)) : 1), f });
+    }
+    const lnk = Math.log(1.7);
+    for (let i = 0; i < n; i++) {
+      const L = q[3 * i], C = img.C[i], H = img.H[i]; let best = 0;
+      for (const s of seeds) {
+        let z2;
+        if (s0.neutral) { const za = Math.hypot(q[3 * i + 1] - s.a, q[3 * i + 2] - s.b) / s0.sab, zl = (L - s.L) / s.sL; z2 = za * za + LW * zl * zl; }
+        else { const zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, zh = cdist(H, s.h) / s.hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + LW * zl * zl; }
+        const v = Math.exp(-.5 * z2); if (v > best) best = v;
+      }
+      if (!s0.neutral) best *= smooth((C - .5 * NEUTRAL_C) / (.5 * NEUTRAL_C));
+      m[i] = best * smooth((best - .08) / .17);
+    }
+    const ref = median(s0.ids.map(i => m[i])), inv = 1 / Math.max(ref, 1e-6);
+    for (let i = 0; i < n; i++) m[i] = Math.min(1, Math.max(0, m[i] * inv));
+    return { m, seed: s0 };
+  }
+
+  function guided(img, p) { // colour-guided filter, guide (L,2a,2b)
+    const { w, h, n, G, mG, Vi } = img, k = 2 * R + 1, mp = box(p, w, h, k);
+    const cov = G.map((g, c) => { const t = new Float64Array(n); for (let i = 0; i < n; i++) t[i] = g[i] * p[i]; const b = box(t, w, h, k); for (let i = 0; i < n; i++) b[i] -= mG[c][i] * mp[i]; return b; });
+    const A = [new Float64Array(n), new Float64Array(n), new Float64Array(n)], B = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const v = Vi, o = 6 * i, c0 = cov[0][i], c1 = cov[1][i], c2 = cov[2][i];
+      const a0 = v[o] * c0 + v[o + 1] * c1 + v[o + 2] * c2, a1 = v[o + 1] * c0 + v[o + 3] * c1 + v[o + 4] * c2, a2 = v[o + 2] * c0 + v[o + 4] * c1 + v[o + 5] * c2;
+      A[0][i] = a0; A[1][i] = a1; A[2][i] = a2; B[i] = mp[i] - (a0 * mG[0][i] + a1 * mG[1][i] + a2 * mG[2][i]);
+    }
+    const mA = A.map(a => box(a, w, h, k)), mB = box(B, w, h, k), out = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = mA[0][i] * G[0][i] + mA[1][i] * G[1][i] + mA[2][i] * G[2][i] + mB[i]; out[i] = v < 0 ? 0 : v > 1 ? 1 : v; }
+    return out;
+  }
+
+  function range(img, px, t) { const r = rawRange(img, px, t); return { m: guided(img, r.m), seed: r.seed }; }
+
+  // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
+  function curveLUT(pts, n) {
+    n = n || 1024; const P = pts.slice().sort((a, b) => a[0] - b[0]), k = P.length, lut = new Float32Array(n + 1);
+    const dx = [], sl = [], m = new Array(k).fill(0);
+    for (let i = 0; i < k - 1; i++) { dx[i] = Math.max(P[i + 1][0] - P[i][0], 1e-9); sl[i] = (P[i + 1][1] - P[i][1]) / dx[i]; }
+    m[0] = sl[0]; m[k - 1] = sl[k - 2];
+    for (let i = 1; i < k - 1; i++) m[i] = sl[i - 1] * sl[i] <= 0 ? 0 : (sl[i - 1] + sl[i]) / 2;
+    for (let i = 0; i < k - 1; i++) {
+      if (sl[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+      const a = m[i] / sl[i], b = m[i + 1] / sl[i], h = a * a + b * b;
+      if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * sl[i]; m[i + 1] = t * b * sl[i]; }
+    }
+    let j = 0;
+    for (let s = 0; s <= n; s++) {
+      const x = s / n; while (j < k - 2 && x > P[j + 1][0]) j++;
+      if (x <= P[0][0]) { lut[s] = P[0][1]; continue; } if (x >= P[k - 1][0]) { lut[s] = P[k - 1][1]; continue; }
+      const t = (x - P[j][0]) / dx[j], t2 = t * t, t3 = t2 * t;
+      lut[s] = (2 * t3 - 3 * t2 + 1) * P[j][1] + (t3 - 2 * t2 + t) * dx[j] * m[j] + (-2 * t3 + 3 * t2) * P[j + 1][1] + (t3 - t2) * dx[j] * m[j + 1];
+    }
+    return lut;
+  }
+  const lookup = (lut, x) => { const n = lut.length - 1, f = Math.min(Math.max(x, 0), 1) * n, i = Math.min(Math.floor(f), n - 1), t = f - i; return lut[i] + t * (lut[i + 1] - lut[i]); };
+  const CMAX = .32;
+
+  // Edit of one anchor: returns the edited colour of (x0,x1,x2) in o.
+  // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
+  // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
+  function editor(op) {
+    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, doLab = op.dh !== 0 || cL;
+    const q = [0, 0, 0], r = [0, 0, 0];
+    return function (x0, x1, x2, o) {
+      let t0 = x0, t1 = x1, t2 = x2;
+      if (doLab || lL) toLab(x0, x1, x2, q);
+      if (doLab) {
+        let a = q[1], b = q[2], k = 1;
+        if (cL) { const C = Math.hypot(a, b); if (C > 1e-6) { const u = C / CMAX; k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; } }
+        fromLab(q[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
+      }
+      if (lL && q[0] > 1e-4) {
+        const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
+        const qq = Math.max(L2, 0) / L, g = qq * qq * qq; t0 *= g; t1 *= g; t2 *= g;
+      }
+      o[0] = t0; o[1] = t1; o[2] = t2;
+    };
+  }
+  // mix (optional, from mixing()): mixed boundary pixels get a*(T(F)-F) instead of m*(T(x)-x), blended by the gate.
+  function applyPoint(y, m, op, mix) {
+    const n = m.length, ed = editor(op), o = [0, 0, 0], f = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const w = m[i], g = mix ? mix.gate[i] : 0; if (w <= 0 && g <= 0) continue;
+      const x0 = y[3 * i], x1 = y[3 * i + 1], x2 = y[3 * i + 2];
+      ed(x0, x1, x2, o);
+      let d0 = w * (o[0] - x0), d1 = w * (o[1] - x1), d2 = w * (o[2] - x2);
+      if (g > 0) {
+        const F = mix.F, a = mix.a[i], F0 = F[3 * i], F1 = F[3 * i + 1], F2 = F[3 * i + 2]; ed(F0, F1, F2, f);
+        d0 += g * (a * (f[0] - F0) - d0); d1 += g * (a * (f[1] - F1) - d1); d2 += g * (a * (f[2] - F2) - d2);
+      }
+      y[3 * i] = x0 + d0; y[3 * i + 1] = x1 + d1; y[3 * i + 2] = x2 + d2;
+    }
+  }
+  // Mixed-boundary layer (R67 'endpoints' idea): local foreground F and background B colours from the confident
+  // inside (m>.72) and outside (m<.18) of the range, a = position of x on the B->F segment, gate = trust in that model.
+  function gblur(src, w, h, sigma) { const k = Math.max(3, 2 * Math.round(Math.sqrt(sigma * sigma + 1) * .5) + 1); return box(box(box(src, w, h, k), w, h, k), w, h, k); }
+  function mixing(img, m, sigma) {
+    sigma = sigma || 12; const { w, h, n, x } = img, wF = new Float64Array(n), wB = new Float64Array(n);
+    for (let i = 0; i < n; i++) { wF[i] = smooth((m[i] - .72) / .23); wB[i] = smooth((.18 - m[i]) / .15); }
+    const field = (wt) => {
+      const den = gblur(wt, w, h, sigma), den3 = gblur(wt, w, h, 3 * sigma), out = new Float32Array(n * 3);
+      for (let c = 0; c < 3; c++) {
+        const v = new Float64Array(n); for (let i = 0; i < n; i++) v[i] = x[3 * i + c] * wt[i];
+        const a = gblur(v, w, h, sigma), a3 = gblur(v, w, h, 3 * sigma);
+        for (let i = 0; i < n; i++) { const fb = a3[i] / (den3[i] + 1e-9); out[3 * i + c] = (a[i] + .002 * fb) / (den[i] + .002); }
+      }
+      return { f: out, den, den3 };
+    };
+    const Fr = field(wF), Br = field(wB), F = Fr.f, B = Br.f, A = new Float32Array(n), gate = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const d0 = F[3 * i] - B[3 * i], d1 = F[3 * i + 1] - B[3 * i + 1], d2 = F[3 * i + 2] - B[3 * i + 2];
+      const e0 = x[3 * i] - B[3 * i], e1 = x[3 * i + 1] - B[3 * i + 1], e2 = x[3 * i + 2] - B[3 * i + 2];
+      const dd = d0 * d0 + d1 * d1 + d2 * d2, a = Math.min(1, Math.max(0, (e0 * d0 + e1 * d1 + e2 * d2) / (dd + 1e-8)));
+      const r0 = e0 - a * d0, r1 = e1 - a * d1, r2 = e2 - a * d2, res = Math.sqrt(r0 * r0 + r1 * r1 + r2 * r2), sep = Math.sqrt(dd);
+      const scale = .5 * (Math.abs(F[3 * i + 1]) + Math.abs(B[3 * i + 1])) + .05;  // residual and separation relative to the local level
+      const conf = Math.exp(-.5 * (res / (.035 * scale / .18 + .15 * sep)) ** 2) * smooth(sep / (.12 * scale / .18))
+        * smooth(Fr.den3[i] / .02) * smooth(Br.den3[i] / .02);
+      A[i] = a; gate[i] = conf * smooth((1 - m[i]) / .15) * smooth(a / .06);
+    }
+    // light smoothing so that grain in the background does not turn into speckles
+    const As = gblur(A, w, h, 2.5), Gs = gblur(gate, w, h, 2.5);
+    for (let i = 0; i < n; i++) { A[i] = As[i]; gate[i] = Gs[i]; }
+    return { F, a: A, gate };
+  }
+  // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
+  function applyPointACM(y, m, op) {
+    const n = m.length, t = op.hue * 30 * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), k = Math.exp(.55 * op.sat);
+    const g = Math.pow(2, 1.6 * op.light), knee = .7, sh = v => v > knee ? knee + (1 - knee) * Math.tanh((v - knee) / (1 - knee)) : v;
+    const o = [0, 0, 0], r = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const w = m[i]; if (w <= 0) continue;
+      const x0 = y[3 * i], x1 = y[3 * i + 1], x2 = y[3 * i + 2];
+      toLab(x0, x1, x2, o); const a = o[1], b = o[2]; fromLab(o[0], k * (a * ct - b * st), k * (a * st + b * ct), r);
+      let t0 = r[0], t1 = r[1], t2 = r[2];
+      if (op.light) { const Y0 = Math.max(YP[0] * t0 + YP[1] * t1 + YP[2] * t2, 1e-6); const s = (Y0 + sh(Y0 * g) - sh(Y0)) / Y0; t0 *= s; t1 *= s; t2 *= s; }
+      y[3 * i] = x0 + w * (t0 - x0); y[3 * i + 1] = x1 + w * (t1 - x1); y[3 * i + 2] = x2 + w * (t2 - x2);
+    }
+  }
+  function labOf(r, g, b) { const o = [0, 0, 0]; toLab(r, g, b, o); return o; }
+  function srgbOfLab(L, a, b) { const p = [0, 0, 0]; fromLab(L, a, b, p); const rgba = new Uint8ClampedArray(4); display(Float32Array.from(p), rgba); return [rgba[0], rgba[1], rgba[2]]; }
+
+  // ProPhoto -> linear sRGB -> R67 radial -> sRGB 8-bit, into RGBA.
+  function display(y, rgba) {
+    const n = y.length / 3, d = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const p0 = y[3 * i], p1 = y[3 * i + 1], p2 = y[3 * i + 2];
+      const s0 = P2S[0][0] * p0 + P2S[0][1] * p1 + P2S[0][2] * p2, s1 = P2S[1][0] * p0 + P2S[1][1] * p1 + P2S[1][2] * p2, s2 = P2S[2][0] * p0 + P2S[2][1] * p1 + P2S[2][2] * p2;
+      const Y = WS[0] * s0 + WS[1] * s1 + WS[2] * s2; let o0, o1, o2;
+      if (Y >= 1) o0 = o1 = o2 = 1; else if (Y <= 0) o0 = o1 = o2 = 0;
+      else {
+        d[0] = s0 - Y; d[1] = s1 - Y; d[2] = s2 - Y;
+        const lo = Math.max(Y, 1e-30), hi = Math.max(1 - Y, 1e-30);
+        const rr = Math.max(Math.max(-d[0], -d[1], -d[2]) / lo, Math.max(d[0], d[1], d[2]) / hi);
+        const sc = rr > 0 ? Math.min(rr, 1) / rr : 1;
+        o0 = Y + sc * d[0]; o1 = Y + sc * d[1]; o2 = Y + sc * d[2];
+      }
+      const enc = v => { v = v <= .0031308 ? 12.92 * v : 1.055 * Math.pow(Math.max(v, 0), 1 / 2.4) - .055; return Math.round(Math.min(Math.max(v, 0), 1) * 255); };
+      rgba[4 * i] = enc(o0); rgba[4 * i + 1] = enc(o1); rgba[4 * i + 2] = enc(o2); rgba[4 * i + 3] = 255;
+    }
+    return rgba;
+  }
+
+  const API = { decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
+})(this);
