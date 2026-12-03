@@ -283,7 +283,7 @@
     }
     return out;
   }
-  // mode 'strong' = R89 wgf32s, 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
+  // mode 'strong' = R89 wgf32s, 'strongn' = R89b wgf32n (never weaker than the direct edit), 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
   function applyPointEdge(y, m, op, img, mode, mix) {
     const { w, h, n } = img, ed = editor(op), o = [0, 0, 0], Df = new Float32Array(n * 3), x = Float32Array.from(y);
     for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); Df[3 * i] = o[0] - x[3 * i]; Df[3 * i + 1] = o[1] - x[3 * i + 1]; Df[3 * i + 2] = o[2] - x[3 * i + 2]; }
@@ -296,7 +296,7 @@
     }
     for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) {
       const j = 3 * i + c, df = Df[j], D = m[i] * df; let d = Dp[j];
-      if (q) { const s = df > 0 ? 1 : df < 0 ? -1 : 0; d = s * Math.max(s * d, s * D); d = D + q[i] * (d - D); }
+      if (q || mode === 'strongn') { const s = df > 0 ? 1 : df < 0 ? -1 : 0; d = s * Math.max(s * d, s * D); if (q) d = D + q[i] * (d - D); }
       y[j] = x[j] + d;
     }
   }
