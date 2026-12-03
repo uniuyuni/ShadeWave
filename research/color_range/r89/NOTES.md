@@ -181,3 +181,21 @@ wgf32s の当て直し対象を、足し算の量から段数(m×本来の段数
 | lseed | .758(.620) | .078 | +.025 | .044/.239・.019/.135・.036/.138 |
 | lseed+isos | .759(.621) | .025 | +.026 | .045/.240・.024/.199・.152/.512 |
 | 2 点目のスポイト(700,214) | .775 | — | 0 | 背景の葉に m .2–.5 |
+
+## R90b — ring "2" (upper-left diagonal edge) located: order inversion from a range gap
+- The user marked region 2 (x~460-640, y~230-470, from the white light spot down-left). A valley map along the smoothed-m
+  normal shows the band running along the inner side of a notch in m (m .1-.4), not at the leaf outline.
+- Cause: the notch is the same leaf brightened by the light-spot flare: OKLab L .76 vs seed .56, hue 92-94 deg (seed 97.5),
+  chroma .156-.161 (seed .119, zC ~.5). The L term (l_weight .25) excludes it. After +1.6 stops the darker interior reaches
+  L ~.87 while the unlifted notch stays ~.80-.83, so the order inverts and reads as a dark band.
+- Threshold/condition tuning alone does not fix it:
+  - include it (`local_seed.lseed3`: the local centre also drifts in L (cap .25) and log-chroma (cap .6); notch m .40 -> .95):
+    the notch also gets +1.6 stops and blows out to white. Areas m>.5 also grow: IMGP1322 .096 -> .174, glass .091 -> .212
+    (leaks onto the window frame and chandelier). A global l_weight of .1/.05 behaves the same way (glass area .183/.224).
+  - keep it excluded: the inversion remains; isos (default) only partly fills (valley frac>.01 in region 2: current .098,
+    isos .074).
+  - wide isos (r64, rb96, sig8, gs6, delta .2, no wgf cap) visibly thins the band, but fails the acceptance on the other
+    images: out 0-12 px mean/p99 IMGP1322 .249/.573, glass p99 .467, IMGP2139 .039/.181.
+- Needed shape: lift the brighter same-object part just enough to keep it from being overtaken (order-preserving), not the
+  full gain, and only for same-object pixels. This sits between the range decision and the gain rule; next step is a council
+  on that form. Page section "R90b" (2x crops r2_*.jpg).
