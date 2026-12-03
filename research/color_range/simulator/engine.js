@@ -285,6 +285,7 @@
   }
   // mode 'strong' = R89 wgf32s, 'strongn' = R89b wgf32n (never weaker than the direct edit), 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
   function applyPointEdge(y, m, op, img, mode, mix, px, t) {
+    if (mode === 'olipisos' || mode === 'olipisos1') { const x = Float32Array.from(y); applyIsos(y, m, op, img, mode === 'olipisos' ? .4 : .1, mode === 'olipisos'); return applyOlip(y, x, m, op, img, .9); }
     if (mode === 'os') return applyOneSided(y, m, op, img, px, t || 0, .85);
     if (mode === 'rampisos') { const x = Float32Array.from(y); applyIsos(y, m, op, img, .4, true); return applyRamp(y, x, op, img, px, .10); }
     if (mode === 'isos') return applyIsos(y, m, op, img, .4, true);
@@ -392,6 +393,28 @@
         const v = Y * rs[j] * (1 + ma * (g - 1)) * rk[j]; if (v > P) P = v; }
       const f = P / lumP(y, i); if (f > 1) { y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f; }
     }
+  }
+
+  // 'olip' (R90c theory member): same-chromaticity pixels brighter than the local in-range mean get a slope-limited
+  // lift: stops >= sref - kappa*(l - lref), capped by the full edit. y: edited base, x: input. Port of r90c_theory.olip.
+  function applyOlip(y, x, m, op, img, kappa) {
+    if (!op.lLUT) return;
+    const { w, h, n, q } = img, beta = 2, sigma = 32, sc = .10, shh = 6, sup0 = .03, ed = editor(op), o = [0, 0, 0];
+    const li = new Float64Array(n), sb = new Float64Array(n), sT = new Float64Array(n), W = new Float64Array(n), wl = new Float64Array(n), ws = new Float64Array(n), wa = new Float64Array(n), wb = new Float64Array(n), A = new Float64Array(n), B = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const Y = lumP(x, i); li[i] = Math.log2(Y); sb[i] = Math.log2(lumP(y, i) / Y);
+      ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); sT[i] = Math.log2(Math.max(YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], 1e-6) / Y);
+      const L = Math.max(q[3 * i], 1e-3); A[i] = q[3 * i + 1] / L; B[i] = q[3 * i + 2] / L;
+      const ww = m[i] * m[i]; W[i] = ww; wl[i] = ww * li[i]; ws[i] = ww * sb[i]; wa[i] = ww * A[i]; wb[i] = ww * B[i]; }
+    const den = gblur(W, w, h, sigma), gl = gblur(wl, w, h, sigma), gsb = gblur(ws, w, h, sigma), ga = gblur(wa, w, h, sigma), gb = gblur(wb, w, h, sigma);
+    const lis = gblur(li, w, h, 4), sbs = gblur(sb, w, h, 4), sTs = gblur(sT, w, h, 4), g = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const dn = Math.max(den[i], 1e-6), d = lis[i] - gl[i] / dn, fl = Math.min(gsb[i] / dn - kappa * Math.max(d, 0) - beta * Math.max(-d, 0), sTs[i]);
+      const ar = ga[i] / dn, br = gb[i] / dn, dc = Math.log(Math.max(Math.hypot(A[i], B[i]), 1e-4) / Math.max(Math.hypot(ar, br), 1e-4)) / sc;
+      const dh = ((((Math.atan2(B[i], A[i]) - Math.atan2(br, ar)) * 180 / Math.PI) + 540) % 360 - 180) / shh;
+      g[i] = Math.exp(-.5 * (dc * dc + dh * dh)) * smooth(den[i] / sup0) * Math.max(fl - sbs[i], 0);
+    }
+    const gg = gblur(g, w, h, 2);
+    for (let i = 0; i < n; i++) { const f = Math.pow(2, gg[i]); y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f; }
   }
   // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
   function applyPointACM(y, m, op) {
