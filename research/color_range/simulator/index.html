@@ -175,7 +175,7 @@ function refresh(){
   const p=act();$("hueVal").textContent=p.px?(p.neutral?"無彩色の点 ":"")+fmtDh(p.dh):"";
   $("shade").value=Math.round(p.shade*100);$("shadeOut").textContent=p.shade?String(p.shade):"0";
   $("curveHint").textContent=state.curveKind==="sat"
-    ?"横軸 = 元の彩度(OKLab C、0〜0.32)、縦軸 = 補正後の彩度。灰色は選んでいる点の範囲にある彩度の分布。左下(彩度 0)は固定で、無彩色に色を付けません。クリックで点を追加、ダブルクリックで削除。"
+    ?"横軸 = 元の彩度(OKLab C、0〜0.5)、縦軸 = 補正後の彩度。灰色は選んでいる点の範囲にある彩度の分布。左下(彩度 0)は固定で、無彩色に色を付けません。クリックで点を追加、ダブルクリックで削除。"
     :"横軸 = 元の明度(OKLab L)、縦軸 = 補正後の明度。リニアの倍率でかけるので露出型と同じ性質です(全体を 1.26 倍に持ち上げると露出 +1 段)。クリックで点を追加、ダブルクリックで削除。";
   drawMarkers();drawWheel();drawCurve();
 }

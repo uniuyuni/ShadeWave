@@ -151,7 +151,7 @@
     return lut;
   }
   const lookup = (lut, x) => { const n = lut.length - 1, f = Math.min(Math.max(x, 0), 1) * n, i = Math.min(Math.floor(f), n - 1), t = f - i; return lut[i] + t * (lut[i + 1] - lut[i]); };
-  const CMAX = .32;
+  const CMAX = .5;
 
   // Edit of one anchor: returns the edited colour of (x0,x1,x2) in o.
   // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
