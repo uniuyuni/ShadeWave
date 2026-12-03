@@ -1,0 +1,252 @@
+<meta charset="utf-8">
+<title>スポイト補正シミュレーター</title>
+<style>
+:root{--bg:#f6f6f4;--panel:#ffffff;--ink:#1d1d1b;--mute:#6b6b66;--line:#deded8;--acc:#2f6fdb;--acc-ink:#fff;--chip:#efefeb;--p1:#e4572e;--p2:#2a9d8f;--p3:#7b4fd6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121212;--panel:#1c1c1c;--ink:#ececea;--mute:#9b9b96;--line:#333331;--acc:#6b9cff;--acc-ink:#0b0b0b;--chip:#262625;--p1:#ff7a52;--p2:#4cc9b8;--p3:#a98bff}}
+:root[data-theme="dark"]{--bg:#121212;--panel:#1c1c1c;--ink:#ececea;--mute:#9b9b96;--line:#333331;--acc:#6b9cff;--acc-ink:#0b0b0b;--chip:#262625;--p1:#ff7a52;--p2:#4cc9b8;--p3:#a98bff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+.wrap{max-width:1360px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0 0 4px}
+.lead{color:var(--mute);margin:0 0 14px;max-width:900px}
+.photos{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+button{font:inherit;color:var(--ink);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer}
+button.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+@media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.main>*{min-width:0}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.bar .sp{flex:1}
+.view{position:relative;overflow:auto;border-radius:8px;background:#000;max-height:78vh;touch-action:pan-x pan-y}
+.view .inner{position:relative;width:100%}
+canvas{display:block;width:100%;height:auto;cursor:crosshair}
+svg.mk{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.busy{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;padding:3px 10px;border-radius:999px;display:none}
+.hint{color:var(--mute);font-size:12px;margin-top:6px}
+.side{display:flex;flex-direction:column;gap:10px}
+.pt{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.pt.active{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.pt h3{display:flex;align-items:center;gap:6px;white-space:nowrap;margin:0 0 6px;font-size:15px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+.pt h3 .sp{flex:1}
+.pt.off .rows{opacity:.4;pointer-events:none}
+.row{display:grid;grid-template-columns:62px 1fr 56px;gap:8px;align-items:center;margin:2px 0}
+.row label{font-size:13px}
+.row output{font-variant-numeric:tabular-nums;text-align:right;font-size:12px;color:var(--mute)}
+.row.shade{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.small{font-size:12px;padding:2px 9px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--mute)}
+.note b{color:var(--ink)}
+.note ul{margin:4px 0 0;padding-left:18px}
+a{color:var(--acc)}
+</style>
+
+<div class="wrap">
+  <h1>スポイト補正シミュレーター</h1>
+  <p class="lead">研究で決めた方式そのままで、比較に使った 11 枚を補正できます。写真をクリックするとスポイトの基準点が置かれます。スポイトは最大 3 点で、点ごとに「色相・彩度・明度」と「影側へ広げる」を調整します。</p>
+
+  <div class="photos" id="photos"></div>
+
+  <div class="main">
+    <div class="stage">
+      <div class="bar">
+        <button id="vAfter" class="on">補正後</button>
+        <button id="vBefore">補正前</button>
+        <button id="vRange">範囲</button>
+        <span class="sp"></span>
+        <button id="zFit" class="on small">全体</button>
+        <button id="z2" class="small">2 倍</button>
+        <button id="hold" class="small">押して補正前</button>
+      </div>
+      <div class="view" id="view">
+        <div class="inner" id="inner">
+          <canvas id="cv"></canvas>
+          <svg class="mk" id="mk"></svg>
+        </div>
+        <div class="busy" id="busy">計算中…</div>
+      </div>
+      <div class="hint" id="hint">写真をクリックすると、選んでいるスポイトの基準点がそこへ移ります。「範囲」は選んでいるスポイトの効き具合(白ほど強い)です。</div>
+    </div>
+
+    <div class="side" id="side"></div>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script>
+(function(){
+"use strict";
+const E = window.SWEngine;
+const PHOTOS = [
+  {key:"IMGP2139",label:"絵馬 IMGP2139",w:1024,h:683,px:[609,492]},
+  {key:"IMGP1322",label:"穂 IMGP1322",w:1024,h:683,px:[544,392]},
+  {key:"IMG2338",label:"木の実 _IMG2338",w:1024,h:684,px:[505,310]},
+  {key:"glass",label:"ガラス _DSF9353",w:1024,h:684,px:[706,287]},
+  {key:"yellow",label:"黄葉 _DSF9281",w:1024,h:684,px:[788,400]},
+  {key:"red",label:"赤 IMGP1299",w:1024,h:683,px:[522,307]},
+  {key:"IMGP1620",label:"IMGP1620",w:1024,h:683,px:[700,385]},
+  {key:"IMGP2166",label:"IMGP2166",w:1024,h:683,px:[562,321]},
+  {key:"IMGP1241",label:"IMGP1241",w:1024,h:683,px:[560,144]},
+  {key:"IMGP1239",label:"IMGP1239",w:1024,h:683,px:[352,531]},
+  {key:"IMGP1508",label:"IMGP1508",w:1024,h:683,px:[352,288]}
+];
+const COLORS = ["--p1","--p2","--p3"];
+const SLIDERS = [
+  {id:"hue",  label:"色相", min:-30,max:30,step:1, fmt:v=>(v>0?"+":"")+v+"°", to:v=>v/30},
+  {id:"sat",  label:"彩度", min:-100,max:100,step:1, fmt:v=>(v>0?"+":"")+v, to:v=>v/100},
+  {id:"light",label:"明度", min:-100,max:100,step:1, fmt:v=>(v>0?"+":"")+v, to:v=>v/100}
+];
+const SHADE = {id:"shade",label:"影側",min:0,max:150,step:5,fmt:v=>(v/100).toFixed(2).replace(/0$/,""),to:v=>v/100};
+
+const newPoint = (px,on)=>({on, px:px?px.slice():null, hue:0, sat:0, light:0, shade:0, mask:null, maskKey:""});
+const state = {photo:null, view:"after", active:0, per:{}, imgs:{}, zoom:1};
+const $ = id=>document.getElementById(id);
+const cv=$("cv"), ctx=cv.getContext("2d"), mk=$("mk"), busy=$("busy");
+
+function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()||"#f60"}
+
+// ---------- photo buttons
+PHOTOS.forEach(p=>{const b=document.createElement("button");b.textContent=p.label;b.dataset.key=p.key;b.onclick=()=>selectPhoto(p.key);$("photos").appendChild(b)});
+
+// ---------- side panel (3 points)
+const side=$("side"), ptEls=[];
+for(let i=0;i<3;i++){
+  const box=document.createElement("div");box.className="pt";
+  const h=document.createElement("h3");
+  const dot=document.createElement("span");dot.className="dot";dot.style.background=`var(${COLORS[i]})`;
+  const t=document.createElement("span");t.textContent="スポイト "+(i+1);
+  const sp=document.createElement("span");sp.className="sp";
+  const sel=document.createElement("button");sel.className="small";sel.textContent="選ぶ";
+  const tog=document.createElement("button");tog.className="small";
+  const rst=document.createElement("button");rst.className="small";rst.textContent="戻す";
+  h.append(dot,t,sp,sel,tog,rst);box.appendChild(h);
+  const rows=document.createElement("div");rows.className="rows";
+  const inputs={};
+  [...SLIDERS,SHADE].forEach(s=>{
+    const r=document.createElement("div");r.className="row"+(s===SHADE?" shade":"");
+    const l=document.createElement("label");l.textContent=s.label;
+    const inp=document.createElement("input");inp.type="range";inp.min=s.min;inp.max=s.max;inp.step=s.step;inp.value=0;
+    const o=document.createElement("output");o.textContent=s.fmt(0);
+    l.htmlFor=inp.id="s"+i+s.id;
+    inp.addEventListener("input",()=>{o.textContent=s.fmt(+inp.value);onSlider(i,s,+inp.value)});
+    inp.addEventListener("dblclick",()=>{inp.value=0;o.textContent=s.fmt(0);onSlider(i,s,0)});
+    r.append(l,inp,o);rows.appendChild(r);inputs[s.id]={inp,o,s};
+  });
+  box.appendChild(rows);side.appendChild(box);
+  box.addEventListener("pointerdown",e=>{if(e.target.tagName!=="BUTTON")setActive(i)});
+  sel.onclick=()=>setActive(i);
+  tog.onclick=()=>{const p=cur()[i];if(!p.px){setActive(i);flash("写真をクリックして基準点を置いてください");return}p.on=!p.on;refreshPanel();recompute()};
+  rst.onclick=()=>{const p=cur()[i];p.hue=p.sat=p.light=0;if(p.shade){p.shade=0;}refreshPanel();recompute()};
+  ptEls.push({box,tog,inputs});
+}
+const note=document.createElement("div");note.className="note";
+note.innerHTML='<b>この画面で使っている決定事項</b><ul>'+
+ '<li>範囲: 基準点まわり 7×7 の色から、彩度は比、色相は差、明るさは弱め(重み .25)で測る</li>'+
+ '<li>範囲の均し: 色付きガイドのガイデッドフィルタ(半径 8、長辺 1024)</li>'+
+ '<li>影側: 2 点目スポイトの代わりのスライダー(0〜1.5、初期 0)。基準の色から「暗く・少し彩度が低く・色相の許容が広い」色までを 9 段でつないで範囲に入れる</li>'+
+ '<li>色相: ±30°、彩度: ×e<sup>±0.55</sup>、明度: 露出型(±1.6 段、明るくする時だけ肩で白飛びを抑える)</li>'+
+ '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
+ '<li>スポイト同士は 1 → 2 → 3 の順に重ねがけ。範囲はどれも元画像で測る</li></ul>'+
+ '<p style="margin:8px 0 0">詳しい経緯は <a href="https://claude.ai/artifact/FBpQdDWfXs1e3fXiLpwqia" target="_blank" rel="noopener">研究まとめ</a> にあります。スライダーはダブルクリックで 0 に戻ります。キー 1〜3 でスポイト切り替え、スペースを押している間は補正前を表示します。</p>';
+side.appendChild(note);
+
+function cur(){return state.per[state.photo.key]}
+function setActive(i){state.active=i;refreshPanel();drawMarkers();if(state.view==="range")paint()}
+function refreshPanel(){
+  const pts=cur();
+  ptEls.forEach((el,i)=>{const p=pts[i];
+    el.box.classList.toggle("active",i===state.active);el.box.classList.toggle("off",!p.on);
+    el.tog.textContent=p.on?"オン":"オフ";el.tog.classList.toggle("on",p.on);
+    for(const k in el.inputs){const {inp,o,s}=el.inputs[k];const v=k==="shade"?Math.round(p.shade*100):Math.round(k==="hue"?p.hue*30:p[k]*100);inp.value=v;o.textContent=s.fmt(v)}
+  });
+}
+function flash(t){const h=$("hint");const old=h.dataset.base||h.textContent;h.dataset.base=old;h.textContent=t;setTimeout(()=>h.textContent=old,2500)}
+
+// ---------- view buttons
+function setView(v){state.view=v;["vAfter","vBefore","vRange"].forEach(id=>$(id).classList.toggle("on",{vAfter:"after",vBefore:"before",vRange:"range"}[id]===v));paint()}
+$("vAfter").onclick=()=>setView("after");$("vBefore").onclick=()=>setView("before");$("vRange").onclick=()=>setView("range");
+let held=false;const hold=$("hold");
+const hOn=e=>{e.preventDefault();held=true;paint()},hOff=()=>{if(held){held=false;paint()}};
+hold.addEventListener("pointerdown",hOn);hold.addEventListener("pointerup",hOff);hold.addEventListener("pointerleave",hOff);
+function setZoom(z){state.zoom=z;$("inner").style.width=(z*100)+"%";$("zFit").classList.toggle("on",z===1);$("z2").classList.toggle("on",z===2)}
+$("zFit").onclick=()=>setZoom(1);$("z2").onclick=()=>setZoom(2);
+document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key===" "&&!held){hOn(e)}else if(e.key>="1"&&e.key<="3")setActive(+e.key-1)});
+document.addEventListener("keyup",e=>{if(e.key===" ")hOff()});
+
+// ---------- placing points
+cv.addEventListener("click",e=>{
+  if(!state.photo||!state.imgs[state.photo.key]?.img)return;
+  const r=cv.getBoundingClientRect(),P=state.photo;
+  const x=Math.max(3,Math.min(P.w-4,Math.floor((e.clientX-r.left)*P.w/r.width))),y=Math.max(3,Math.min(P.h-4,Math.floor((e.clientY-r.top)*P.h/r.height)));
+  const p=cur()[state.active];p.px=[x,y];p.on=true;refreshPanel();drawMarkers();recompute();
+});
+
+// ---------- markers
+function drawMarkers(){
+  const P=state.photo;if(!P)return;mk.setAttribute("viewBox",`0 0 ${P.w} ${P.h}`);
+  while(mk.firstChild)mk.removeChild(mk.firstChild);
+  const NS="http://www.w3.org/2000/svg";
+  cur().forEach((p,i)=>{if(!p.px)return;
+    const g=document.createElementNS(NS,"g");g.setAttribute("opacity",p.on?1:.45);
+    const col=cssVar(COLORS[i]),[x,y]=p.px,R=i===state.active?14:11;
+    const mkEl=(tag,at)=>{const el=document.createElementNS(NS,tag);for(const k in at)el.setAttribute(k,at[k]);g.appendChild(el);return el};
+    mkEl("circle",{cx:x,cy:y,r:R,fill:"none",stroke:"#000","stroke-width":5});
+    mkEl("circle",{cx:x,cy:y,r:R,fill:"none",stroke:col,"stroke-width":2.5});
+    [[x-R-6,y,x-4,y],[x+4,y,x+R+6,y],[x,y-R-6,x,y-4],[x,y+4,x,y+R+6]].forEach(([a,b,c,d])=>{mkEl("line",{x1:a,y1:b,x2:c,y2:d,stroke:"#000","stroke-width":4});mkEl("line",{x1:a,y1:b,x2:c,y2:d,stroke:"#fff","stroke-width":1.8})});
+    const t=mkEl("text",{x:x+R+4,y:y-R-2,fill:col,stroke:"#000","stroke-width":3,"paint-order":"stroke","font-size":18,"font-weight":700});t.textContent=String(i+1);
+    mk.appendChild(g);
+  });
+}
+
+// ---------- loading & computing
+async function load(key){
+  const s=state.imgs[key];if(s&&s.img)return s.img;if(s&&s.loading)return s.loading;
+  const P=PHOTOS.find(p=>p.key===key);
+  const loading=(async()=>{const r=await fetch(`data/${key}.dat.wasm`);if(!r.ok)throw new Error("load "+r.status);
+    const buf=await r.arrayBuffer();await tick();const x=E.decode(new Uint16Array(buf));await tick();const img=E.prepare(x,P.w,P.h);
+    const base=E.display(x,new Uint8ClampedArray(P.w*P.h*4));state.imgs[key]={img,base};return img})();
+  state.imgs[key]={loading};return loading;
+}
+const tick=()=>new Promise(r=>setTimeout(r,0));
+async function selectPhoto(key){
+  const P=PHOTOS.find(p=>p.key===key);state.photo=P;
+  document.querySelectorAll("#photos button").forEach(b=>b.classList.toggle("on",b.dataset.key===key));
+  if(!state.per[key])state.per[key]=[newPoint(P.px,true),newPoint(null,false),newPoint(null,false)];
+  cv.width=P.w;cv.height=P.h;refreshPanel();drawMarkers();
+  busy.style.display="block";busy.textContent="写真を読み込み中…";
+  try{await load(key)}catch(e){busy.textContent="読み込みに失敗しました";return}
+  if(state.photo!==P)return;
+  recompute();
+}
+let gen=0;
+async function recompute(){
+  const P=state.photo,my=++gen,st=state.imgs[P.key];if(!st||!st.img)return;
+  const pts=cur();busy.style.display="block";busy.textContent="範囲を計算中…";
+  for(const p of pts){if(!p.on||!p.px)continue;const k=p.px.join(",")+"|"+p.shade;
+    if(p.maskKey!==k){await tick();if(my!==gen)return;p.mask=E.range(st.img,p.px,p.shade).m;p.maskKey=k}}
+  if(my!==gen)return;busy.style.display="none";paint();
+}
+let raf=0;function paint(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;paintNow()})}
+function paintNow(){
+  const P=state.photo,st=state.imgs[P&&P.key];if(!st||!st.img)return;
+  const id=ctx.createImageData(P.w,P.h);
+  if(held||state.view==="before"){id.data.set(st.base)}
+  else if(state.view==="range"){const p=cur()[state.active],m=p.mask&&p.on?p.mask:null,b=st.base,d=id.data;
+    for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18;const o=g+v*(255-g);d[4*i]=d[4*i+1]=d[4*i+2]=o;d[4*i+3]=255}}
+  else{const y=Float32Array.from(st.img.x);
+    cur().forEach(p=>{if(p.on&&p.mask&&(p.hue||p.sat||p.light))E.applyPoint(y,p.mask,{hue:p.hue,sat:p.sat,light:p.light})});
+    E.display(y,id.data)}
+  ctx.putImageData(id,0,0);
+}
+let shadeT=0;
+function onSlider(i,s,v){
+  const p=cur()[i];
+  if(s===SHADE){p.shade=s.to(v);if(state.active!==i)setActive(i);clearTimeout(shadeT);shadeT=setTimeout(recompute,180);return}
+  p[s.id]=s.to(v);if(state.active!==i)setActive(i);if(state.view!=="after")setView("after");else paint();
+}
+selectPhoto(PHOTOS[0].key);
+})();
+</script>
