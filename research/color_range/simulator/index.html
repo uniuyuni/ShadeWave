@@ -59,6 +59,11 @@ a{color:var(--acc)}
         <button id="vBefore">補正前</button>
         <button id="vRange">範囲</button>
         <span class="sp"></span>
+        <span class="small" style="opacity:.8">縁の補正</span>
+        <button id="eNone" class="small on">なし</button>
+        <button id="eSafe" class="small">安全版</button>
+        <button id="eStrong" class="small">強い版</button>
+        <span class="sp"></span>
         <button id="zFit" class="on small">全体</button>
         <button id="z2" class="small">2 倍</button>
         <button id="hold" class="small">押して補正前</button>
@@ -126,7 +131,7 @@ const PHOTOS = [
 const NAMES=["A","B","C"], COLORS=["--p1","--p2","--p3"];
 const ID=()=>[[0,0],[1,1]];
 const newPoint=(px,on)=>({on,px:px?px.slice():null,h0:null,neutral:false,dh:0,sat:ID(),light:ID(),shade:0,mask:null,maskKey:"",histL:null,histC:null,lut:{}});
-const state={photo:null,view:"after",active:0,per:{},imgs:{},curveKind:"sat",mix:false};
+const state={photo:null,view:"after",active:0,per:{},imgs:{},curveKind:"sat",edge:"none"};
 const $=id=>document.getElementById(id);
 const cv=$("cv"),ctx=cv.getContext("2d"),mk=$("mk"),busy=$("busy");
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim()||"#888";
@@ -178,7 +183,7 @@ $("note").innerHTML='<b>この画面で使っている決定事項</b><ul>'+
  '<li>明度: カーブをリニアの倍率でかける露出型。彩度: OKLab C のカーブ(横軸は資料で未決のため仮)</li>'+
  '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
  '<li>点同士は A → B → C の順に重ねがけ。範囲はどれも元画像で測る</li>'+
- '<li>縁の混色補正(R67 の混色処理)は試したが不採用: 黄葉で縁に補正の盛り上がりが出る。明度を上げたとき葉の縁が暗い帯に見える点は未解決</li></ul>'+
+ '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。安全版=強い版に「今より弱めない」「2 色の混ざりに見える画素だけ」の制限を足したもの(改善は半分、副作用ほぼなし)。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
  '<p style="margin:8px 0 0">詳しい経緯は <a href="https://claude.ai/artifact/FBpQdDWfXs1e3fXiLpwqia" target="_blank" rel="noopener">研究まとめ</a> にあります。キー 1〜3 で A〜C を選べます。</p>';
 
 // ---------- view buttons
@@ -328,11 +333,27 @@ function paintNow(){
   if(held||state.view==="before")id.data.set(st.base);
   else if(state.view==="range"){const p=act(),m=p.mask&&p.on?p.mask:null,b=st.base,d=id.data;
     for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+v*(255-g);d[4*i]=d[4*i+1]=d[4*i+2]=o;d[4*i+3]=255}}
-  else{const y=Float32Array.from(st.img.x);
-    cur().forEach(p=>{if(!p.on||!p.mask)return;const cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(p.dh||cL||lL)E.applyPoint(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL})});
-    E.display(y,id.data)}
+  else{const ek=edgeKey(),c=st.edgeCache;
+    if(ek&&c&&c.key===ek)id.data.set(c.data);
+    else{const y=Float32Array.from(st.img.x);
+      cur().forEach(p=>{if(!p.on||!p.mask)return;const cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(p.dh||cL||lL)E.applyPoint(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL})});
+      E.display(y,id.data);if(ek)scheduleEdge(ek)}}
   ctx.putImageData(id,0,0);
 }
+// ---------- R89 edge refinement (heavy: runs after the edit settles, then replaces the quick result)
+function edgeKey(){if(state.edge==="none")return null;const P=state.photo;
+  const ops=cur().filter(p=>p.on&&p.mask&&(p.dh||curveChanged(p.sat)||curveChanged(p.light))).map(p=>[p.maskKey,p.dh,p.sat,p.light]);
+  return ops.length?P.key+"|"+state.edge+"|"+JSON.stringify(ops):null}
+let edgeTimer=0,edgeGen=0;
+function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=setTimeout(async()=>{
+  const P=state.photo,st=state.imgs[P.key];busy.style.display="block";busy.textContent="縁の補正を計算中…";await tick();
+  const y=Float32Array.from(st.img.x);
+  for(const p of cur()){if(!p.on||!p.mask)continue;const cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(!(p.dh||cL||lL))continue;
+    if(state.edge==="safe"&&!p.mix)p.mix=E.mixing(st.img,p.mask,12);
+    E.applyPointEdge(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL},st.img,state.edge,p.mix);await tick();if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return}}
+  const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d};busy.style.display="none";paint()},350)}
+const setEdge=v=>{state.edge=v;[["eNone","none"],["eSafe","safe"],["eStrong","strong"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
+$("eNone").onclick=()=>setEdge("none");$("eSafe").onclick=()=>setEdge("safe");$("eStrong").onclick=()=>setEdge("strong");
 selectPhoto(PHOTOS[0].key);
 })();
 </script>

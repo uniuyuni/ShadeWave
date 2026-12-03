@@ -220,6 +220,86 @@
     for (let i = 0; i < n; i++) { A[i] = As[i]; gate[i] = Gs[i]; }
     return { F, a: A, gate };
   }
+
+  // ---------- R89 edge refinement of the edit (port of research/color_range/r89/candidates.py wgf / wgf_mix)
+  // 1-D running min/max (van Herk / Gil-Werman) with scipy 'reflect' borders, separable 2-D.
+  function runExt(src, w, h, k, isMax) {
+    const r = k >> 1, out = new Float64Array(w * h), tmp = new Float64Array(w * h);
+    const pass = (get, set, len, count) => {
+      const pad = new Float64Array(len + 2 * r), g = new Float64Array(len + 2 * r), hh = new Float64Array(len + 2 * r);
+      const refl = (i) => { while (i < 0 || i >= len) i = i < 0 ? -i - 1 : 2 * len - i - 1; return i; };
+      const op = isMax ? Math.max : Math.min;
+      for (let c = 0; c < count; c++) {
+        const N = len + 2 * r;
+        for (let i = 0; i < N; i++) pad[i] = get(c, refl(i - r));
+        for (let i = 0; i < N; i++) g[i] = (i % k === 0) ? pad[i] : op(g[i - 1], pad[i]);
+        for (let i = N - 1; i >= 0; i--) hh[i] = (i === N - 1 || (i + 1) % k === 0) ? pad[i] : op(hh[i + 1], pad[i]);
+        for (let i = 0; i < len; i++) set(c, i, op(hh[i], g[Math.min(i + k - 1, N - 1)]));
+      }
+    };
+    pass((y, x) => src[y * w + x], (y, x, v) => { tmp[y * w + x] = v; }, w, h);
+    pass((x, y) => tmp[y * w + x], (x, y, v) => { out[y * w + x] = v; }, h, w);
+    return out;
+  }
+  // Purity-weighted guided filter of the edit delta D = m(T(x)-x): only local light/dark extremes vote in the
+  // affine fit (linear RGB guide normalised by the local level), so a mixed edge gets the edit of the colour line.
+  function wgfDelta(x, Df, m, w, h, r) {
+    const n = w * h, eps = 4e-3, K = 2 * r + 1, B = (z) => box(z, w, h, K);
+    const Yl = new Float64Array(n); for (let i = 0; i < n; i++) Yl[i] = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2];
+    const mu = box(Yl, w, h, 4 * r + 1); for (let i = 0; i < n; i++) mu[i] = Math.max(mu[i], 1e-3);
+    const G = [0, 1, 2].map(c => { const g = new Float64Array(n); for (let i = 0; i < n; i++) g[i] = x[3 * i + c] / mu[i]; return g; });
+    const P = [0, 1, 2].map(c => { const p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = m[i] * Df[3 * i + c] / mu[i]; return p; });
+    const pl = new Float64Array(n); for (let i = 0; i < n; i++) pl[i] = YP[0] * G[0][i] + YP[1] * G[1][i] + YP[2] * G[2][i];
+    const lo = B(runExt(pl, w, h, 4 * r + 1, false)), hi = B(runExt(pl, w, h, 4 * r + 1, true));
+    const wt = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const rg = hi[i] - lo[i], fl = 1 - smooth((rg - .05) / .1), t = Math.min(1, Math.max(0, (pl[i] - lo[i]) / Math.max(rg, 1e-6)));
+      wt[i] = (1 - fl) * Math.pow(Math.abs(2 * t - 1), 4) + fl + 1e-3;
+    }
+    const W = B(wt), bw = (z) => { const t = new Float64Array(n); for (let i = 0; i < n; i++) t[i] = wt[i] * z[i]; const b = B(t); for (let i = 0; i < n; i++) b[i] /= W[i]; return b; };
+    const prod = (a, b) => { const p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = a[i] * b[i]; return p; };
+    const mG = G.map(bw), pairs = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]], Vb = pairs.map(([a, b]) => bw(prod(G[a], G[b])));
+    const Vi = new Float64Array(n * 6);
+    for (let p = 0; p < n; p++) {
+      const a = Vb[0][p] - mG[0][p] * mG[0][p] + eps, b = Vb[1][p] - mG[0][p] * mG[1][p], c = Vb[2][p] - mG[0][p] * mG[2][p],
+        d = Vb[3][p] - mG[1][p] * mG[1][p] + eps, e = Vb[4][p] - mG[1][p] * mG[2][p], f = Vb[5][p] - mG[2][p] * mG[2][p] + eps;
+      const A = d * f - e * e, Bc = c * e - b * f, Cc = b * e - c * d, det = a * A + b * Bc + c * Cc, o = 6 * p;
+      Vi[o] = A / det; Vi[o + 1] = Bc / det; Vi[o + 2] = Cc / det; Vi[o + 3] = (a * f - c * c) / det; Vi[o + 4] = (b * c - a * e) / det; Vi[o + 5] = (a * d - b * b) / det;
+    }
+    const out = new Float32Array(n * 3);
+    for (let k = 0; k < 3; k++) {
+      const mp = bw(P[k]), cv = G.map(g => bw(prod(g, P[k])));
+      const A0 = new Float64Array(n), A1 = new Float64Array(n), A2 = new Float64Array(n), Bk = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const o = 6 * i, c0 = cv[0][i] - mG[0][i] * mp[i], c1 = cv[1][i] - mG[1][i] * mp[i], c2 = cv[2][i] - mG[2][i] * mp[i];
+        const a0 = Vi[o] * c0 + Vi[o + 1] * c1 + Vi[o + 2] * c2, a1 = Vi[o + 1] * c0 + Vi[o + 3] * c1 + Vi[o + 4] * c2, a2 = Vi[o + 2] * c0 + Vi[o + 4] * c1 + Vi[o + 5] * c2;
+        A0[i] = a0; A1[i] = a1; A2[i] = a2; Bk[i] = mp[i] - (a0 * mG[0][i] + a1 * mG[1][i] + a2 * mG[2][i]);
+      }
+      const a0 = B(A0), a1 = B(A1), a2 = B(A2), bb = B(Bk);
+      for (let i = 0; i < n; i++) {
+        const v = (a0[i] * G[0][i] + a1[i] * G[1][i] + a2[i] * G[2][i] + bb[i]) * mu[i], df = Df[3 * i + k];
+        out[3 * i + k] = Math.min(Math.max(v, Math.min(0, df)), Math.max(0, df));
+      }
+    }
+    return out;
+  }
+  // mode 'strong' = R89 wgf32s, 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
+  function applyPointEdge(y, m, op, img, mode, mix) {
+    const { w, h, n } = img, ed = editor(op), o = [0, 0, 0], Df = new Float32Array(n * 3), x = Float32Array.from(y);
+    for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); Df[3 * i] = o[0] - x[3 * i]; Df[3 * i + 1] = o[1] - x[3 * i + 1]; Df[3 * i + 2] = o[2] - x[3 * i + 2]; }
+    const Dp = wgfDelta(x, Df, m, w, h, 32);
+    let q = null;
+    if (mode === 'safe') {
+      const mx = mix || mixing(img, m, 12), qq = new Float64Array(n);
+      for (let i = 0; i < n; i++) { const a = mx.a[i], den = Math.max(smooth(a / .06) * smooth((1 - m[i]) / .15), 1e-6); qq[i] = smooth(a / .25) * Math.min(1, Math.max(0, mx.gate[i] / den)); }
+      q = gblur(qq, w, h, 2.5); for (let i = 0; i < n; i++) if (m[i] > .5) q[i] = 1;
+    }
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) {
+      const j = 3 * i + c, df = Df[j], D = m[i] * df; let d = Dp[j];
+      if (q) { const s = df > 0 ? 1 : df < 0 ? -1 : 0; d = s * Math.max(s * d, s * D); d = D + q[i] * (d - D); }
+      y[j] = x[j] + d;
+    }
+  }
   // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
   function applyPointACM(y, m, op) {
     const n = m.length, t = op.hue * 30 * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), k = Math.exp(.55 * op.sat);
@@ -258,6 +338,6 @@
     return rgba;
   }
 
-  const API = { decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
+  const API = { applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
