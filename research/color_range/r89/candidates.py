@@ -83,6 +83,14 @@ def wgf_mix(x, m, r=32):
     return x + D + q * (Dp - D)
 
 
+
+def wgf_n(x, m, r=32):
+    """R89b: wgf32s, but never weaker than the direct edit (sign-aware). Fixes the in-range stop loss of the additive
+    refit (shoulder: bright pixels have a smaller ratio, which an affine fit of the additive delta cannot follow)."""
+    Df = C.T(x) - x; D = m[..., None] * Df; Dp = wgf(x, m, r, soft=True, guard=False) - x; s = np.sign(Df)
+    return x + s * np.maximum(s * Dp, s * D)
+
+
 CANDS = {
     'current': lambda x, m: C.apply_current(x, m),
     'endpoints': lambda x, m: C.apply_endpoints(x, m),
@@ -97,4 +105,5 @@ CANDS = {
     'wgf32s': lambda x, m: wgf(x, m, 32, soft=True, guard=False),
     'wgf32sk': lambda x, m: wgf(x, m, 32, keep=2, soft=True, guard=False),
     'wgfmix32': lambda x, m: wgf_mix(x, m, 32),
+    'wgf32n': lambda x, m: wgf_n(x, m, 32),
 }
