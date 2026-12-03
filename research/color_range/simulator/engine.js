@@ -153,28 +153,72 @@
   const lookup = (lut, x) => { const n = lut.length - 1, f = Math.min(Math.max(x, 0), 1) * n, i = Math.min(Math.floor(f), n - 1), t = f - i; return lut[i] + t * (lut[i + 1] - lut[i]); };
   const CMAX = .32;
 
-  // Edit of one anchor applied to the current image y (in place), membership m.
+  // Edit of one anchor: returns the edited colour of (x0,x1,x2) in o.
   // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
   // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
-  function applyPoint(y, m, op) {
-    const n = m.length, t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT;
-    const o = [0, 0, 0], r = [0, 0, 0], doLab = op.dh !== 0 || cL;
-    for (let i = 0; i < n; i++) {
-      const w = m[i]; if (w <= 0) continue;
-      const x0 = y[3 * i], x1 = y[3 * i + 1], x2 = y[3 * i + 2];
+  function editor(op) {
+    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, doLab = op.dh !== 0 || cL;
+    const q = [0, 0, 0], r = [0, 0, 0];
+    return function (x0, x1, x2, o) {
       let t0 = x0, t1 = x1, t2 = x2;
-      if (doLab || lL) toLab(x0, x1, x2, o);
+      if (doLab || lL) toLab(x0, x1, x2, q);
       if (doLab) {
-        let a = o[1], b = o[2], k = 1;
+        let a = q[1], b = q[2], k = 1;
         if (cL) { const C = Math.hypot(a, b); if (C > 1e-6) { const u = C / CMAX; k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; } }
-        fromLab(o[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
+        fromLab(q[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
       }
-      if (lL && o[0] > 1e-4) {
-        const L = o[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
-        const q = Math.max(L2, 0) / L, g = q * q * q; t0 *= g; t1 *= g; t2 *= g;
+      if (lL && q[0] > 1e-4) {
+        const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
+        const qq = Math.max(L2, 0) / L, g = qq * qq * qq; t0 *= g; t1 *= g; t2 *= g;
       }
-      y[3 * i] = x0 + w * (t0 - x0); y[3 * i + 1] = x1 + w * (t1 - x1); y[3 * i + 2] = x2 + w * (t2 - x2);
+      o[0] = t0; o[1] = t1; o[2] = t2;
+    };
+  }
+  // mix (optional, from mixing()): mixed boundary pixels get a*(T(F)-F) instead of m*(T(x)-x), blended by the gate.
+  function applyPoint(y, m, op, mix) {
+    const n = m.length, ed = editor(op), o = [0, 0, 0], f = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const w = m[i], g = mix ? mix.gate[i] : 0; if (w <= 0 && g <= 0) continue;
+      const x0 = y[3 * i], x1 = y[3 * i + 1], x2 = y[3 * i + 2];
+      ed(x0, x1, x2, o);
+      let d0 = w * (o[0] - x0), d1 = w * (o[1] - x1), d2 = w * (o[2] - x2);
+      if (g > 0) {
+        const F = mix.F, a = mix.a[i], F0 = F[3 * i], F1 = F[3 * i + 1], F2 = F[3 * i + 2]; ed(F0, F1, F2, f);
+        d0 += g * (a * (f[0] - F0) - d0); d1 += g * (a * (f[1] - F1) - d1); d2 += g * (a * (f[2] - F2) - d2);
+      }
+      y[3 * i] = x0 + d0; y[3 * i + 1] = x1 + d1; y[3 * i + 2] = x2 + d2;
     }
+  }
+  // Mixed-boundary layer (R67 'endpoints' idea): local foreground F and background B colours from the confident
+  // inside (m>.72) and outside (m<.18) of the range, a = position of x on the B->F segment, gate = trust in that model.
+  function gblur(src, w, h, sigma) { const k = Math.max(3, 2 * Math.round(Math.sqrt(sigma * sigma + 1) * .5) + 1); return box(box(box(src, w, h, k), w, h, k), w, h, k); }
+  function mixing(img, m, sigma) {
+    sigma = sigma || 12; const { w, h, n, x } = img, wF = new Float64Array(n), wB = new Float64Array(n);
+    for (let i = 0; i < n; i++) { wF[i] = smooth((m[i] - .72) / .23); wB[i] = smooth((.18 - m[i]) / .15); }
+    const field = (wt) => {
+      const den = gblur(wt, w, h, sigma), den3 = gblur(wt, w, h, 3 * sigma), out = new Float32Array(n * 3);
+      for (let c = 0; c < 3; c++) {
+        const v = new Float64Array(n); for (let i = 0; i < n; i++) v[i] = x[3 * i + c] * wt[i];
+        const a = gblur(v, w, h, sigma), a3 = gblur(v, w, h, 3 * sigma);
+        for (let i = 0; i < n; i++) { const fb = a3[i] / (den3[i] + 1e-9); out[3 * i + c] = (a[i] + .002 * fb) / (den[i] + .002); }
+      }
+      return { f: out, den, den3 };
+    };
+    const Fr = field(wF), Br = field(wB), F = Fr.f, B = Br.f, A = new Float32Array(n), gate = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const d0 = F[3 * i] - B[3 * i], d1 = F[3 * i + 1] - B[3 * i + 1], d2 = F[3 * i + 2] - B[3 * i + 2];
+      const e0 = x[3 * i] - B[3 * i], e1 = x[3 * i + 1] - B[3 * i + 1], e2 = x[3 * i + 2] - B[3 * i + 2];
+      const dd = d0 * d0 + d1 * d1 + d2 * d2, a = Math.min(1, Math.max(0, (e0 * d0 + e1 * d1 + e2 * d2) / (dd + 1e-8)));
+      const r0 = e0 - a * d0, r1 = e1 - a * d1, r2 = e2 - a * d2, res = Math.sqrt(r0 * r0 + r1 * r1 + r2 * r2), sep = Math.sqrt(dd);
+      const scale = .5 * (Math.abs(F[3 * i + 1]) + Math.abs(B[3 * i + 1])) + .05;  // residual and separation relative to the local level
+      const conf = Math.exp(-.5 * (res / (.035 * scale / .18 + .15 * sep)) ** 2) * smooth(sep / (.12 * scale / .18))
+        * smooth(Fr.den3[i] / .02) * smooth(Br.den3[i] / .02);
+      A[i] = a; gate[i] = conf * smooth((1 - m[i]) / .15) * smooth(a / .06);
+    }
+    // light smoothing so that grain in the background does not turn into speckles
+    const As = gblur(A, w, h, 2.5), Gs = gblur(gate, w, h, 2.5);
+    for (let i = 0; i < n; i++) { A[i] = As[i]; gate[i] = Gs[i]; }
+    return { F, a: A, gate };
   }
   // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
   function applyPointACM(y, m, op) {
@@ -214,6 +258,6 @@
     return rgba;
   }
 
-  const API = { decode, prepare, rawRange, guided, range, applyPoint, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
+  const API = { decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
