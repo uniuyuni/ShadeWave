@@ -64,6 +64,7 @@ a{color:var(--acc)}
         <button id="eStrong" class="small">強い版</button>
         <button id="eStrongN" class="small">強い版+内側保持</button>
         <button id="eGain" class="small">倍率版</button>
+        <button id="eIsos" class="small">新案 isos</button>
         <span class="sp"></span>
         <button id="zFit" class="on small">全体</button>
         <button id="z2" class="small">2 倍</button>
@@ -184,7 +185,7 @@ $("note").innerHTML='<b>この画面で使っている決定事項</b><ul>'+
  '<li>明度: カーブをリニアの倍率でかける露出型。彩度: OKLab C のカーブ(横軸は資料で未決のため仮)</li>'+
  '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
  '<li>点同士は A → B → C の順に重ねがけ。範囲はどれも元画像で測る</li>'+
- '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。強い版+内側保持=範囲の内側は今の補正より弱めない版(R89b wgf32n、内側の段数の目減りとムラを防ぐ)。倍率版=明度は足す量ではなく露出の倍率(段数)で同じ当て直しをし、内側は弱めない(にじみが強い版の 1/2〜1/3)。色相・彩度は強い版+内側保持と同じ。安全版(改善が半分)は全写真で強い版が良いとの判定で外した。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
+ '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。強い版+内側保持=範囲の内側は今の補正より弱めない版(R89b wgf32n、内側の段数の目減りとムラを防ぐ)。倍率版=明度は足す量ではなく露出の倍率(段数)で同じ当て直しをし、内側は弱めない(にじみが強い版の 1/2〜1/3)。色相・彩度は強い版+内側保持と同じ。新案 isos(R89d)=範囲の内側は今のまま、補正後に縁が内側より暗くなる「明暗の逆転」の分だけを、なめらかな段数で縁に上乗せ(計算に 1 点 5〜8 秒)。安全版(改善が半分)は全写真で強い版が良いとの判定で外した。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
  '<p style="margin:8px 0 0">詳しい経緯は <a href="https://claude.ai/artifact/FBpQdDWfXs1e3fXiLpwqia" target="_blank" rel="noopener">研究まとめ</a> にあります。キー 1〜3 で A〜C を選べます。</p>';
 
 // ---------- view buttons
@@ -353,8 +354,8 @@ function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=s
     if(state.edge==="safe"&&!p.mix)p.mix=E.mixing(st.img,p.mask,12);
     E.applyPointEdge(y,p.mask,{dh:p.dh,cLUT:cL,lLUT:lL},st.img,state.edge,p.mix);await tick();if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return}}
   const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d};busy.style.display="none";paint()},350)}
-const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
-$("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eStrong").onclick=()=>setEdge("strong");
+const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
+$("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eStrong").onclick=()=>setEdge("strong");
 selectPhoto(PHOTOS[0].key);
 })();
 </script>
