@@ -152,20 +152,64 @@
   }
   const lookup = (lut, x) => { const n = lut.length - 1, f = Math.min(Math.max(x, 0), 1) * n, i = Math.min(Math.floor(f), n - 1), t = f - i; return lut[i] + t * (lut[i + 1] - lut[i]); };
   const CMAX = .5;
+  // The saturation curve's axis is C / cmaxAt(h, L) = (C/L) / (largest C/L of that hue in Rec.2020).
+  // The data are scene-referred floats (a channel can exceed 1), so the gamut is a cone: C/L has one maximum per hue.
+  // Rec.2020 rather than ProPhoto, whose cone reaches imaginary cyans (C/L up to 5.8) and would make the curve useless there.
+  const S2R = [[.6274, .3293, .0433], [.0691, .9195, .0114], [.0164, .0880, .8956]];
+  const GAMUTS = { prophoto: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], rec2020: S2R.map(r => [0, 1, 2].map(j => r[0] * P2S[0][j] + r[1] * P2S[1][j] + r[2] * P2S[2][j])) };
+  let GM = GAMUTS.rec2020, CMT = null;
+  function setGamut(k) { GM = GAMUTS[k]; CMT = null; }
+  function cmaxTable() { // max C/L per hue degree (361 entries, wraps)
+    const T = new Float32Array(361), o = [0, 0, 0], L = .5;
+    for (let i = 0; i < 360; i++) {
+      const ca = Math.cos(i * Math.PI / 180), sa = Math.sin(i * Math.PI / 180); let lo = 0, hi = 8;
+      for (let k = 0; k < 26; k++) { const c = .5 * (lo + hi); fromLab(L, c * ca, c * sa, o); const v0 = GM[0][0] * o[0] + GM[0][1] * o[1] + GM[0][2] * o[2], v1 = GM[1][0] * o[0] + GM[1][1] * o[1] + GM[1][2] * o[2], v2 = GM[2][0] * o[0] + GM[2][1] * o[1] + GM[2][2] * o[2]; if (Math.min(v0, v1, v2) >= -1e-9) lo = c; else hi = c; }
+      T[i] = lo / L;
+    }
+    T[360] = T[0]; return T;
+  }
+  function cmaxAt(h, L) {
+    if (!CMT) CMT = cmaxTable();
+    const fh = ((h % 360) + 360) % 360, i = Math.min(Math.floor(fh), 359), th = fh - i;
+    return Math.max(L, 1e-3) * (CMT[i] + th * (CMT[i + 1] - CMT[i]));
+  }
+  // Separate / unify the hue interval between two anchors (design doc "local 2-point" candidate): returns the hue shift (deg) per original hue, 0.1 deg steps.
+  // s > 0: arc x 2^s, the outward move of each end limited to .45 w tanh; s < 0: arc x (1+s), s = -1 collapses to the middle hue. Identity outside the guards (w beyond each end).
+  function pairLUT(h1, h2, s) {
+    const N = 3600, lut = new Float32Array(N + 1), gs = ((h2 - h1 + 540) % 360) - 180, g = Math.abs(gs), half = g / 2, c = h1 + gs / 2;
+    if (g < 1 || !s) return lut;
+    const w = Math.min(g, (360 - g) / 3, 30), e = s > 0 ? half + .45 * w * Math.tanh(half * (Math.pow(2, s) - 1) / (.45 * w)) : half * (1 + Math.max(s, -1));
+    const sec = (half + w - e) / w, m0 = Math.min(e / half, 3 * sec) * w, m1 = w;
+    for (let i = 0; i <= N; i++) {
+      const d = ((i / 10 - c + 540) % 360 + 360) % 360 - 180, ad = Math.abs(d); let out;
+      if (ad <= half) out = ad * e / half;
+      else if (ad < half + w) { const t = (ad - half) / w, t2 = t * t, t3 = t2 * t; out = (2 * t3 - 3 * t2 + 1) * e + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * (half + w) + (t3 - t2) * m1; }
+      else out = ad;
+      lut[i] = (d < 0 ? -1 : 1) * (out - ad);
+    }
+    return lut;
+  }
 
   // Edit of one anchor: returns the edited colour of (x0,x1,x2) in o.
   // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
   // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
   function editor(op) {
-    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, doLab = op.dh !== 0 || cL;
+    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, hL = op.hLUT, doLab = op.dh !== 0 || cL || hL;
     const q = [0, 0, 0], r = [0, 0, 0];
     return function (x0, x1, x2, o) {
       let t0 = x0, t1 = x1, t2 = x2;
       if (doLab || lL) toLab(x0, x1, x2, q);
       if (doLab) {
-        let a = q[1], b = q[2], k = 1;
-        if (cL) { const C = Math.hypot(a, b); if (C > 1e-6) { const u = C / CMAX; k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; } }
-        fromLab(q[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
+        let a = q[1], b = q[2], k = 1, c2 = ct, s2 = st;
+        if (cL || hL) {
+          const C = Math.hypot(a, b);
+          if (C > 1e-6) {
+            const h = Math.atan2(b, a) * 180 / Math.PI;
+            if (cL) { const u = C / cmaxAt(h, q[0]); k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; }
+            if (hL) { const f = (((h % 360) + 360) % 360) * 10, i = Math.min(Math.floor(f), 3599), tt = (op.dh + hL[i] + (f - i) * (hL[i + 1] - hL[i])) * Math.PI / 180; c2 = Math.cos(tt); s2 = Math.sin(tt); }
+          }
+        }
+        fromLab(q[0], k * (a * c2 - b * s2), k * (a * s2 + b * c2), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
       }
       if (lL && q[0] > 1e-4) {
         const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
@@ -291,7 +335,7 @@
     if (mode === 'isos') return applyIsos(y, m, op, img, .4, true);
     if (mode === 'isos1') return applyIsos(y, m, op, img, .1, false);
     if (mode === 'gain') { // hue/saturation: strong + keep-inside on the additive delta; lightness: the same fit on the log2 exposure gain
-      if (op.dh || op.cLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null }, img, 'strongn');
+      if (op.dh || op.cLUT || op.hLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, lLUT: null }, img, 'strongn');
       if (op.lLUT) {
         const n = img.n, ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], lg = new Float32Array(3 * n), x = Float32Array.from(y);
         for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o);
@@ -359,7 +403,7 @@
   // is slope-limited (k stops less per input stop above the bright end of the decided range). Hue/saturation use m.
   function applyOneSided(y, m, op, img, px, t, k) {
     const { n } = img, x = Float32Array.from(y);
-    applyPoint(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null });
+    applyPoint(y, m, { dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, lLUT: null });
     if (!op.lLUT) return;
     const mo = guided(img, rawRange(img, px, t, true).m); for (let i = 0; i < n; i++) if (m[i] > mo[i]) mo[i] = m[i];
     const ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], sf = new Float32Array(n), l = new Float32Array(n), ins = [];
@@ -454,6 +498,6 @@
     return rgba;
   }
 
-  const API = { wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
+  const API = { wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
