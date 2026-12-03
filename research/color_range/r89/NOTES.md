@@ -199,3 +199,20 @@ wgf32s の当て直し対象を、足し算の量から段数(m×本来の段数
 - Needed shape: lift the brighter same-object part just enough to keep it from being overtaken (order-preserving), not the
   full gain, and only for same-object pixels. This sits between the range decision and the gain rule; next step is a council
   on that form. Page section "R90b" (2x crops r2_*.jpg).
+
+## R90c — council (5 x Fable: reframe A, reframe B, theory, verify, audit) on "the bright part must not be overtaken"
+Recommendation: adopt `r90c_theory.olip` (kappa .9 fixed, no new control) on top of isos. Same-object test = chromaticity that is invariant to an
+illumination scale (local a/L, b/L and hue; the flare notch is a pure intensity scale of the leaf, C/L .206 vs .214, additive veil 1.6 % of Y);
+for same-object pixels brighter than the local in-range reference it floors the stops at s_ref - kappa (l - l_ref), lift only, one-sided (the
+dark side gets nothing, which is what keeps glass/IMGP2139 clean). Round 2 (same yardstick, audit `r90c_audit.ring/leak` + stops_eval + verify
+band metrics): hook band left/still >.01: current 1.00/100 %, isos .59/81 %, olip .44/50 %, olip+isos .36/38 %; no ridge or pale patch, new white
+1 (36 with isos); glass mid-range p99 .109/.137 (limit .25); IMGP1322 unchanged by olip (olip+isos inherits isos' .152/.504). Alternatives, all
+order-preserving tone-curve rules in colour space: reframe A `tone_extra` (monotone envelope of the seed's tone curve), reframe B `ramp`
+(ancestor rule in hue + log(C/L)), verify `os085` (L term dropped on the bright side + slope): they remove the hook similarly but lift the glass
+window frame uniformly (mid p99 .27-.31). Discarded: veiling-glare layer, Poisson/gradient domain (reduces to the same 1-D curve), bilateral
+base/detail, chromaticity-only guide (R82 family), lit-variant second seed, absolute "set L" edit (UI change).
+Measurement corrections (audit/verify): the ring is one connected band (24k px) from the notch past the flare round the top-left corner and along
+the top edge; ring2_eval saw 44 % of it; notch_clip misses blow-out; stops_eval cannot see a grown range (lseed3 passed glass). The top-edge part
+and corner arm have a different cause (hue drift at equal lightness, R89e/R90) and are untouched by every candidate: open, needs its own round.
+Glass: 74 % of the lseed3 'leak' is the brighter centre of the window frame the eyedropper sits on (already inverted in current): a user call.
+Unverified: other kappa, darkening edits, other strengths, other images, JS cost, user look at 1:1. Reports: runs/r89/council/r90c/*/REPORT*.md.
