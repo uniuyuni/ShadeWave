@@ -12,6 +12,7 @@
   const R = 8, EPS = 1e-3, HALF = 3, NEUTRAL_C = .025, LW = .25;
   const SHADE = { kL: .45, kC: .45, kH: 1.0, n: 9 };
 
+  let SC = 1; const odd = v => Math.max(1, 2 * Math.round(v / 2 - .5) + 1), sr = v => Math.max(1, Math.round(v * SC));
   const smooth = t => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
   const cdist = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
   const cbrt = Math.cbrt;
@@ -32,18 +33,20 @@
   }
 
   // scipy.ndimage.uniform_filter, size k, mode 'reflect' (d c b a | a b c d), separable.
+  const reflTab = (n, r) => { const t = new Int32Array(n + 2 * r + 1); for (let j = 0; j < t.length; j++) { let i = j - r; while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; t[j] = i; } return t; };
   function box(src, w, h, k, out) {
-    const r = k >> 1, tmp = new Float64Array(w * h); out = out || new Float64Array(w * h);
-    const refl = (i, n) => { while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; return i; };
-    for (let y = 0; y < h; y++) {
+    const r = k >> 1, tmp = new Float64Array(w * h), inv = 1 / k; out = out || new Float64Array(w * h);
+    const tx = reflTab(w, r), ty = reflTab(h, r);
+    for (let y = 0; y < h; y++) { // horizontal: tx[j] = reflected index of x = j - r
       const row = y * w; let s = 0;
-      for (let i = -r; i <= r; i++) s += src[row + refl(i, w)];
-      for (let x = 0; x < w; x++) { tmp[row + x] = s / k; s += src[row + refl(x + r + 1, w)] - src[row + refl(x - r, w)]; }
+      for (let j = 0; j < k; j++) s += src[row + tx[j]];
+      for (let x = 0; x < w; x++) { tmp[row + x] = s * inv; s += src[row + tx[x + k]] - src[row + tx[x]]; }
     }
-    for (let x = 0; x < w; x++) {
-      let s = 0;
-      for (let i = -r; i <= r; i++) s += tmp[refl(i, h) * w + x];
-      for (let y = 0; y < h; y++) { out[y * w + x] = s / k; s += tmp[refl(y + r + 1, h) * w + x] - tmp[refl(y - r, h) * w + x]; }
+    const acc = new Float64Array(w); // vertical, row by row with one running sum per column
+    for (let j = 0; j < k; j++) { const o = ty[j] * w; for (let x = 0; x < w; x++) acc[x] += tmp[o + x]; }
+    for (let y = 0; y < h; y++) {
+      const o = y * w, a = ty[y + k] * w, b = ty[y] * w;
+      for (let x = 0; x < w; x++) { out[o + x] = acc[x] * inv; acc[x] += tmp[a + x] - tmp[b + x]; }
     }
     return out;
   }
@@ -341,7 +344,7 @@
         for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o);
           const Y0 = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2], Y1 = YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2];
           lg[3 * i] = lg[3 * i + 1] = lg[3 * i + 2] = Math.log2(Math.max(Y1, 1e-9) / Math.max(Y0, 1e-9)); }
-        const Dp = wgfDelta(x, lg, m, img.w, img.h, 32, true);
+        const Dp = wgfDelta(x, lg, m, img.w, img.h, sr(32), true);
         for (let i = 0; i < n; i++) { const g = lg[3 * i], d = m[i] * g, s = g >= 0 ? Math.max(Dp[3 * i], d) : Math.min(Dp[3 * i], d), f = Math.pow(2, s);
           y[3 * i] = x[3 * i] * f; y[3 * i + 1] = x[3 * i + 1] * f; y[3 * i + 2] = x[3 * i + 2] * f; }
       }
@@ -349,7 +352,7 @@
     }
     const { w, h, n } = img, ed = editor(op), o = [0, 0, 0], Df = new Float32Array(n * 3), x = Float32Array.from(y);
     for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); Df[3 * i] = o[0] - x[3 * i]; Df[3 * i + 1] = o[1] - x[3 * i + 1]; Df[3 * i + 2] = o[2] - x[3 * i + 2]; }
-    const Dp = wgfDelta(x, Df, m, w, h, 32);
+    const Dp = wgfDelta(x, Df, m, w, h, sr(32));
     let q = null;
     if (mode === 'safe') {
       const mx = mix || mixing(img, m, 12), qq = new Float64Array(n);
@@ -380,17 +383,27 @@
       lw[i] = cap ? Math.log2(Math.max(Yof(yn, i), 1e-6) / Yc[i]) : 99; if (m[i] > .01) { if (li[i] < lo) lo = li[i]; if (li[i] > hi) hi = li[i]; } }
     const g = new Float64Array(n);
     if (lo < hi) {
-      const lis = gblur(li, w, h, 4), lcs = gblur(lc, w, h, 4), step = .25, soft = .15, sup0 = .06;
+      const lis = gblur(li, w, h, 4 * SC), lcs = gblur(lc, w, h, 4 * SC), step = .25, soft = .15, sup0 = .06;
       const l0 = Math.floor(lo) - 1, K = Math.ceil((hi + 1 - l0) / step) + 1;
       const k0 = new Int32Array(n), u = new Float32Array(n), num = new Float64Array(n), den = new Float64Array(n);
       for (let i = 0; i < n; i++) { const f = Math.min(Math.max((lis[i] - delta - l0) / step, 0), K - 1.001); k0[i] = Math.floor(f); u[i] = f - k0[i]; }
       // the level fields are low-pass (double box r=32), so they are built on a 1/4 grid and sampled bilinearly
-      const F = 2, w2 = Math.ceil(w / F), h2 = Math.ceil(h / F), n2 = w2 * h2, bx = (z) => box(box(z, w2, h2, 33), w2, h2, 33);
+      const F = SC >= .99 ? 2 : 1, w2 = Math.ceil(w / F), h2 = Math.ceil(h / F), n2 = w2 * h2, KB = odd(65 * SC / F), bx = (z) => box(box(z, w2, h2, KB), w2, h2, KB);
       const cell = new Int32Array(n), cnt = new Float64Array(n2), m2 = new Float64Array(n), wv = new Float64Array(n2), wy = new Float64Array(n2), Ns = [], Ds = [];
-      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const i = yy * w + xx, c = (yy >> 1) * w2 + (xx >> 1); cell[i] = c; cnt[c]++; m2[i] = m[i] * m[i]; }
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const i = yy * w + xx, c = F === 2 ? (yy >> 1) * w2 + (xx >> 1) : i; cell[i] = c; cnt[c]++; m2[i] = m[i] * m[i]; }
+      // sparse levels: a pixel's weight is ~0 below t = li - 1.8 and ~m^2 above t = li + 1.8 (|z| > 12); only the levels in between
+      // need the sigmoid, the saturated part is a running sum (pixels sorted by the level where they saturate)
+      const ZC = 12, idx = [], kS = new Int32Array(n), cntK = new Int32Array(K + 1), cumW = new Float64Array(n2), cumY = new Float64Array(n2);
+      for (let i = 0; i < n; i++) { if (m2[i] < 1e-8) { kS[i] = K; continue; } kS[i] = Math.min(K, Math.max(0, Math.floor((li[i] + ZC * soft - l0) / step) + 1)); cntK[kS[i]]++; idx.push(i); }
+      const st = new Int32Array(K + 2); for (let k = 0; k <= K; k++) st[k + 1] = st[k] + cntK[k]; const ord = new Int32Array(st[K + 1]), fillp = st.slice();
+      for (const i of idx) ord[fillp[kS[i]]++] = i;
+      const act = idx, lact = new Float64Array(act.length); for (let j = 0; j < act.length; j++) lact[j] = li[act[j]];
       for (let k = 0; k < K; k++) {
-        const t = l0 + k * step; wv.fill(0); wy.fill(0);
-        for (let i = 0; i < n; i++) { const mm = m2[i]; if (mm < 1e-8) continue; const ww = mm / (1 + Math.exp(Math.min(Math.max((li[i] - t) / soft, -40), 40))), c = cell[i]; wv[c] += ww; wy[c] += ww * Yc[i]; }
+        const t = l0 + k * step; for (let p = st[k]; p < st[k + 1]; p++) { const i = ord[p], c = cell[i], mm = m2[i]; cumW[c] += mm; cumY[c] += mm * Yc[i]; }
+        wv.set(cumW); wy.set(cumY);
+        const tlo = t - ZC * soft;
+        for (let j = 0; j < act.length; j++) { const L = lact[j]; if (L < tlo || kS[act[j]] <= k) continue; const i = act[j], mm = m2[i];
+          const ww = mm / (1 + Math.exp(Math.min(Math.max((L - t) / soft, -40), 40))), c = cell[i]; wv[c] += ww; wy[c] += ww * Yc[i]; }
         for (let c = 0; c < n2; c++) { wv[c] /= cnt[c]; wy[c] /= cnt[c]; }
         Ns.push(bx(wy)); Ds.push(bx(wv));
       }
@@ -403,13 +416,13 @@
           num[i] = (1 - uu) * sm(Ns[k]) + uu * sm(Ns[k + 1]); den[i] = (1 - uu) * sm(Ds[k]) + uu * sm(Ds[k + 1]);
         }
       }
-      const clo = box(runExt(runExt(lcs, w, h, 49, true), w, h, 49, false), w, h, 5), gw = cap ? gblur(lw, w, h, 4) : lw;
+      const clo = box(runExt(runExt(lcs, w, h, odd(49 * SC), true), w, h, odd(49 * SC), false), w, h, odd(5 * SC)), gw = cap ? gblur(lw, w, h, 4 * SC) : lw;
       for (let i = 0; i < n; i++) {
         const lfl = Math.log2(Math.max(num[i] / Math.max(den[i], 1e-9), 1e-6)), top = Math.min(lfl, clo[i]);
         g[i] = Math.min(smooth(den[i] / sup0) * Math.max(top - lcs[i], 0), Math.max(gw[i], 0));
       }
     }
-    const gs = gblur(g, w, h, 2);
+    const gs = gblur(g, w, h, 2 * SC);
     for (let i = 0; i < n; i++) { const f = Math.pow(2, gs[i] * (gate ? gate[i] : 1)); y[3 * i] = yc[3 * i] * f; y[3 * i + 1] = yc[3 * i + 1] * f; y[3 * i + 2] = yc[3 * i + 2] * f; }
   }
 
@@ -459,21 +472,21 @@
   // lift: stops >= sref - kappa*(l - lref), capped by the full edit. y: edited base, x: input. Port of r90c_theory.olip.
   function applyOlip(y, x, m, op, img, kappa) {
     if (!op.lLUT) return;
-    const { w, h, n, q } = img, beta = 2, sigma = 32, sc = .10, shh = 6, sup0 = .03, ed = editor(op), o = [0, 0, 0];
+    const { w, h, n, q } = img, beta = 2, sigma = 32 * SC, sc = .10, shh = 6, sup0 = .03, ed = editor(op), o = [0, 0, 0];
     const li = new Float64Array(n), sb = new Float64Array(n), sT = new Float64Array(n), W = new Float64Array(n), wl = new Float64Array(n), ws = new Float64Array(n), wa = new Float64Array(n), wb = new Float64Array(n), A = new Float64Array(n), B = new Float64Array(n);
     for (let i = 0; i < n; i++) { const Y = lumP(x, i); li[i] = Math.log2(Y); sb[i] = Math.log2(lumP(y, i) / Y);
       ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); sT[i] = Math.log2(Math.max(YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], 1e-6) / Y);
       const L = Math.max(q[3 * i], 1e-3); A[i] = q[3 * i + 1] / L; B[i] = q[3 * i + 2] / L;
       const ww = m[i] * m[i]; W[i] = ww; wl[i] = ww * li[i]; ws[i] = ww * sb[i]; wa[i] = ww * A[i]; wb[i] = ww * B[i]; }
     const den = gblur(W, w, h, sigma), gl = gblur(wl, w, h, sigma), gsb = gblur(ws, w, h, sigma), ga = gblur(wa, w, h, sigma), gb = gblur(wb, w, h, sigma);
-    const lis = gblur(li, w, h, 4), sbs = gblur(sb, w, h, 4), sTs = gblur(sT, w, h, 4), g = new Float64Array(n);
+    const lis = gblur(li, w, h, 4 * SC), sbs = gblur(sb, w, h, 4 * SC), sTs = gblur(sT, w, h, 4 * SC), g = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const dn = Math.max(den[i], 1e-6), d = lis[i] - gl[i] / dn, fl = Math.min(gsb[i] / dn - kappa * Math.max(d, 0) - beta * Math.max(-d, 0), sTs[i]);
       const ar = ga[i] / dn, br = gb[i] / dn, dc = Math.log(Math.max(Math.hypot(A[i], B[i]), 1e-4) / Math.max(Math.hypot(ar, br), 1e-4)) / sc;
       const dh = ((((Math.atan2(B[i], A[i]) - Math.atan2(br, ar)) * 180 / Math.PI) + 540) % 360 - 180) / shh;
       g[i] = Math.exp(-.5 * (dc * dc + dh * dh)) * smooth(den[i] / sup0) * Math.max(fl - sbs[i], 0);
     }
-    const gg = gblur(g, w, h, 2);
+    const gg = gblur(g, w, h, 2 * SC);
     for (let i = 0; i < n; i++) { const f = Math.pow(2, gg[i]); y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f; }
   }
   // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
@@ -520,9 +533,9 @@
   let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
   function pairGate(pts, img) {
     const { w, h, n } = img, K = pts.length, g = new Float32Array(n); if (K < 2) return g;
-    const supp = pts.map(p => gblur(Float64Array.from(p.m), w, h, PGS));
+    const supp = pts.map(p => gblur(Float64Array.from(p.m), w, h, PGS * SC));
     for (let i = 0; i < n; i++) { let s1 = 0, s2 = 0; for (let k = 0; k < K; k++) { const v = supp[k][i]; if (v > s1) { s2 = s1; s1 = v; } else if (v > s2) s2 = v; } g[i] = smooth((s2 - PGT) / (3 * PGT)); }
-    const gs = gblur(Float64Array.from(g), w, h, PGS / 2); for (let i = 0; i < n; i++) g[i] = gs[i];
+    const gs = gblur(Float64Array.from(g), w, h, PGS * SC / 2); for (let i = 0; i < n; i++) g[i] = gs[i];
     return g;
   }
   function blendPair(y, ys, g) { for (let i = 0; i < g.length; i++) { const t = g[i]; if (t <= 0) continue; for (let c = 0; c < 3; c++) { const j = 3 * i + c; y[j] += t * (ys[j] - y[j]); } } }
@@ -537,6 +550,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
