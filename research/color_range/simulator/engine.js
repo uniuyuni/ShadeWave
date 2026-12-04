@@ -287,7 +287,7 @@
     return { F, a: A, gate };
   }
 
-  // ---------- R89 edge refinement of the edit (port of research/color_range/r89/candidates.py wgf / wgf_mix)
+  // ---------- R89 edge refinement of the edit (port of research/color_range/history/r89/candidates.py wgf / wgf_mix)
   // 1-D running min/max (van Herk / Gil-Werman) with scipy 'reflect' borders, separable 2-D.
   function runExt(src, w, h, k, isMax) { // van Herk / Gil-Werman running max/min, reflect border; vertical pass row-wise
     const r = k >> 1, out = new Float64Array(w * h), tmp = new Float64Array(w * h), sg = isMax ? 1 : -1;
@@ -388,7 +388,7 @@
 
   // R89d 'isos': inside the range = current edit; the edge gets only the tone-order deficit (edited edge darker than
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
-  // edited luminance and by the strong+keep-inside lift. Port of research/color_range/r89/edge_order.py isos().
+  // edited luminance and by the strong+keep-inside lift. Port of research/color_range/history/r89/edge_order.py isos().
   function applyIsos(y, m, op, img, delta, cap) {
     const x = Float32Array.from(y), yc = Float32Array.from(x); applyPoint(yc, m, op);
     const yn = cap ? Float32Array.from(x) : null; if (cap) applyPointEdge(yn, m, op, img, 'strongn');

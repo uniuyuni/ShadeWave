@@ -3,12 +3,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 sys.path.insert(0, '/home/user/ShadeWave')
-src = Path('/home/user/ShadeWave/research/color_range/r76/wb_consistency.py').read_text()
+src = Path('/home/user/ShadeWave/research/color_range/history/r76/wb_consistency.py').read_text()
 src = src.replace("OUT.mkdir(parents=True, exist_ok=True)", "").replace("D = Path('/Users/uniuyuni/ResearchData/ShadeWave')", "D = Path('/mnt/user-data/uploads/ShadeWave')")
-mod = types.ModuleType('w'); mod.__file__ = '/home/user/ShadeWave/research/color_range/r76/wb_consistency.py'
+mod = types.ModuleType('w'); mod.__file__ = '/home/user/ShadeWave/research/color_range/history/r76/wb_consistency.py'
 exec(compile(src[:src.index('def exp_A')] + src[src.index('# ---------------------------------------------------------------- B: real'):src.index('def exp_B')], 'w', 'exec'), mod.__dict__)
-from research.color_range.r68 import pure as P
-from research.color_range.r70 import range_methods as RM
+from research.color_range.history.r68 import pure as P
+from research.color_range.history.r70 import range_methods as RM
 from research.color_common import oklab as cc
 out = Path(sys.argv[1]); spots = {}
 from scipy.ndimage import uniform_filter as uf

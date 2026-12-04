@@ -6,27 +6,27 @@
 
 | 知りたいこと | 読む場所 |
 |---|---|
-| スポイト色範囲を本体へ統合するときの方針・式・定数 | [../docs/color-range-mask-integration.md](../docs/color-range-mask-integration.md) と [color_range/INTEGRATION_SPEC.md](color_range/INTEGRATION_SPEC.md)(同じ決定をまとめた 2 本。式の最終的な正は `color_range/simulator/engine.js`) |
+| スポイト色範囲を本体へ統合するときの方針・式・定数 | [../docs/color-range-mask-integration.md](../docs/color-range-mask-integration.md)(これ 1 本が正。式の最終的な正は `color_range/simulator/engine.js`) |
 | 決まった仕様を触って確かめる | `color_range/simulator/`(index.html + engine.js、公開版 v23 と同じ) |
 | 3 点色彩編集の UI 合意 | [../docs/color-wheel-three-anchor-design.md](../docs/color-wheel-three-anchor-design.md) |
-| 色範囲研究の計画と決定事項 | [color_range/PLAN.md](color_range/PLAN.md) |
-| 縁の補正(R89〜R91)の経緯と数値 | [color_range/r89/NOTES.md](color_range/r89/NOTES.md) |
+| 研究の経緯(読まなくてよい) | `color_range/history/`(ラウンドごとの記録。下表) |
 
 ## フォルダ
 
 | フォルダ | 中身 |
 |---|---|
-| `color_range/` | **スポイト色範囲の研究(主な作業場所)**。ラウンドごとのフォルダ(下表)、計画 `PLAN.md`、層の定義 `LAYERS.md` |
+| `color_range/` | **スポイト色範囲の研究(完了)**。`simulator/` と、記録の `history/` だけ |
 | `color_range/simulator/` | ブラウザ版シミュレーター(v23、公開版と同じ)。`tools/` は照合・計測スクリプト |
 | `color_common/` | 研究コード共通の色変換(OKLab など) |
 | `color_harmony/` | Color Harmony(Lab v8)の計算を Python に移したもの |
 | `acm-lab/` | ACM Lab(ブラウザ版の色編集ラボ、旧研究) |
 | `chat-archive/` | Chat 時代の研究資料の回収(参照のみ。入口は `chat-archive/README.md`) |
 
-## color_range/ のラウンド
+## color_range/history/ の中身(記録)
 
 | フォルダ | 内容 | 結果の要点 |
 |---|---|---|
+| `PLAN.md`, `LAYERS.md`, `INTEGRATION_SPEC.md` | 研究の計画、層の定義、クラウド側でまとめた統合仕様の旧版(docs の仕様書に一本化済み) | 記録 |
 | `rerun_r67/` | R67 の旧コードを無改変で再実行・照合 | 基準の再現 |
 | `r68/` | 4 層(範囲・混色・配分・出力)への分割、ProPhoto float32 化 | 基盤 |
 | `r69/` | 正解付き合成データ | 評価用データ |
@@ -41,4 +41,4 @@
 
 各ラウンドの詳細はそのフォルダの `README.md` か `NOTES.md`。
 
-ブランチ: クラウド側 `claude/project-thread-pq2tox` と Mac 側 `claude/project-thread-mxey42`。2026-12-04 に mxey42 を pq2tox へマージ済みで、pq2tox に両方そろっている。
+ブランチ: 研究は 2026-12-04 にひと段落し、main に入れた。以後は main だけを使う。
