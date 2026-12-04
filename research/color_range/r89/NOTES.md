@@ -216,3 +216,15 @@ the top edge; ring2_eval saw 44 % of it; notch_clip misses blow-out; stops_eval 
 and corner arm have a different cause (hue drift at equal lightness, R89e/R90) and are untouched by every candidate: open, needs its own round.
 Glass: 74 % of the lseed3 'leak' is the brighter centre of the window frame the eyedropper sits on (already inverted in current): a user call.
 Unverified: other kappa, darkening edits, other strengths, other images, JS cost, user look at 1:1. Reports: runs/r89/council/r90c/*/REPORT*.md.
+
+## R91 Lantern _DSF6470 top right: removing the blue fringe colour (lead alone; council stopped)
+Setting (user): A = blue fringe (880,180) sat down, +1 stop, shade .75; B = cream wall (960,200) +1 stop, shade .25.
+Yardstick r91_eval.py (input fringe mask F, x640–1024 y0–384, hue 230–300, C .02–.2, L .55–1.05). Ops: A sat x0 + 1 stop.
+- Cause: the outer fringe is paler (C .2→.05); the range's log-chroma term leaves it at partial m, so "desaturate by m" keeps blue.
+- desat_low (r91_desat.py, recommended): for a desaturating op only, weight = max(m, m' * smooth((C-.004)/.012)),
+  where m' = the same range computed with each pixel's chroma raised to the seed chroma (direction kept) when C < C_seed.
+  Lightness/hue ops keep m. fringe_C .017→.014, blue share .25→.10; near-range leak on others ~unchanged (p99 .012/.009/.005).
+- desat_near (option): also max with hue membership (hw x1, no chroma/L term) x smooth(gblur(m,6)/.5).
+  Blue .04, dab_cream .026→.020, but desaturates same-hue neighbours (DSF7937 rocks p99 .046, yellow .029).
+  Gating by nearby highlight (max-filter L > .92–.95) cuts the leak only partly and loses the gain (blue .09–.10).
+- Lightness order (Lviol) is unchanged by all: these are chroma-only changes. Page: R91 section of the comparison page.
