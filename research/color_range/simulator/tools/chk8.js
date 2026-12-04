@@ -1,0 +1,14 @@
+const {chromium}=require('playwright'),fs=require('fs');const R=__dirname+'/sim',O=__dirname+'/';
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1500,height:1300}});const e=[];p.on('pageerror',x=>e.push(String(x)));p.on('console',m=>{if(m.type()==='error')e.push(m.text())});
+await p.route('http://sim.test/**',r=>{const f=R+new URL(r.request().url()).pathname;if(!fs.existsSync(f))return r.fulfill({status:404,body:''});const t=f.endsWith('.html')?'text/html':f.endsWith('.js')?'text/javascript':'application/wasm';r.fulfill({body:fs.readFileSync(f),contentType:t})});
+const idle=()=>p.waitForFunction(()=>document.getElementById('busy').style.display==='none',null,{timeout:180000});
+await p.goto('http://sim.test/index.html');await idle();
+await p.click('#prL');await p.waitForTimeout(600);await idle();
+await p.screenshot({path:O+'v23_ui.png'});
+await p.click('#z4');await p.waitForTimeout(300);
+const before=await p.evaluate(()=>[...document.querySelectorAll('.anc .st')].map(x=>x.textContent).join('/')+'|'+document.getElementById('view').scrollLeft);
+const v=await p.locator('#view').boundingBox();await p.mouse.move(v.x+300,v.y+200);await p.mouse.down();await p.mouse.move(v.x+150,v.y+120,{steps:6});await p.mouse.up();await p.waitForTimeout(300);
+const after=await p.evaluate(()=>[...document.querySelectorAll('.anc .st')].map(x=>x.textContent).join('/')+'|'+document.getElementById('view').scrollLeft);
+console.log(before,'->',after);
+await p.click('#mColor');await p.waitForTimeout(500);await p.screenshot({path:O+'v23_color.png'});
+console.log('errs',e);await b.close()})();
