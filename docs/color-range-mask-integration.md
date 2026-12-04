@@ -1,7 +1,7 @@
 # スポイト色範囲マスク — 統合方針と計算仕様（2026-12-04）
 
 研究段階の決定を、本体へ統合するときの基準としてまとめる。本体ソースは未変更。呼び出し方法(UI の入口)は統合時に別途決める。
-計算の正本はシミュレーター v18 の `engine.js`(artifact 1ab68a9b…、版 1796346098-4b80)と Python 研究コード `research/color_range/r89/`。本書の式・定数はそこから写した。食い違った場合は、本書の修正を先に行う。
+計算の正本はシミュレーター v18 の `engine.js`(artifact 1ab68a9b…、版 1796346098-4b80)と Python 研究コード `research/color_range/rounds/r89/`。本書の式・定数はそこから写した。食い違った場合は、本書の修正を先に行う。
 
 ## 1. 決定事項(ユーザー 2026-12-04)
 
@@ -160,7 +160,7 @@
 - 黄葉 _DSF9281 のフックの帯: 残り 1.00 → .36(olip+isos。調整版は R90c 以降の採用値)。
 - 灯籠 _DSF6470: 2 範囲の境目の帯は「境目」で消える。にじみの色そのものは §3.4 で 25% → 10%。
 - 既知の副作用: isos 系は IMGP1322 の空の隙間が明るくなる(範囲外 0–12px の平均/p99 .152/.504 段)。
-- 詳細は research/color_range/r89/NOTES.md(R89〜R91)と比較ページ(artifact Ei58d5KgtUZP5NfFTDk7Wg)。
+- 詳細は research/color_range/rounds/r89/NOTES.md(R89〜R91)と比較ページ(artifact Ei58d5KgtUZP5NfFTDk7Wg)。
 
 ## 6. 解像度と半径
 

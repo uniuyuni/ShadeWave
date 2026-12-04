@@ -29,7 +29,7 @@
 
 ## R67 のコードを層に分けると
 
-`research/chat-archive/color-structure/recovered-2026-11-30/ShadeWave_ColorCouncil_R67/run67.py`(依存は `run63.py` と `deps/`)。
+`research/archive/chat-archive/color-structure/recovered-2026-11-30/ShadeWave_ColorCouncil_R67/run67.py`(依存は `run63.py` と `deps/`)。
 
 | R67 の要素 | 層 | 内容 |
 |---|---|---|
@@ -63,7 +63,7 @@ R57〜R67 は「強い明度プラス(係数3)」という白に届く操作だ�
 
 ## R67 再実行で分かったこと(2026-12-02)
 
-詳細は [rerun_r67/README.md](rerun_r67/README.md)。RAW 8枚で R67 を無改変で再実行し、報告値と相対 0.011% 以内で一致した。
+詳細は [rerun_r67/README.md](rounds/rerun_r67/README.md)。RAW 8枚で R67 を無改変で再実行し、報告値と相対 0.011% 以内で一致した。
 
 この8枚のうち7枚では、AM・AP・AS・AT の4候補の出力がほぼ同じだった(表示差の平均が小数第4位まで一致し、白画素数も同じ)。4候補の違いは「編集後に白に近づく所で選択の裾と混色の探索をどう緩めるか」だけなので、白に届かない画像では差が出ない。差が出たのは白に近い領域を持つ IMGP1620 だけで、白画素数は AM 88641、AP 88662、AS 88661、AT 88659。
 

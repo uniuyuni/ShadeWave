@@ -1,7 +1,7 @@
 # ShadeWave 色彩編集統合仕様 — Color Harmony / ACM P0
 
 2026-11-28。実装着手可能な仕様。製品本体への実装完了・画質優越の証明ではない。
-関連: [Color Harmony詳細設計](color-harmony-design.md)、[ACM Lab](../research/acm-lab/README.md)、[検証用エンジン](../research/acm-lab/public/engine.js)。本書のP0採用条件を優先し、詳細設計の研究仮説は後続とする。
+関連: [Color Harmony詳細設計](color-harmony-design.md)、[ACM Lab](../research/archive/acm-lab/README.md)、[検証用エンジン](../research/archive/acm-lab/public/engine.js)。本書のP0採用条件を優先し、詳細設計の研究仮説は後続とする。
 
 ## 1. 採用・非採用
 - Color Harmony: 既存設計に従い、補正候補と色彩構造の操作を実装対象とする。自動色かぶり推定は候補提示であり物理WBではない。画像適応Look・弾性最適化・知覚適応は段階的に検証。

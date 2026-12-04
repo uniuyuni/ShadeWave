@@ -1,3 +1,0 @@
-# ShadeWave IGC research 2026-11-29
-Experimental bounded display-referred C+ solver. Not RAW pipeline code.
-Requires Python, NumPy, SciPy. Run `python benchmark_extended.py` for 8 hues, 3 spaces, 5 modes; it writes metrics.json. `python benchmark_broad.py` reconstructs the first 72-hue, 3-mode protocol and writes metrics_broad.json. run.log is the original broad summary; original broad full JSON was overwritten. run2.log and metrics.json are the final extended results with explicit upper chroma constraint. The broad reconstruction is syntax-checked but not separately re-executed. No photos/ICC files/tokens. See https://github.com/uniuyuni/ShadeWave/blob/main/research/acm-lab/experiments/intent-gamut-control-report.md for methods, results and limitations.
