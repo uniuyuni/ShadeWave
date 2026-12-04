@@ -1,0 +1,493 @@
+<meta charset="utf-8">
+<title>スポイト補正シミュレーター</title>
+<style>
+:root{--bg:#f6f6f4;--panel:#ffffff;--ink:#1d1d1b;--mute:#6b6b66;--line:#deded8;--acc:#2f6fdb;--acc-ink:#fff;--chip:#efefeb;--grid:#e6e6e1;--hist:#d9d9d2;--curve:#1d1d1b;--p1:#e4572e;--p2:#2a9d8f;--p3:#7b4fd6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121212;--panel:#1c1c1c;--ink:#ececea;--mute:#9b9b96;--line:#333331;--acc:#6b9cff;--acc-ink:#0b0b0b;--chip:#262625;--grid:#2b2b2a;--hist:#3a3a38;--curve:#ececea;--p1:#ff7a52;--p2:#4cc9b8;--p3:#a98bff}}
+:root[data-theme="dark"]{--bg:#121212;--panel:#1c1c1c;--ink:#ececea;--mute:#9b9b96;--line:#333331;--acc:#6b9cff;--acc-ink:#0b0b0b;--chip:#262625;--grid:#2b2b2a;--hist:#3a3a38;--curve:#ececea;--p1:#ff7a52;--p2:#4cc9b8;--p3:#a98bff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0 0 4px}
+.lead{color:var(--mute);margin:0 0 14px;max-width:940px}
+.photos{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+button{font:inherit;color:var(--ink);background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer}
+button.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+@media (max-width:960px){.main{grid-template-columns:minmax(0,1fr)}}
+.main>*{min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.bar .sp{flex:1}
+.view{position:relative;overflow:auto;border-radius:8px;background:#000;max-height:80vh}
+.view .inner{position:relative;width:100%}
+#cv{display:block;width:100%;height:auto;cursor:crosshair}
+svg.mk{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.busy{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;padding:3px 10px;border-radius:999px;display:none}
+.hint{color:var(--mute);font-size:12px;margin-top:6px}
+.side{display:flex;flex-direction:column;gap:10px}
+.anchors{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.anc{border:1px solid var(--line);border-radius:10px;padding:6px 8px;cursor:pointer;background:var(--chip)}
+.anc.active{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.anc .nm{display:flex;align-items:center;gap:6px;font-weight:700}
+.anc .st{font-size:11px;color:var(--mute);line-height:1.4;min-height:30px}
+.anc .bt{display:flex;gap:4px;margin-top:4px}
+.small{font-size:12px;padding:1px 8px}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+.ttl{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-weight:700;font-size:14px}
+.ttl .sp{flex:1}
+.ttl .val{font-weight:400;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+canvas.pad{display:block;width:100%;height:auto;touch-action:none;border-radius:8px}
+.row{display:grid;grid-template-columns:44px 1fr 40px;gap:8px;align-items:center}
+.row output{font-variant-numeric:tabular-nums;text-align:right;font-size:12px;color:var(--mute)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.note{font-size:12.5px;color:var(--mute)}
+.note b{color:var(--ink)}
+.note ul{margin:4px 0 0;padding-left:18px}
+a{color:var(--acc)}
+</style>
+
+<div class="wrap">
+  <h1>スポイト補正シミュレーター</h1>
+  <p class="lead">決まった仕様の試用版です。写真をクリックすると、選んでいる点(A/B/C)のスポイトがそこに置かれます。「マスク」は点の範囲の中を露出・彩度・色相で一律に変えます。「色の調整」は彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。今までの比較用の切替は、右下の「研究用の切替」に畳んであります。</p>
+
+  <div class="photos" id="photos"></div>
+
+  <div class="main">
+    <div class="card">
+      <div class="bar">
+        <button id="vAfter" class="on">補正後</button>
+        <button id="vBefore">補正前</button>
+        <button id="vRange">範囲</button>
+        <span class="sp"></span>
+        <span class="small" style="opacity:.8">縁の補正</span><button id="eMain" class="small on">オン</button>
+        <button id="eNone" class="small on">なし</button>
+        <button id="eStrong" class="small">強い版</button>
+        <button id="eStrongN" class="small">強い版+内側保持</button>
+        <button id="eGain" class="small">倍率版</button>
+        <button id="eIsos" class="small">新案 isos</button>
+        <button id="eIsos1" class="small">isos 調整版</button>
+        <button id="eOs" class="small">os085</button>
+        <button id="eRamp" class="small">ramp+isos</button>
+        <button id="eOlip" class="small">olip+isos</button>
+        <button id="eOlip1" class="small">olip+isos 調整版</button>
+        <button id="eOlipP" class="small">olip+isos 調整版+境目</button>
+        <span class="sp"></span>
+        <button id="zFit" class="on small">全体</button>
+        <button id="z2" class="small">2 倍</button><button id="z4" class="small">4 倍</button>
+        <button id="hold" class="small">押して補正前</button>
+      </div>
+      <div class="view" id="view">
+        <div class="inner" id="inner">
+          <canvas id="cv"></canvas>
+          <svg class="mk" id="mk"></svg>
+        </div>
+        <div class="busy" id="busy">計算中…</div>
+      </div>
+      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い)。スペースを押している間は補正前。</div>
+    </div>
+
+    <div class="side">
+      <div class="card">
+        <div class="ttl">編集</div>
+        <div class="bar" style="margin:0"><button class="small on" id="mMask">マスク</button><button class="small" id="mColor">色の調整</button><button class="small" id="mCurve">点ごとのカーブ(旧)</button></div>
+        <div class="hint" id="methodHint"></div>
+      </div>
+      <div class="anchors" id="anchors"></div>
+
+      <div class="card">
+        <div class="ttl">色相<span class="sp"></span><span class="val" id="hueVal"></span><button class="small" id="hueReset">戻す</button></div>
+        <canvas class="pad" id="wheel" width="560" height="560"></canvas>
+        <div class="hint">点をドラッグすると、その点の範囲の色相が回ります。白い丸は元の色相、点線の丸は補色側です。</div>
+      </div>
+
+      <div class="card" id="curveCard">
+        <div class="ttl"><button id="cSat" class="small on">彩度</button><button id="cLight" class="small">明度</button><span class="sp"></span><button class="small" id="curveReset">戻す</button></div>
+        <canvas class="pad" id="curve" width="560" height="560"></canvas>
+        <div class="hint" id="curveHint"></div>
+        <div class="bar" style="margin:6px 0 0"><span class="small" style="opacity:.8">彩度の横軸</span><button class="small on" id="axRel">色相ごとの最大に対する割合(今)</button><button class="small" id="axCl">彩度÷明度</button><button class="small" id="axAbs">彩度そのまま</button></div>
+        <div class="bar" id="lsBar" style="margin:6px 0 0"><span class="small" style="opacity:.8">彩度を下げる時の範囲</span><button class="small" id="lsOld">今まで</button><button class="small on" id="lsNew">薄い側も含める(R91)</button></div>
+      </div>
+
+      <div class="card" id="colorCard" style="display:none">
+        <div class="ttl">色相の窓</div>
+        <div class="bar" id="scBar" style="margin:0"><span class="small" style="opacity:.8">効く場所</span><button class="small on" id="scW">色相の窓で全体(採用案)</button><button class="small" id="scR">各点のスポイト範囲(比較用)</button></div>
+        <div class="row" id="winRow"><label for="win">窓の幅</label><input type="range" id="win" min="10" max="90" step="5" value="40"><output id="winOut">±40°</output></div>
+        <div class="bar" id="narRow" style="margin:6px 0 0"><span class="small" style="opacity:.8">マスクで絞る</span><button class="small on" id="nr-1">なし</button><button class="small" id="nr0">A の範囲</button><button class="small" id="nr1">B の範囲</button><button class="small" id="nr2">C の範囲</button></div>
+        <div class="hint">色相の窓: 各点の色相を中心に、幅の中だけなめらかに効きます(端に向かって弱まる)。動かした色相が大きい時は、色の並びが入れ替わらないよう窓を自動で広げます。灰色に近い色(彩度 .005〜.03)は弱めます。2 点の間の分離・統合も同じく全体にかかります。マスクで絞る = その点のスポイト範囲の中だけにする。この方式では縁の補正は使いません。</div>
+      </div>
+
+      <div class="card" id="basicCard" style="display:none">
+        <div class="ttl">基本補正<span class="sp"></span><span class="val">選んでいる点のマスク</span><button class="small" id="basicReset">戻す</button></div>
+        <div class="row"><label for="bEx">露出</label><input type="range" id="bEx" min="-300" max="300" step="5" value="0"><output id="bExOut">0 段</output></div>
+        <div class="row"><label for="bSat">彩度</label><input type="range" id="bSat" min="0" max="200" step="5" value="100"><output id="bSatOut">×1.00</output></div>
+        <div class="hint">マスクの中を、画像全体と同じ補正で一律に変えます。露出 = リニアの倍率(+1 段で 2 倍)、彩度 = OKLab の彩度の倍率、色相 = 上のホイール。マスク(範囲)の白い所はそのまま、灰色の所は補正前と補正後を混ぜます(仕上がり = 補正前 ×(1−マスク)+ 補正後 × マスク)。</div>
+        <div id="lsSlot"></div>
+      </div>
+
+      <div class="card">
+        <div class="ttl">影側<span class="sp"></span><span class="val">選んでいる点</span></div>
+        <div class="row"><label for="shade">広げる</label><input type="range" id="shade" min="0" max="150" step="5" value="0"><output id="shadeOut">0</output></div>
+        <div class="hint">0 は今の範囲。上げると基準の色から「暗く・少し彩度が低く・色相の許容が広い」色までつないで範囲に入れます(2 点目スポイトの代わり)。</div>
+      </div>
+
+      <div class="card">
+        <div class="ttl">判定時と同じ補正<span class="sp"></span><span class="val">選んでいる点</span></div>
+        <div class="bar" style="margin:0"><button class="small" id="prH">色相 +30°</button><button class="small" id="prS">彩度 +1</button><button class="small" id="prL">明度 +1.6 段</button></div>
+        <div class="hint">これまでの見比べページ(R73〜R88)で使った補正を 1 つずつかけます。もう一度押すと外れます。彩度 +1 = 彩度 ×1.73、明度 +1.6 段 = 露出型(肩つき)をカーブで再現。</div>
+      </div>
+
+      <div class="card">
+        <div class="ttl">2 点の間<span class="sp"></span><span class="val">統一 ← 0 → 分離</span></div>
+        <div id="pairs"></div>
+        <div class="hint">2 点の色相の間隔を広げる(分離)か、縮める(統一)かします。−1 で 2 点の色相が中間の 1 色にそろいます。効くのは 2 点それぞれの範囲を合わせた所だけで、間隔の外側の色はなめらかに元へ戻ります。両方の点がオンで、色のある点のときに使えます。</div>
+      </div>
+
+      <div class="card note" id="note"></div>
+    </div>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script>
+(function(){
+"use strict";
+const E = window.SWEngine;
+const PHOTOS = [
+  {key:"IMGP2139",label:"絵馬 IMGP2139",w:1024,h:683,px:[609,492]},
+  {key:"IMGP1322",label:"穂 IMGP1322",w:1024,h:683,px:[544,392]},
+  {key:"IMG2338",label:"木の実 _IMG2338",w:1024,h:684,px:[505,310]},
+  {key:"glass",label:"ガラス _DSF9353",w:1024,h:684,px:[706,287]},
+  {key:"yellow",label:"黄葉 _DSF9281",w:1024,h:684,px:[788,400]},
+  {key:"red",label:"赤 IMGP1299",w:1024,h:683,px:[522,307]},
+  {key:"IMGP1620",label:"IMGP1620",w:1024,h:683,px:[700,385]},
+  {key:"IMGP2166",label:"IMGP2166",w:1024,h:683,px:[562,321]},
+  {key:"IMGP1241",label:"IMGP1241",w:1024,h:683,px:[560,144]},
+  {key:"IMGP1239",label:"IMGP1239",w:1024,h:683,px:[352,531]},
+  {key:"IMGP1508",label:"IMGP1508",w:1024,h:683,px:[352,288]},
+  {key:"DSF9235",label:"逆光の黄葉 _DSF9235",w:1024,h:684,px:[399,165]},
+  {key:"DSF6470",label:"灯籠 _DSF6470",w:1024,h:684,px:[293,266]},
+  {key:"DSF9186",label:"太陽と空 _DSF9186",w:684,h:1024,px:[483,192]},
+  {key:"DSF6439",label:"錆びたトタン _DSF6439",w:1024,h:684,px:[461,300]},
+  {key:"DSF7937",label:"人形 _DSF7937",w:1024,h:684,px:[434,416]},
+  {key:"DSF4359",label:"メイド服 _DSF4359",w:684,h:1024,px:[375,543]},
+  {key:"DSF8374",label:"山と空 _DSF8374",w:684,h:1024,px:[287,219]},
+  {key:"DSF6429",label:"木の根 _DSF6429",w:1024,h:684,px:[611,437]}
+];
+const NAMES=["A","B","C"], COLORS=["--p1","--p2","--p3"];
+const ID=()=>[[0,0],[1,1]];
+const newPoint=(px,on)=>({on,px:px?px.slice():null,h0:null,neutral:false,dh:0,ex:0,sk:1,sat:ID(),light:ID(),shade:0,mask:null,maskKey:"",histL:null,histC:null,lut:{}});
+const state={photo:null,view:"after",active:0,per:{},pair:{},imgs:{},curveKind:"sat",edge:"olipisos1pair",lowSat:true,method:"mask",scope:"win",win:40,narrow:-1,axis:"rel"};
+const PAIRS=[[0,1],[1,2],[0,2]];
+const $=id=>document.getElementById(id);
+const cv=$("cv"),ctx=cv.getContext("2d"),mk=$("mk"),busy=$("busy");
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim()||"#888";
+const cur=()=>state.per[state.photo.key];
+const act=()=>cur()[state.active];
+const wrap180=d=>((d%360)+540)%360-180;
+
+// ---------- photos
+PHOTOS.forEach(p=>{const b=document.createElement("button");b.textContent=p.label;b.dataset.key=p.key;b.onclick=()=>selectPhoto(p.key);$("photos").appendChild(b)});
+
+// ---------- anchor cards
+const ancEls=[];
+NAMES.forEach((nm,i)=>{
+  const d=document.createElement("div");d.className="anc";
+  const t=document.createElement("div");t.className="nm";const dot=document.createElement("span");dot.className="dot";dot.style.background=`var(${COLORS[i]})`;t.append(dot,document.createTextNode(nm));
+  const st=document.createElement("div");st.className="st";
+  const bt=document.createElement("div");bt.className="bt";
+  const tog=document.createElement("button");tog.className="small";const rst=document.createElement("button");rst.className="small";rst.textContent="戻す";
+  bt.append(tog,rst);d.append(t,st,bt);$("anchors").appendChild(d);
+  d.addEventListener("click",e=>{if(e.target.tagName!=="BUTTON")setActive(i)});
+  tog.onclick=()=>{const p=cur()[i];setActive(i);if(!p.px){flash("写真をクリックして "+nm+" のスポイトを置いてください");return}p.on=!p.on;refresh();recompute()};
+  rst.onclick=()=>{const p=cur()[i];p.dh=0;p.ex=0;p.sk=1;p.sat=ID();p.light=ID();p.lut={};const sh=p.shade;p.shade=0;setActive(i);refresh();if(sh)recompute();else paint()};
+  ancEls.push({d,st,tog});
+});
+const pairEls=PAIRS.map(([i,j],k)=>{const r=document.createElement("div");r.className="row";const l=document.createElement("label");l.textContent=NAMES[i]+" – "+NAMES[j];
+  const inp=document.createElement("input");inp.type="range";inp.min=-100;inp.max=100;inp.step=5;inp.value=0;inp.setAttribute("aria-label",NAMES[i]+" と "+NAMES[j]+" の分離・統一");
+  const out=document.createElement("output");out.textContent="0";const z=document.createElement("button");z.className="small";z.textContent="0";
+  r.append(l,inp,out,z);$("pairs").appendChild(r);
+  const set=v=>{if(!state.photo)return;state.pair[state.photo.key][k]=v;refresh();if(state.view!=="after")setView("after");else paint()};
+  inp.addEventListener("input",()=>set(+inp.value/100));z.onclick=()=>set(0);return{inp,out}});
+const liveHue=p=>p.on&&p.px&&p.mask&&p.h0!==null&&!p.neutral;
+// active pair edits: union of the two ranges, hue shift table from the two original hues
+function pairOps(){const P=state.photo;if(!P)return[];const pts=cur(),pr=state.pair[P.key],st=state.imgs[P.key];
+  return PAIRS.map(([i,j],k)=>{const a=pts[i],b=pts[j],s=pr[k];if(!s||!liveHue(a)||!liveHue(b))return null;
+    const key=a.maskKey+"/"+b.maskKey;let c=st.pairMask||(st.pairMask={});
+    if(!c[k]||c[k].key!==key){const m=new Float32Array(a.mask.length);for(let t=0;t<m.length;t++)m[t]=Math.max(a.mask[t],b.mask[t]);c[k]={key,m}}
+    return{m:c[k].m,op:{dh:0,hLUT:E.pairLUT(a.h0,b.h0,s),cLUT:null,lLUT:null},px:a.px,shade:a.shade,key:[key,a.h0,b.h0,s]}}).filter(Boolean)}
+function pairShift(h0,ops){let d=0;(ops||pairOps()).forEach(o=>{const f=(((h0+d)%360)+360)%360*10,i=Math.min(Math.floor(f),3599);d+=o.op.hLUT[i]+(f-i)*(o.op.hLUT[i+1]-o.op.hLUT[i])});return d}
+function setActive(i){state.active=i;refresh();if(state.view==="range")paint()}
+function fmtEx(e){return (e>0?"+":"")+(+e.toFixed(2))+" 段"}
+function fmtDh(d){return (d>0?"+":"")+Math.round(d)+"°"}
+function curveChanged(c){return !(c.length===2&&c[0][0]===0&&c[0][1]===0&&c[1][0]===1&&c[1][1]===1)}
+function refresh(){
+  const pts=cur();
+  ancEls.forEach((el,i)=>{const p=pts[i];el.d.classList.toggle("active",i===state.active);
+    el.tog.textContent=p.on?"オン":"オフ";el.tog.classList.toggle("on",p.on);
+    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2))}else if(state.method==="color"){if(curveChanged(p.sat))parts.push("彩度カーブ")}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(parts.length===0)parts.push("補正なし")}
+    el.st.textContent=parts.join("・");el.d.style.opacity=p.px&&!p.on?.6:1});
+  const p=act();$("hueVal").textContent=p.px?(p.neutral?"無彩色の点 ":"")+fmtDh(p.dh):"";
+  if(state.photo){const pr=state.pair[state.photo.key];PAIRS.forEach(([i,j],k)=>{const ok=liveHue(pts[i])&&liveHue(pts[j]);pairEls[k].inp.disabled=!ok;pairEls[k].inp.value=Math.round(pr[k]*100);pairEls[k].out.textContent=pr[k]?(pr[k]>0?"+":"")+pr[k]:"0";pairEls[k].inp.parentNode.style.opacity=ok?1:.45})}
+  $("bEx").value=Math.round(p.ex*100);$("bExOut").textContent=fmtEx(p.ex);$("bSat").value=Math.round(p.sk*100);$("bSatOut").textContent="×"+p.sk.toFixed(2);
+  $("shade").value=Math.round(p.shade*100);$("shadeOut").textContent=p.shade?String(p.shade):"0";
+  $("curveHint").textContent=state.curveKind==="sat"
+    ?"横軸 = 元の彩度("+({rel:"その色相でいちばん鮮やかな色を 1 とした割合。明るさで割ってあるので、露出を変えても位置は動きません",cl:"彩度÷明度。どの色相も同じ目盛り(0.6 で右端)。黄色のように最大が低い色相は左に寄ります",abs:"OKLab の彩度そのもの(0.3 で右端)。露出を変えると位置が動きます"}[state.axis])+")、縦軸 = 補正後の彩度。灰色は選んでいる点の範囲にある彩度の分布。左下(彩度 0)は固定で、無彩色に色を付けません。クリックで点を追加、右クリック(またはダブルクリック)で削除。"
+    :"横軸 = 元の明度(OKLab L)、縦軸 = 補正後の明度。リニアの倍率でかけるので露出型と同じ性質です(全体を 1.26 倍に持ち上げると露出 +1 段)。クリックで点を追加、右クリック(またはダブルクリック)で削除。";
+  drawMarkers();drawWheel();drawCurve();
+}
+function flash(t){const h=$("hint");const old=h.dataset.base||h.textContent;h.dataset.base=old;h.textContent=t;setTimeout(()=>h.textContent=old,2500)}
+
+// ---------- notes
+$("note").innerHTML='<b>この画面で使っている決定事項</b><ul>'+
+ '<li>UI: 3 点色彩編集の合意(色相ホイールの点 A/B/C、彩度/明度は切替カーブ 1 面)。2 点の間の分離・統一は色相だけの試作(設計資料の「局所 2 点」案: 間隔を 2 の s 乗倍、外向きの動きは抑え、外側は元のまま。範囲は 2 点の範囲の和)。区間のパレットは未実装</li>'+
+ '<li>範囲: 基準点まわり 7×7 の色から、彩度は比、色相は差、明るさは弱め(重み .25)で測る</li>'+
+ '<li>範囲の均し: 色付きガイドのガイデッドフィルタ(半径 8、長辺 1024)</li>'+
+ '<li>影側: 2 点目スポイトの代わりのスライダー(0〜1.5、初期 0)</li>'+
+ '<li>明度: カーブをリニアの倍率でかける露出型。彩度: OKLab C のカーブ。横軸は (C÷L) ÷(その色相で Rec.2020 が出せる最大の C÷L)。ProPhoto の最大は実在しないシアンまで含むので使わない。右端より鮮やかな色はカーブ右端の倍率のまま(試作、資料では未決)</li>'+
+ '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
+ '<li>色の調整(全体)(試作、12/4): 彩度カーブ・3 点色相・2 点の分離統合を、各点の色相を中心にした窓(上げ下げが cos の形、幅は ±10〜90°、動かす量の 1.6 倍より狭くはしない)と、彩度 .005〜.03 で弱める門で画像全体にかける。窓が重なる所は各点の重みを合計 1 以下にそろえて混ぜる。マスクで絞ると、その点のスポイト範囲を掛ける。彩度の横軸は 3 案を切替(色相ごとの Rec.2020 最大に対する割合 / 彩度÷明度を 0.6 で割ったもの / OKLab の彩度を 0.3 で割ったもの)</li>'+
+ '<li>補正の方式(試作、12/4): マスク+基本補正=スポイトの範囲をマスクとして独立させ、中を露出(リニア倍率)・彩度(OKLab C の倍率)・色相の一律補正で変える。仕上がり = 補正前×(1−マスク)+補正後×マスクで、今の方式と同じ混ぜ方。違いは補正量が元の色によらず一定なこと(カーブ方式は、カーブの形しだいでマスクの薄い所の色がさらに弱く補正される)。縁の補正と R91 の切替はどちらの方式でも効く</li>'+
+ '<li>点同士は A → B → C の順に重ねがけ。範囲はどれも元画像で測る</li>'+
+ '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。強い版+内側保持=範囲の内側は今の補正より弱めない版(R89b wgf32n、内側の段数の目減りとムラを防ぐ)。倍率版=明度は足す量ではなく露出の倍率(段数)で同じ当て直しをし、内側は弱めない(にじみが強い版の 1/2〜1/3)。色相・彩度は強い版+内側保持と同じ。新案 isos(R89d)=範囲の内側は今のまま、補正後に縁が内側より暗くなる「明暗の逆転」の分だけを、なめらかな段数で縁に上乗せ(計算は 1 点 2〜3 秒。なめらかな部分を 1/2 の解像度で計算して速くした)。os085(R90c)=スポイトより明るい側では範囲の明るさ条件を外し、明るい画素ほど持ち上げを減らして内側に追い越されないようにする(縁の処理なし)。ramp+isos(R90c)=isos のあと、同じ色(色相と彩度÷明度)で自分より暗い場合の仕上がりを下回らないよう、明るい画素を持ち上げる。olip+isos(R90c 推奨)=isos のあと、近くの範囲内と同じ色みで、それより明るい画素にだけ「追い越されない最低限」の持ち上げを足す。olip+isos 調整版=縁の部分を isos 調整版にしたもの。彩度を下げる時の範囲(R91): 薄い側も含める=彩度カーブが彩度を下げる形のとき、その分だけはスポイトより彩度の低い同じ色も外さない(彩度を下げても色は増えないため。灰色に近い彩度 0.01 未満は対象外)。明度と色相は今までの範囲のまま。灯籠の青いにじみの残りが 25%→10%。olip+isos 調整版+境目=2 点以上の範囲が接する所(灯籠の青い縁とクリームの壁など)だけ「強い版+内側保持」に寄せたもの。境目ではどちらの範囲も半分しか効かず、足しても補正が足りずに帯になるため。強い版は色の近い画素へ補正を運び直すので帯が消える。境目から離れた所は olip+isos 調整版のまま(計算は 2 倍ほどかかる)。isos 調整版=逆転とみなす差を 0.4 段→0.1 段にし、強い版による上限を外したもの(範囲に半分しか入らない葉の輪っかを消す、他の写真のにじみは増える)。安全版(改善が半分)は全写真で強い版が良いとの判定で外した。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
+ '<p style="margin:8px 0 0">詳しい経緯は <a href="https://claude.ai/artifact/FBpQdDWfXs1e3fXiLpwqia" target="_blank" rel="noopener">研究まとめ</a> にあります。キー 1〜3 で A〜C を選べます。</p>';
+
+// ---------- view buttons
+function setView(v){state.view=v;["vAfter","vBefore","vRange"].forEach(id=>$(id).classList.toggle("on",{vAfter:"after",vBefore:"before",vRange:"range"}[id]===v));paint()}
+$("vAfter").onclick=()=>setView("after");$("vBefore").onclick=()=>setView("before");$("vRange").onclick=()=>setView("range");
+let held=false;const hold=$("hold");const hOn=e=>{e.preventDefault();held=true;paint()},hOff=()=>{if(held){held=false;paint()}};
+hold.addEventListener("pointerdown",hOn);hold.addEventListener("pointerup",hOff);hold.addEventListener("pointerleave",hOff);
+// zoom keeps the view centre; drag pans (a drag does not place the eyedropper, a plain click does)
+let zoom=1;function setZoom(z){const v=$("view"),fx=(v.scrollLeft+v.clientWidth/2)/v.scrollWidth,fy=(v.scrollTop+v.clientHeight/2)/v.scrollHeight;
+  zoom=z;$("inner").style.width=(z*100)+"%";[["zFit",1],["z2",2],["z4",4]].forEach(([id,k])=>$(id).classList.toggle("on",z===k));
+  v.scrollLeft=fx*v.scrollWidth-v.clientWidth/2;v.scrollTop=fy*v.scrollHeight-v.clientHeight/2;v.style.cursor=z>1?"grab":""}
+$("zFit").onclick=()=>setZoom(1);$("z2").onclick=()=>setZoom(2);$("z4").onclick=()=>setZoom(4);
+{const v=$("view");let d=null,dragged=false;
+  v.addEventListener("pointerdown",e=>{if(e.button!==0||zoom===1)return;d={x:e.clientX,y:e.clientY,sl:v.scrollLeft,st:v.scrollTop,id:e.pointerId};dragged=false});
+  v.addEventListener("pointermove",e=>{if(!d)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(!dragged&&Math.hypot(dx,dy)>4){dragged=true;v.setPointerCapture(d.id);v.style.cursor="grabbing"}
+    if(dragged){v.scrollLeft=d.sl-dx;v.scrollTop=d.st-dy}});
+  const end=()=>{if(d){d=null;v.style.cursor=zoom>1?"grab":""}};v.addEventListener("pointerup",end);v.addEventListener("pointercancel",end);
+  cv.addEventListener("click",e=>{if(dragged){dragged=false;e.stopImmediatePropagation()}},true)}
+document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key===" "&&!held)hOn(e);else if(e.key>="1"&&e.key<="3")setActive(+e.key-1)});
+document.addEventListener("keyup",e=>{if(e.key===" ")hOff()});
+
+// ---------- eyedropper on the photo
+cv.addEventListener("click",e=>{
+  const P=state.photo;if(!P||!state.imgs[P.key]?.img)return;const r=cv.getBoundingClientRect();
+  const x=Math.max(3,Math.min(P.w-4,Math.floor((e.clientX-r.left)*P.w/r.width))),y=Math.max(3,Math.min(P.h-4,Math.floor((e.clientY-r.top)*P.h/r.height)));
+  const p=act();p.px=[x,y];p.on=true;p.h0=null;refresh();recompute();
+});
+function drawMarkers(){
+  const P=state.photo;if(!P)return;mk.setAttribute("viewBox",`0 0 ${P.w} ${P.h}`);while(mk.firstChild)mk.removeChild(mk.firstChild);
+  const NS="http://www.w3.org/2000/svg";
+  cur().forEach((p,i)=>{if(!p.px)return;const g=document.createElementNS(NS,"g");g.setAttribute("opacity",p.on?1:.45);
+    const col=css(COLORS[i]),[x,y]=p.px,R=i===state.active?14:11;
+    const el=(tag,at)=>{const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);g.appendChild(e);return e};
+    el("circle",{cx:x,cy:y,r:R,fill:"none",stroke:"#000","stroke-width":5});el("circle",{cx:x,cy:y,r:R,fill:"none",stroke:col,"stroke-width":2.5});
+    [[x-R-6,y,x-4,y],[x+4,y,x+R+6,y],[x,y-R-6,x,y-4],[x,y+4,x,y+R+6]].forEach(([a,b,c,d])=>{el("line",{x1:a,y1:b,x2:c,y2:d,stroke:"#000","stroke-width":4});el("line",{x1:a,y1:b,x2:c,y2:d,stroke:"#fff","stroke-width":1.8})});
+    const t=el("text",{x:x+R+4,y:y-R-2,fill:col,stroke:"#000","stroke-width":3,"paint-order":"stroke","font-size":18,"font-weight":700});t.textContent=NAMES[i];mk.appendChild(g)});
+}
+
+// ---------- hue wheel (OKLab hue; 0deg = +a to the right, counter-clockwise; same hue from centre to rim)
+const wc=$("wheel"),wx=wc.getContext("2d"),WS=wc.width,WCX=WS/2,WR=WS/2-18,PR=WR*.82;
+const ringImg=(()=>{const c=document.createElement("canvas");c.width=c.height=WS;const x=c.getContext("2d");
+  for(let d=0;d<360;d++){const rgb=E.srgbOfLab(.72,.12*Math.cos(d*Math.PI/180),.12*Math.sin(d*Math.PI/180));
+    x.fillStyle=`rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;x.beginPath();x.moveTo(WCX,WCX);x.arc(WCX,WCX,WR,-(d+1.1)*Math.PI/180,-(d-1.1)*Math.PI/180);x.closePath();x.fill()}
+  return c})();
+const angPos=(deg,r)=>[WCX+r*Math.cos(deg*Math.PI/180),WCX-r*Math.sin(deg*Math.PI/180)];
+function drawWheel(){
+  wx.clearRect(0,0,WS,WS);wx.globalAlpha=.85;wx.drawImage(ringImg,0,0);wx.globalAlpha=1;
+  wx.strokeStyle="rgba(0,0,0,.25)";wx.lineWidth=2;wx.beginPath();wx.arc(WCX,WCX,WR,0,Math.PI*2);wx.stroke();
+  if(!state.photo)return;const pts=cur(),pops=pairOps(),psh=pts.map(p=>p.px&&p.h0!==null&&liveHue(p)?pairShift(p.h0,pops):0);
+  const live=pts.map((p,i)=>({p,i})).filter(o=>o.p.px&&o.p.h0!==null&&o.p.on);
+  if(live.length>1){wx.strokeStyle="rgba(255,255,255,.9)";wx.lineWidth=3;wx.beginPath();live.forEach((o,k)=>{const [x,y]=angPos(o.p.h0+psh[o.i]+o.p.dh,PR);k?wx.lineTo(x,y):wx.moveTo(x,y)});if(live.length>2)wx.closePath();wx.stroke()}
+  if(state.method==="color"&&state.scope==="win")pts.forEach((p,i)=>{if(!p.px||p.h0===null||!p.on||p.neutral)return;const W=Math.max(state.win,1.6*Math.abs(p.dh));
+    wx.strokeStyle=css(COLORS[i]);wx.globalAlpha=.45;wx.lineWidth=10;wx.beginPath();wx.arc(WCX,WCX,PR-34-12*i,-(p.h0+W)*Math.PI/180,-(p.h0-W)*Math.PI/180);wx.stroke();wx.globalAlpha=1});
+  pts.forEach((p,i)=>{if(!p.px||p.h0===null)return;const col=css(COLORS[i]),a=i===state.active,h=p.h0+psh[i]+p.dh,sh=psh[i]+p.dh;
+    wx.globalAlpha=p.on?1:.4;
+    const [ox,oy]=angPos(p.h0,PR);wx.strokeStyle="rgba(255,255,255,.9)";wx.lineWidth=2;wx.beginPath();wx.arc(ox,oy,9,0,Math.PI*2);wx.stroke();
+    if(sh){wx.strokeStyle=col;wx.lineWidth=3;wx.beginPath();const r=PR+20,s=-p.h0*Math.PI/180,e2=-h*Math.PI/180;wx.arc(WCX,WCX,r,s,e2,sh>0);wx.stroke()}
+    const [gx,gy]=angPos(h+180,PR);wx.setLineDash([5,5]);wx.strokeStyle=col;wx.lineWidth=2;wx.beginPath();wx.arc(gx,gy,11,0,Math.PI*2);wx.stroke();wx.setLineDash([]);
+    const [x,y]=angPos(h,PR);wx.fillStyle=col;wx.strokeStyle="#000";wx.lineWidth=a?4:2.5;wx.beginPath();wx.arc(x,y,a?17:14,0,Math.PI*2);wx.fill();wx.stroke();
+    wx.fillStyle="#fff";wx.font="bold 18px system-ui";wx.textAlign="center";wx.textBaseline="middle";wx.fillText(NAMES[i],x,y+1);wx.globalAlpha=1});
+}
+let wDrag=-1;
+const wPos=e=>{const r=wc.getBoundingClientRect();return[(e.clientX-r.left)*WS/r.width,(e.clientY-r.top)*WS/r.height]};
+wc.addEventListener("pointerdown",e=>{const [x,y]=wPos(e);let best=-1,bd=30;
+  cur().forEach((p,i)=>{if(!p.px||p.h0===null)return;const [px,py]=angPos(p.h0+(liveHue(p)?pairShift(p.h0):0)+p.dh,PR),d=Math.hypot(px-x,py-y);if(d<bd){bd=d;best=i}});
+  if(best>=0){wDrag=best;wc.setPointerCapture(e.pointerId);setActive(best)}});
+wc.addEventListener("pointermove",e=>{if(wDrag<0)return;const [x,y]=wPos(e),deg=Math.atan2(WCX-y,x-WCX)*180/Math.PI,p=cur()[wDrag];
+  p.dh=wrap180(deg-p.h0-(liveHue(p)?pairShift(p.h0):0));refresh();if(state.view!=="after")setView("after");else paint()});
+wc.addEventListener("pointerup",()=>{wDrag=-1});
+$("hueReset").onclick=()=>{act().dh=0;refresh();paint()};
+
+// ---------- curve (saturation / lightness), per anchor
+const cc=$("curve"),cx=cc.getContext("2d"),CS=cc.width,PAD=26,CW=CS-2*PAD;
+const toC=([u,v])=>[PAD+u*CW,PAD+(1-v)*CW],fromC=(x,y)=>[(x-PAD)/CW,1-(y-PAD)/CW];
+$("cSat").onclick=()=>{state.curveKind="sat";$("cSat").classList.add("on");$("cLight").classList.remove("on");refresh()};
+$("cLight").onclick=()=>{state.curveKind="light";$("cLight").classList.add("on");$("cSat").classList.remove("on");refresh()};
+$("curveReset").onclick=()=>{const p=act();p[state.curveKind]=ID();delete p.lut[state.curveKind];refresh();paint()};
+function drawCurve(){
+  cx.clearRect(0,0,CS,CS);const p=state.photo?act():null;
+  cx.fillStyle=css("--panel");cx.fillRect(0,0,CS,CS);
+  const hist=p&&(state.curveKind==="sat"?p.histC:p.histL);
+  if(hist){const mx=Math.max(...hist)||1;cx.fillStyle=css("--hist");const bw=CW/hist.length;hist.forEach((v,i)=>{const h=v/mx*CW*.9;cx.fillRect(PAD+i*bw,PAD+CW-h,bw+.5,h)})}
+  cx.strokeStyle=css("--grid");cx.lineWidth=1.5;for(let k=0;k<=4;k++){const t=PAD+k*CW/4;cx.beginPath();cx.moveTo(PAD,t);cx.lineTo(PAD+CW,t);cx.moveTo(t,PAD);cx.lineTo(t,PAD+CW);cx.stroke()}
+  cx.setLineDash([6,6]);cx.strokeStyle=css("--mute");cx.beginPath();cx.moveTo(PAD,PAD+CW);cx.lineTo(PAD+CW,PAD);cx.stroke();cx.setLineDash([]);
+  cx.fillStyle=css("--mute");cx.font="18px system-ui";cx.textAlign="left";cx.fillText(state.curveKind==="sat"?"彩度":"明度",PAD+6,PAD+20);
+  if(!p)return;const pts=p[state.curveKind],lut=E.curveLUT(pts,256);
+  cx.strokeStyle=css(COLORS[state.active]);cx.lineWidth=4;cx.beginPath();
+  for(let s=0;s<=256;s++){const [x,y]=toC([s/256,Math.max(-.05,Math.min(1.05,lut[s]))]);s?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke();
+  pts.forEach(q=>{const [x,y]=toC(q);cx.fillStyle=css("--panel");cx.strokeStyle=css("--curve");cx.lineWidth=3;cx.beginPath();cx.arc(x,y,9,0,Math.PI*2);cx.fill();cx.stroke()});
+}
+let cDrag=-1;
+const cPos=e=>{const r=cc.getBoundingClientRect();return[(e.clientX-r.left)*CS/r.width,(e.clientY-r.top)*CS/r.height]};
+function clampPt(pts,k,u,v){
+  const fixedLeft=state.curveKind==="sat"&&k===0,last=pts.length-1;
+  v=Math.max(0,Math.min(1,v));
+  if(k===0){u=0;if(fixedLeft)v=0}else if(k===last){u=1}else{u=Math.max(pts[k-1][0]+.01,Math.min(pts[k+1][0]-.01,u))}
+  pts[k]=[u,v];
+}
+cc.addEventListener("pointerdown",e=>{if(e.button)return;const p=act();if(!p.px)return;const [x,y]=cPos(e),pts=p[state.curveKind];
+  let best=-1,bd=24;pts.forEach((q,k)=>{const [qx,qy]=toC(q),d=Math.hypot(qx-x,qy-y);if(d<bd){bd=d;best=k}});
+  if(best<0){const [u,v]=fromC(x,y);if(u<=.01||u>=.99)return;const k=pts.findIndex(q=>q[0]>u);pts.splice(k,0,[u,Math.max(0,Math.min(1,v))]);best=k}
+  cDrag=best;cc.setPointerCapture(e.pointerId);onCurve()});
+cc.addEventListener("pointermove",e=>{if(cDrag<0)return;const [x,y]=cPos(e),[u,v]=fromC(x,y);clampPt(act()[state.curveKind],cDrag,u,v);onCurve()});
+cc.addEventListener("pointerup",()=>{cDrag=-1});
+const delPt=e=>{const p=act(),pts=p[state.curveKind],[x,y]=cPos(e);
+  const k=pts.findIndex((q,k)=>k>0&&k<pts.length-1&&Math.hypot(toC(q)[0]-x,toC(q)[1]-y)<24);if(k>0){pts.splice(k,1);onCurve()}};
+cc.addEventListener("dblclick",delPt);cc.addEventListener("contextmenu",e=>{e.preventDefault();cDrag=-1;delPt(e)});
+function onCurve(){const p=act();delete p.lut[state.curveKind];refresh();if(state.view!=="after")setView("after");else paint()}
+
+
+// ---------- presets used on the judging pages
+const PRE={sat:[[0,0],[1/1.733,1],[1,1]],light:[[0,0],[0.2,0.289],[0.4,0.579],[0.5,0.724],[0.6,0.868],[0.7,0.981],[0.8,0.999],[1,1]]};
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+$("prH").onclick=()=>{const p=act();if(!p.px)return;p.dh=p.dh===30?0:30;refresh();paint()};
+$("prS").onclick=()=>{const p=act();if(!p.px)return;if(state.method==="mask"){p.sk=p.sk===1.75?1:1.75;refresh();paint();return}p.sat=same(p.sat,PRE.sat)?ID():PRE.sat.map(q=>q.slice());delete p.lut.sat;refresh();paint()};
+$("prL").onclick=()=>{const p=act();if(!p.px)return;if(state.method==="mask"){p.ex=p.ex===1.6?0:1.6;refresh();paint();return}p.light=same(p.light,PRE.light)?ID():PRE.light.map(q=>q.slice());delete p.lut.light;refresh();paint()};
+
+// ---------- shade slider
+let shadeT=0;
+$("shade").addEventListener("input",()=>{const p=act(),v=+$("shade").value/100;p.shade=v;$("shadeOut").textContent=v?String(v):"0";refresh();clearTimeout(shadeT);shadeT=setTimeout(recompute,180)});
+
+// ---------- loading & computing
+const tick=()=>new Promise(r=>setTimeout(r,0));
+async function load(key){
+  const s=state.imgs[key];if(s&&s.img)return s.img;if(s&&s.loading)return s.loading;
+  const P=PHOTOS.find(p=>p.key===key);
+  const loading=(async()=>{const r=await fetch(`data/${key}.dat.wasm`);if(!r.ok)throw new Error("load "+r.status);
+    const buf=await r.arrayBuffer();await tick();const x=E.decode(new Uint16Array(buf));await tick();const img=E.prepare(x,P.w,P.h);
+    const base=E.display(x,new Uint8ClampedArray(P.w*P.h*4));state.imgs[key]={img,base};return img})();
+  state.imgs[key]={loading};return loading;
+}
+async function selectPhoto(key){
+  const P=PHOTOS.find(p=>p.key===key);state.photo=P;
+  document.querySelectorAll("#photos button").forEach(b=>b.classList.toggle("on",b.dataset.key===key));
+  if(!state.per[key])state.per[key]=[newPoint(P.px,true),newPoint(null,false),newPoint(null,false)];if(!state.pair[key])state.pair[key]=[0,0,0];
+  cv.width=P.w;cv.height=P.h;refresh();
+  busy.style.display="block";busy.textContent="写真を読み込み中…";
+  try{await load(key)}catch(e){busy.textContent="読み込みに失敗しました";return}
+  if(state.photo!==P)return;recompute();
+}
+let gen=0;
+async function recompute(){
+  const P=state.photo,my=++gen,st=state.imgs[P.key];if(!st||!st.img)return;
+  busy.style.display="block";busy.textContent="範囲を計算中…";
+  for(const p of cur()){if(!p.on||!p.px)continue;
+    if(p.h0===null){const s=E.seedOf(st.img,p.px);p.h0=s.h;p.neutral=s.neutral}
+    const k=p.px.join(",")+"|"+p.shade;
+    if(p.maskKey!==k){await tick();if(my!==gen)return;p.mask=E.range(st.img,p.px,p.shade).m;p.maskKey=k;p.mix=null;hist(st.img,p)}
+}
+  if(my!==gen)return;busy.style.display="none";refresh();paint();
+}
+function hist(img,p){const N=64,hL=new Float64Array(N),hC=new Float64Array(N),q=img.q,m=p.mask;
+  for(let i=0;i<m.length;i++){const w=m[i];if(w<.05)continue;hL[Math.min(N-1,Math.max(0,Math.floor(q[3*i]*N)))]+=w;hC[Math.min(N-1,Math.floor(img.C[i]/E.cmaxAt(img.H[i],q[3*i])*N))]+=w}
+  p.histL=Array.from(hL);p.histC=Array.from(hC)}
+let raf=0;function paint(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;paintNow()})}
+// R91: when the saturation curve lowers chroma, that part uses the wider weight (less-saturated side of the same colour included)
+function lowOf(p,st){if(p.lowKey!==p.maskKey){p.low=E.lowRange(st.img,p.px,p.shade,p.mask);p.lowKey=p.maskKey}return p.low}
+function satSplit(p,st){const cL=lutOf(p,"sat");return state.lowSat&&cL&&E.lowersChroma(cL)?{w:lowOf(p,st),cL}:null}
+// the edit steps of one point, in order: {m, op, plain}. plain = always the simple blend (R91 desaturation part)
+function editsOf(p,st){
+  if(state.method==="mask"){const ck=p.sk,eg=Math.pow(2,p.ex);if(!(p.dh||ck!==1||eg!==1))return[];
+    if(state.lowSat&&ck<1){const r=[{m:lowOf(p,st),op:{dh:0,ck,cLUT:null,lLUT:null},plain:true}];if(p.dh||eg!==1)r.push({m:p.mask,op:{dh:p.dh,eg,cLUT:null,lLUT:null}});return r}
+    return[{m:p.mask,op:{dh:p.dh,ck,eg,cLUT:null,lLUT:null}}]}
+  const cL=lutOf(p,"sat"),lL=state.method==="color"?null:lutOf(p,"light"),sp=satSplit(p,st);
+  if(sp){const r=[{m:sp.w,op:{dh:0,cLUT:sp.cL,lLUT:null},plain:true}];if(p.dh||lL)r.push({m:p.mask,op:{dh:p.dh,cLUT:null,lLUT:lL}});return r}
+  return p.dh||cL||lL?[{m:p.mask,op:{dh:p.dh,cLUT:cL,lLUT:lL}}]:[]}
+// colour tool on the whole image: hue window x low-chroma gate (engine colorTool); pair edits summed into one hue-shift table
+function colorWin(y,st){const pts=cur().filter(p=>p.on&&p.px&&p.h0!==null&&!p.neutral).map(p=>({h0:p.h0,dh:p.dh,cLUT:lutOf(p,"sat"),W:state.win}));
+  const po=pairOps();let PH=null;if(po.length){PH=new Float32Array(3601);po.forEach(o=>{for(let i=0;i<=3600;i++)PH[i]+=o.op.hLUT[i]})}
+  const nm=state.narrow>=0?cur()[state.narrow]:null;if(nm&&!(nm.on&&nm.mask))return;
+  E.colorTool(y,st.img,{pts,pairHL:PH,mask:nm?nm.mask:null})}
+function lutOf(p,kind){if(!curveChanged(p[kind]))return null;return p.lut[kind]||(p.lut[kind]=E.curveLUT(p[kind],1024))}
+function paintNow(){
+  const P=state.photo,st=state.imgs[P&&P.key];if(!st||!st.img)return;const id=ctx.createImageData(P.w,P.h);
+  if(held||state.view==="before")id.data.set(st.base);
+  else if(state.view==="range"){const p=act(),m=p.mask&&p.on?p.mask:null,b=st.base,d=id.data;
+    for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+v*(255-g);d[4*i]=d[4*i+1]=d[4*i+2]=o;d[4*i+3]=255}}
+  else{const ek=edgeKey(),c=st.edgeCache;
+    if(ek&&c&&c.key===ek)id.data.set(c.data);
+    else{const y=Float32Array.from(st.img.x);
+      if(state.method==="color"&&state.scope==="win")colorWin(y,st);
+      else{pairOps().forEach(o=>E.applyPoint(y,o.m,o.op));
+      cur().forEach(p=>{if(!p.on||!p.mask)return;editsOf(p,st).forEach(e=>E.applyPoint(y,e.m,e.op))})}
+      E.display(y,id.data);if(ek)scheduleEdge(ek)}}
+  ctx.putImageData(id,0,0);
+}
+// ---------- R89 edge refinement (heavy: runs after the edit settles, then replaces the quick result)
+function edgeKey(){if(state.edge==="none"||state.method==="color")return null;const P=state.photo;
+  const ops=cur().filter(p=>p.on&&p.mask&&(state.method==="mask"?(p.dh||p.ex||p.sk!==1):(p.dh||curveChanged(p.sat)||curveChanged(p.light)))).map(p=>state.method==="mask"?[p.maskKey,p.dh,p.ex,p.sk]:[p.maskKey,p.dh,p.sat,p.light]);
+  const po=pairOps().map(o=>o.key);
+  return ops.length||po.length?P.key+"|"+state.method+"|"+state.edge+"|"+state.lowSat+"|"+JSON.stringify([ops,po]):null}
+let edgeTimer=0,edgeGen=0;
+function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=setTimeout(async()=>{
+  const P=state.photo,st=state.imgs[P.key];busy.style.display="block";busy.textContent="縁の補正を計算中…";await tick();
+  const stale=()=>{if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return true}return false};
+  const pairMode=state.edge==="olipisos1pair",live=cur().filter(p=>p.on&&p.mask&&editsOf(p,st).length);
+  const runAll=async mode=>{const y=Float32Array.from(st.img.x);
+    for(const o of pairOps()){E.applyPointEdge(y,o.m,o.op,st.img,mode==='safe'?'strongn':mode,null,o.px,o.shade);await tick();if(stale())return null}
+    for(const p of live){if(mode==="safe"&&!p.mix)p.mix=E.mixing(st.img,p.mask,12);
+      for(const e of editsOf(p,st)){if(e.plain)E.applyPoint(y,e.m,e.op);else E.applyPointEdge(y,e.m,e.op,st.img,mode,p.mix,p.px,p.shade)}
+      await tick();if(stale())return null}
+    return y};
+  const y=await runAll(pairMode?"olipisos1":state.edge);if(!y)return;
+  if(pairMode&&live.length>1){busy.textContent="2 点の境目を計算中…";await tick();const ys=await runAll("strongn");if(!ys)return;E.blendPair(y,ys,E.pairGate(live.map(p=>({m:p.mask})),st.img))}
+  const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d};busy.style.display="none";paint()},350)}
+const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"],["eOlipP","olipisos1pair"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));$("eMain").classList.toggle("on",v!=="none");$("eMain").textContent=v==="none"?"オフ":v==="olipisos1pair"?"オン":"研究用";if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
+$("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eIsos1").onclick=()=>setEdge("isos1");$("eOs").onclick=()=>setEdge("os");$("eRamp").onclick=()=>setEdge("rampisos");$("eOlip").onclick=()=>setEdge("olipisos");$("eOlip1").onclick=()=>setEdge("olipisos1");$("eOlipP").onclick=()=>setEdge("olipisos1pair");$("eStrong").onclick=()=>setEdge("strong");
+const setLow=v=>{state.lowSat=v;$("lsOld").classList.toggle("on",!v);$("lsNew").classList.toggle("on",v);paint()};$("lsOld").onclick=()=>setLow(false);$("lsNew").onclick=()=>setLow(true);
+const onBasic=()=>{const p=act();if(!p.px)return;p.ex=+$("bEx").value/100;p.sk=+$("bSat").value/100;refresh();if(state.view!=="after")setView("after");else paint()};
+$("bEx").addEventListener("input",onBasic);$("bSat").addEventListener("input",onBasic);
+$("basicReset").onclick=()=>{const p=act();p.ex=0;p.sk=1;refresh();paint()};
+const MH={curve:"研究用(旧方式)です。点ごとに、彩度と明度をカーブ(元の値 → 補正後)で決めます。カーブの補正量はマスクの効き具合でさらに薄まります。",
+  mask:"点のスポイト範囲をマスクにして、中を露出・彩度・色相で一律に変えます。",
+  color:"彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。"};
+const setMethod=v=>{state.method=v;$("mCurve").classList.toggle("on",v==="curve");$("mMask").classList.toggle("on",v==="mask");$("mColor").classList.toggle("on",v==="color");
+  $("curveCard").style.display=v==="mask"?"none":"";$("basicCard").style.display=v==="mask"?"":"none";$("colorCard").style.display=v==="color"?"":"none";
+  $("cLight").style.display=v==="color"?"none":"";if(v==="color"&&state.curveKind!=="sat")$("cSat").click();
+  $("shade").closest(".card").style.display=v==="color"?"none":"";$("pairs").closest(".card").style.display=v==="mask"?"none":"";
+  $("methodHint").textContent=MH[v];
+  $("prS").textContent=v==="mask"?"彩度 ×1.75":"彩度 +1";$("prL").textContent=v==="mask"?"露出 +1.6 段":"明度 +1.6 段";if(state.photo){refresh();paint()}};
+$("mCurve").onclick=()=>setMethod("curve");$("mMask").onclick=()=>setMethod("mask");$("mColor").onclick=()=>setMethod("color");
+const setScope=v=>{state.scope=v;$("scW").classList.toggle("on",v==="win");$("scR").classList.toggle("on",v==="rng");$("winRow").style.opacity=$("narRow").style.opacity=v==="win"?1:.45;refresh();paint()};
+$("scW").onclick=()=>setScope("win");$("scR").onclick=()=>setScope("rng");
+$("win").addEventListener("input",()=>{state.win=+$("win").value;$("winOut").textContent="±"+state.win+"°";refresh();paint()});
+[-1,0,1,2].forEach(k=>{$("nr"+k).onclick=()=>{state.narrow=k;[-1,0,1,2].forEach(j=>$("nr"+j).classList.toggle("on",j===k));paint()}});
+const setAxis=v=>{state.axis=v;E.setAxis(v);[["axRel","rel"],["axCl","cl"],["axAbs","abs"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));cur&&state.photo&&cur().forEach(p=>{if(p.mask)hist(state.imgs[state.photo.key].img,p)});refresh();paint()};
+$("axRel").onclick=()=>setAxis("rel");$("axCl").onclick=()=>setAxis("cl");$("axAbs").onclick=()=>setAxis("abs");
+$("eMain").onclick=()=>setEdge(state.edge==="none"?"olipisos1pair":"none");
+// research-only switches are folded away (12/4: too many controls)
+{const side=document.querySelector(".side"),det=document.createElement("details");det.className="card";det.innerHTML='<summary style="cursor:pointer;font-weight:600">研究用の切替(今までの比較)</summary>';
+  const box=document.createElement("div");box.style.marginTop="8px";det.appendChild(box);
+  const row=(label,els)=>{const b=document.createElement("div");b.className="bar";b.style.margin="4px 0";const l=document.createElement("span");l.className="small";l.style.opacity=".8";l.textContent=label;b.appendChild(l);els.forEach(e=>b.appendChild(e));box.appendChild(b)};
+  row("方式",[$("mCurve")]);
+  row("縁の補正",["eNone","eStrong","eStrongN","eGain","eIsos","eIsos1","eOs","eRamp","eOlip","eOlip1","eOlipP"].map(id=>$(id)));
+  row("色の調整の効く場所",[$("scW"),$("scR")]);$("scBar").remove();
+  box.appendChild($("lsBar"));box.appendChild($("note"));
+  side.appendChild(det)}
+$("eOlipP").textContent="olip+isos 調整版+境目(採用)";
+setMethod("mask");setEdge("olipisos1pair");
+selectPhoto(PHOTOS[0].key);
+})();
+</script>
