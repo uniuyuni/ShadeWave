@@ -196,14 +196,17 @@
   // Edit of one anchor: returns the edited colour of (x0,x1,x2) in o.
   // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
   // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
+  const hasL = op => !!op.lLUT || (op.eg !== undefined && op.eg !== 1), hasC = op => !!(op.dh || op.cLUT || op.hLUT || (op.ck !== undefined && op.ck !== 1));
+  const lOnly = op => ({ dh: 0, cLUT: null, lLUT: op.lLUT, eg: op.eg }), cOnly = op => ({ dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, ck: op.ck, lLUT: null });
   function editor(op) {
-    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, hL = op.hLUT, doLab = op.dh !== 0 || cL || hL;
+    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, hL = op.hLUT, ck = op.ck === undefined ? 1 : op.ck, eg = op.eg === undefined ? 1 : op.eg, doLab = op.dh !== 0 || cL || hL || ck !== 1;
+    // ck: uniform chroma multiplier, eg: uniform exposure gain (linear) — the 'mask + basic correction' method
     const q = [0, 0, 0], r = [0, 0, 0];
     return function (x0, x1, x2, o) {
       let t0 = x0, t1 = x1, t2 = x2;
       if (doLab || lL) toLab(x0, x1, x2, q);
       if (doLab) {
-        let a = q[1], b = q[2], k = 1, c2 = ct, s2 = st;
+        let a = q[1], b = q[2], k = ck, c2 = ct, s2 = st;
         if (cL || hL) {
           const C = Math.hypot(a, b);
           if (C > 1e-6) {
@@ -218,7 +221,7 @@
         const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
         const qq = Math.max(L2, 0) / L, g = qq * qq * qq; t0 *= g; t1 *= g; t2 *= g;
       }
-      o[0] = t0; o[1] = t1; o[2] = t2;
+      o[0] = t0 * eg; o[1] = t1 * eg; o[2] = t2 * eg;
     };
   }
   // mix (optional, from mixing()): mixed boundary pixels get a*(T(F)-F) instead of m*(T(x)-x), blended by the gate.
@@ -351,9 +354,9 @@
     if (mode === 'isos') return applyIsos(y, m, op, img, .4, true);
     if (mode === 'isos1') return applyIsos(y, m, op, img, .1, false);
     if (mode === 'gain') { // hue/saturation: strong + keep-inside on the additive delta; lightness: the same fit on the log2 exposure gain
-      if (op.dh || op.cLUT || op.hLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, lLUT: null }, img, 'strongn');
-      if (op.lLUT) {
-        const n = img.n, ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], lg = new Float32Array(3 * n), x = Float32Array.from(y);
+      if (hasC(op)) applyPointEdge(y, m, cOnly(op), img, 'strongn');
+      if (hasL(op)) {
+        const n = img.n, ed = editor(lOnly(op)), o = [0, 0, 0], lg = new Float32Array(3 * n), x = Float32Array.from(y);
         for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o);
           const Y0 = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2], Y1 = YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2];
           lg[3 * i] = lg[3 * i + 1] = lg[3 * i + 2] = Math.log2(Math.max(Y1, 1e-9) / Math.max(Y0, 1e-9)); }
@@ -449,10 +452,10 @@
   // is slope-limited (k stops less per input stop above the bright end of the decided range). Hue/saturation use m.
   function applyOneSided(y, m, op, img, px, t, k) {
     const { n } = img, x = Float32Array.from(y);
-    applyPoint(y, m, { dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, lLUT: null });
-    if (!op.lLUT) return;
+    applyPoint(y, m, cOnly(op));
+    if (!hasL(op)) return;
     const mo = guided(img, rawRange(img, px, t, true).m); for (let i = 0; i < n; i++) if (m[i] > mo[i]) mo[i] = m[i];
-    const ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], sf = new Float32Array(n), l = new Float32Array(n), ins = [];
+    const ed = editor(lOnly(op)), o = [0, 0, 0], sf = new Float32Array(n), l = new Float32Array(n), ins = [];
     for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); const Y0 = lumP(x, i); l[i] = Math.log2(Y0);
       sf[i] = Math.log2(Math.max(YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], 1e-6) / Y0); if (m[i] > .9) ins.push(l[i]); }
     let l0 = Infinity, S0 = 0;
@@ -488,7 +491,7 @@
   // 'olip' (R90c theory member): same-chromaticity pixels brighter than the local in-range mean get a slope-limited
   // lift: stops >= sref - kappa*(l - lref), capped by the full edit. y: edited base, x: input. Port of r90c_theory.olip.
   function applyOlip(y, x, m, op, img, kappa) {
-    if (!op.lLUT) return;
+    if (!hasL(op)) return;
     const { w, h, n, q } = img, beta = 2, sigma = 32 * SC, sc = .10, shh = 6, sup0 = .03, ed = editor(op), o = [0, 0, 0];
     const li = new Float64Array(n), sb = new Float64Array(n), sT = new Float64Array(n), W = new Float64Array(n), wl = new Float64Array(n), ws = new Float64Array(n), wa = new Float64Array(n), wb = new Float64Array(n), A = new Float64Array(n), B = new Float64Array(n);
     for (let i = 0; i < n; i++) { const Y = lumP(x, i); li[i] = Math.log2(Y); sb[i] = Math.log2(lumP(y, i) / Y);
@@ -567,6 +570,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
