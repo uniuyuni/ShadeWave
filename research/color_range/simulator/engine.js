@@ -526,6 +526,17 @@
     return g;
   }
   function blendPair(y, ys, g) { for (let i = 0; i < g.length; i++) { const t = g[i]; if (t <= 0) continue; for (let c = 0; c < 3; c++) { const j = 3 * i + c; y[j] += t * (ys[j] - y[j]); } } }
-  const API = { setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  // R91 desat_low: where an anchor's saturation curve lowers chroma, the weight of that lowering also reaches the less-saturated side of
+  // the same colour (e.g. the faint outer part of a blue fringe). Pixels with C < seed C are judged as if their chroma were the seed's
+  // (hue and lightness kept); greys under C ~ .01 stay untouched. Returns w = max(m, m' * smooth((C - .004) / .012)).
+  function lowRange(img, px, t, m) {
+    const s = seedOf(img, px), n = img.n, Cs = s.C, q2 = Float64Array.from(img.q), C2 = Float64Array.from(img.C);
+    for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < Cs && C > 1e-6) { const k = Cs / C; q2[3 * i + 1] *= k; q2[3 * i + 2] *= k; C2[i] = Cs; } }
+    const r = rawRange(Object.assign({}, img, { q: q2, C: C2 }), px, t), mp = guided(img, r.m), w = new Float32Array(n);
+    for (let i = 0; i < n; i++) w[i] = Math.max(m[i], mp[i] * smooth((img.C[i] - .004) / .012));
+    return w;
+  }
+  const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
+  const API = { lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
