@@ -48,7 +48,7 @@ a{color:var(--acc)}
 
 <div class="wrap">
   <h1>スポイト補正シミュレーター</h1>
-  <p class="lead">合意済みの 3 点色彩編集 UI で、比較に使った 11 枚と追加の 8 枚を補正できます。写真をクリックすると、選んでいる点(A/B/C)のスポイトがそこに置かれます。色相はホイールの点をドラッグ、彩度と明度は点ごとのカーブで、影側スライダーで範囲を影の側へ広げます。</p>
+  <p class="lead">決まった仕様の試用版です。写真をクリックすると、選んでいる点(A/B/C)のスポイトがそこに置かれます。「マスク」は点の範囲の中を露出・彩度・色相で一律に変えます。「色の調整」は彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。今までの比較用の切替は、右下の「研究用の切替」に畳んであります。</p>
 
   <div class="photos" id="photos"></div>
 
@@ -59,7 +59,7 @@ a{color:var(--acc)}
         <button id="vBefore">補正前</button>
         <button id="vRange">範囲</button>
         <span class="sp"></span>
-        <span class="small" style="opacity:.8">縁の補正</span>
+        <span class="small" style="opacity:.8">縁の補正</span><button id="eMain" class="small on">オン</button>
         <button id="eNone" class="small on">なし</button>
         <button id="eStrong" class="small">強い版</button>
         <button id="eStrongN" class="small">強い版+内側保持</button>
@@ -73,7 +73,7 @@ a{color:var(--acc)}
         <button id="eOlipP" class="small">olip+isos 調整版+境目</button>
         <span class="sp"></span>
         <button id="zFit" class="on small">全体</button>
-        <button id="z2" class="small">2 倍</button>
+        <button id="z2" class="small">2 倍</button><button id="z4" class="small">4 倍</button>
         <button id="hold" class="small">押して補正前</button>
       </div>
       <div class="view" id="view">
@@ -88,8 +88,8 @@ a{color:var(--acc)}
 
     <div class="side">
       <div class="card">
-        <div class="ttl">補正の方式<span class="sp"></span><span class="val">試作の見比べ用</span></div>
-        <div class="bar" style="margin:0"><button class="small on" id="mCurve">点ごとのカーブ(今)</button><button class="small" id="mMask">マスク+基本補正</button><button class="small" id="mColor">色の調整(全体)</button></div>
+        <div class="ttl">編集</div>
+        <div class="bar" style="margin:0"><button class="small on" id="mMask">マスク</button><button class="small" id="mColor">色の調整</button><button class="small" id="mCurve">点ごとのカーブ(旧)</button></div>
         <div class="hint" id="methodHint"></div>
       </div>
       <div class="anchors" id="anchors"></div>
@@ -109,8 +109,8 @@ a{color:var(--acc)}
       </div>
 
       <div class="card" id="colorCard" style="display:none">
-        <div class="ttl">色の調整の効く場所</div>
-        <div class="bar" style="margin:0"><button class="small on" id="scW">色相の窓で全体(採用案)</button><button class="small" id="scR">各点のスポイト範囲(比較用)</button></div>
+        <div class="ttl">色相の窓</div>
+        <div class="bar" id="scBar" style="margin:0"><span class="small" style="opacity:.8">効く場所</span><button class="small on" id="scW">色相の窓で全体(採用案)</button><button class="small" id="scR">各点のスポイト範囲(比較用)</button></div>
         <div class="row" id="winRow"><label for="win">窓の幅</label><input type="range" id="win" min="10" max="90" step="5" value="40"><output id="winOut">±40°</output></div>
         <div class="bar" id="narRow" style="margin:6px 0 0"><span class="small" style="opacity:.8">マスクで絞る</span><button class="small on" id="nr-1">なし</button><button class="small" id="nr0">A の範囲</button><button class="small" id="nr1">B の範囲</button><button class="small" id="nr2">C の範囲</button></div>
         <div class="hint">色相の窓: 各点の色相を中心に、幅の中だけなめらかに効きます(端に向かって弱まる)。動かした色相が大きい時は、色の並びが入れ替わらないよう窓を自動で広げます。灰色に近い色(彩度 .005〜.03)は弱めます。2 点の間の分離・統合も同じく全体にかかります。マスクで絞る = その点のスポイト範囲の中だけにする。この方式では縁の補正は使いません。</div>
@@ -125,6 +125,12 @@ a{color:var(--acc)}
       </div>
 
       <div class="card">
+        <div class="ttl">影側<span class="sp"></span><span class="val">選んでいる点</span></div>
+        <div class="row"><label for="shade">広げる</label><input type="range" id="shade" min="0" max="150" step="5" value="0"><output id="shadeOut">0</output></div>
+        <div class="hint">0 は今の範囲。上げると基準の色から「暗く・少し彩度が低く・色相の許容が広い」色までつないで範囲に入れます(2 点目スポイトの代わり)。</div>
+      </div>
+
+      <div class="card">
         <div class="ttl">判定時と同じ補正<span class="sp"></span><span class="val">選んでいる点</span></div>
         <div class="bar" style="margin:0"><button class="small" id="prH">色相 +30°</button><button class="small" id="prS">彩度 +1</button><button class="small" id="prL">明度 +1.6 段</button></div>
         <div class="hint">これまでの見比べページ(R73〜R88)で使った補正を 1 つずつかけます。もう一度押すと外れます。彩度 +1 = 彩度 ×1.73、明度 +1.6 段 = 露出型(肩つき)をカーブで再現。</div>
@@ -134,12 +140,6 @@ a{color:var(--acc)}
         <div class="ttl">2 点の間<span class="sp"></span><span class="val">統一 ← 0 → 分離</span></div>
         <div id="pairs"></div>
         <div class="hint">2 点の色相の間隔を広げる(分離)か、縮める(統一)かします。−1 で 2 点の色相が中間の 1 色にそろいます。効くのは 2 点それぞれの範囲を合わせた所だけで、間隔の外側の色はなめらかに元へ戻ります。両方の点がオンで、色のある点のときに使えます。</div>
-      </div>
-
-      <div class="card">
-        <div class="ttl">影側<span class="sp"></span><span class="val">選んでいる点</span></div>
-        <div class="row"><label for="shade">広げる</label><input type="range" id="shade" min="0" max="150" step="5" value="0"><output id="shadeOut">0</output></div>
-        <div class="hint">0 は今の範囲。上げると基準の色から「暗く・少し彩度が低く・色相の許容が広い」色までつないで範囲に入れます(2 点目スポイトの代わり)。</div>
       </div>
 
       <div class="card note" id="note"></div>
@@ -176,7 +176,7 @@ const PHOTOS = [
 const NAMES=["A","B","C"], COLORS=["--p1","--p2","--p3"];
 const ID=()=>[[0,0],[1,1]];
 const newPoint=(px,on)=>({on,px:px?px.slice():null,h0:null,neutral:false,dh:0,ex:0,sk:1,sat:ID(),light:ID(),shade:0,mask:null,maskKey:"",histL:null,histC:null,lut:{}});
-const state={photo:null,view:"after",active:0,per:{},pair:{},imgs:{},curveKind:"sat",edge:"none",lowSat:true,method:"curve",scope:"win",win:40,narrow:-1,axis:"rel"};
+const state={photo:null,view:"after",active:0,per:{},pair:{},imgs:{},curveKind:"sat",edge:"olipisos1pair",lowSat:true,method:"mask",scope:"win",win:40,narrow:-1,axis:"rel"};
 const PAIRS=[[0,1],[1,2],[0,2]];
 const $=id=>document.getElementById(id);
 const cv=$("cv"),ctx=cv.getContext("2d"),mk=$("mk"),busy=$("busy");
@@ -256,8 +256,17 @@ function setView(v){state.view=v;["vAfter","vBefore","vRange"].forEach(id=>$(id)
 $("vAfter").onclick=()=>setView("after");$("vBefore").onclick=()=>setView("before");$("vRange").onclick=()=>setView("range");
 let held=false;const hold=$("hold");const hOn=e=>{e.preventDefault();held=true;paint()},hOff=()=>{if(held){held=false;paint()}};
 hold.addEventListener("pointerdown",hOn);hold.addEventListener("pointerup",hOff);hold.addEventListener("pointerleave",hOff);
-function setZoom(z){$("inner").style.width=(z*100)+"%";$("zFit").classList.toggle("on",z===1);$("z2").classList.toggle("on",z===2)}
-$("zFit").onclick=()=>setZoom(1);$("z2").onclick=()=>setZoom(2);
+// zoom keeps the view centre; drag pans (a drag does not place the eyedropper, a plain click does)
+let zoom=1;function setZoom(z){const v=$("view"),fx=(v.scrollLeft+v.clientWidth/2)/v.scrollWidth,fy=(v.scrollTop+v.clientHeight/2)/v.scrollHeight;
+  zoom=z;$("inner").style.width=(z*100)+"%";[["zFit",1],["z2",2],["z4",4]].forEach(([id,k])=>$(id).classList.toggle("on",z===k));
+  v.scrollLeft=fx*v.scrollWidth-v.clientWidth/2;v.scrollTop=fy*v.scrollHeight-v.clientHeight/2;v.style.cursor=z>1?"grab":""}
+$("zFit").onclick=()=>setZoom(1);$("z2").onclick=()=>setZoom(2);$("z4").onclick=()=>setZoom(4);
+{const v=$("view");let d=null,dragged=false;
+  v.addEventListener("pointerdown",e=>{if(e.button!==0||zoom===1)return;d={x:e.clientX,y:e.clientY,sl:v.scrollLeft,st:v.scrollTop,id:e.pointerId};dragged=false});
+  v.addEventListener("pointermove",e=>{if(!d)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(!dragged&&Math.hypot(dx,dy)>4){dragged=true;v.setPointerCapture(d.id);v.style.cursor="grabbing"}
+    if(dragged){v.scrollLeft=d.sl-dx;v.scrollTop=d.st-dy}});
+  const end=()=>{if(d){d=null;v.style.cursor=zoom>1?"grab":""}};v.addEventListener("pointerup",end);v.addEventListener("pointercancel",end);
+  cv.addEventListener("click",e=>{if(dragged){dragged=false;e.stopImmediatePropagation()}},true)}
 document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key===" "&&!held)hOn(e);else if(e.key>="1"&&e.key<="3")setActive(+e.key-1)});
 document.addEventListener("keyup",e=>{if(e.key===" ")hOff()});
 
@@ -445,27 +454,40 @@ function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=s
   const y=await runAll(pairMode?"olipisos1":state.edge);if(!y)return;
   if(pairMode&&live.length>1){busy.textContent="2 点の境目を計算中…";await tick();const ys=await runAll("strongn");if(!ys)return;E.blendPair(y,ys,E.pairGate(live.map(p=>({m:p.mask})),st.img))}
   const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d};busy.style.display="none";paint()},350)}
-const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"],["eOlipP","olipisos1pair"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
+const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"],["eOlipP","olipisos1pair"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));$("eMain").classList.toggle("on",v!=="none");$("eMain").textContent=v==="none"?"オフ":v==="olipisos1pair"?"オン":"研究用";if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
 $("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eIsos1").onclick=()=>setEdge("isos1");$("eOs").onclick=()=>setEdge("os");$("eRamp").onclick=()=>setEdge("rampisos");$("eOlip").onclick=()=>setEdge("olipisos");$("eOlip1").onclick=()=>setEdge("olipisos1");$("eOlipP").onclick=()=>setEdge("olipisos1pair");$("eStrong").onclick=()=>setEdge("strong");
 const setLow=v=>{state.lowSat=v;$("lsOld").classList.toggle("on",!v);$("lsNew").classList.toggle("on",v);paint()};$("lsOld").onclick=()=>setLow(false);$("lsNew").onclick=()=>setLow(true);
 const onBasic=()=>{const p=act();if(!p.px)return;p.ex=+$("bEx").value/100;p.sk=+$("bSat").value/100;refresh();if(state.view!=="after")setView("after");else paint()};
 $("bEx").addEventListener("input",onBasic);$("bSat").addEventListener("input",onBasic);
 $("basicReset").onclick=()=>{const p=act();p.ex=0;p.sk=1;refresh();paint()};
-const MH={curve:"今の方式です。点ごとに、彩度と明度をカーブ(元の値 → 補正後)で決めます。カーブの補正量はマスクの効き具合でさらに薄まります。",
-  mask:"スポイトの範囲をそのままマスクとして使い、マスクの中を露出・彩度・色相の一律の補正で変えます(本体の基本補正にマスクを付けた形)。カーブは使いません。露出と彩度の倍率はカーブとは別に覚えています(色相は共通)。",
-  color:"採用した別機能の試作です。彩度カーブ・3 点色相・2 点の分離統合を、スポイトの範囲ではなく各点の色相の窓で画像全体にかけます(明度カーブは使いません)。比較用に、今までどおりスポイト範囲の中だけにかける切替もあります。"};
+const MH={curve:"研究用(旧方式)です。点ごとに、彩度と明度をカーブ(元の値 → 補正後)で決めます。カーブの補正量はマスクの効き具合でさらに薄まります。",
+  mask:"点のスポイト範囲をマスクにして、中を露出・彩度・色相で一律に変えます。",
+  color:"彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。"};
 const setMethod=v=>{state.method=v;$("mCurve").classList.toggle("on",v==="curve");$("mMask").classList.toggle("on",v==="mask");$("mColor").classList.toggle("on",v==="color");
   $("curveCard").style.display=v==="mask"?"none":"";$("basicCard").style.display=v==="mask"?"":"none";$("colorCard").style.display=v==="color"?"":"none";
   $("cLight").style.display=v==="color"?"none":"";if(v==="color"&&state.curveKind!=="sat")$("cSat").click();
-  (v==="mask"?$("lsSlot"):$("curveCard")).appendChild($("lsBar"));$("methodHint").textContent=MH[v];
-  $("prS").textContent=v==="mask"?"彩度 ×1.75":"彩度 +1";$("prL").textContent=v==="mask"?"露出 +1.6 段":"明度 +1.6 段";refresh();paint()};
+  $("shade").closest(".card").style.display=v==="color"?"none":"";$("pairs").closest(".card").style.display=v==="mask"?"none":"";
+  $("methodHint").textContent=MH[v];
+  $("prS").textContent=v==="mask"?"彩度 ×1.75":"彩度 +1";$("prL").textContent=v==="mask"?"露出 +1.6 段":"明度 +1.6 段";if(state.photo){refresh();paint()}};
 $("mCurve").onclick=()=>setMethod("curve");$("mMask").onclick=()=>setMethod("mask");$("mColor").onclick=()=>setMethod("color");
 const setScope=v=>{state.scope=v;$("scW").classList.toggle("on",v==="win");$("scR").classList.toggle("on",v==="rng");$("winRow").style.opacity=$("narRow").style.opacity=v==="win"?1:.45;refresh();paint()};
 $("scW").onclick=()=>setScope("win");$("scR").onclick=()=>setScope("rng");
 $("win").addEventListener("input",()=>{state.win=+$("win").value;$("winOut").textContent="±"+state.win+"°";refresh();paint()});
 [-1,0,1,2].forEach(k=>{$("nr"+k).onclick=()=>{state.narrow=k;[-1,0,1,2].forEach(j=>$("nr"+j).classList.toggle("on",j===k));paint()}});
 const setAxis=v=>{state.axis=v;E.setAxis(v);[["axRel","rel"],["axCl","cl"],["axAbs","abs"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));cur&&state.photo&&cur().forEach(p=>{if(p.mask)hist(state.imgs[state.photo.key].img,p)});refresh();paint()};
-$("axRel").onclick=()=>setAxis("rel");$("axCl").onclick=()=>setAxis("cl");$("axAbs").onclick=()=>setAxis("abs");$("methodHint").textContent=MH.curve;
+$("axRel").onclick=()=>setAxis("rel");$("axCl").onclick=()=>setAxis("cl");$("axAbs").onclick=()=>setAxis("abs");
+$("eMain").onclick=()=>setEdge(state.edge==="none"?"olipisos1pair":"none");
+// research-only switches are folded away (12/4: too many controls)
+{const side=document.querySelector(".side"),det=document.createElement("details");det.className="card";det.innerHTML='<summary style="cursor:pointer;font-weight:600">研究用の切替(今までの比較)</summary>';
+  const box=document.createElement("div");box.style.marginTop="8px";det.appendChild(box);
+  const row=(label,els)=>{const b=document.createElement("div");b.className="bar";b.style.margin="4px 0";const l=document.createElement("span");l.className="small";l.style.opacity=".8";l.textContent=label;b.appendChild(l);els.forEach(e=>b.appendChild(e));box.appendChild(b)};
+  row("方式",[$("mCurve")]);
+  row("縁の補正",["eNone","eStrong","eStrongN","eGain","eIsos","eIsos1","eOs","eRamp","eOlip","eOlip1","eOlipP"].map(id=>$(id)));
+  row("色の調整の効く場所",[$("scW"),$("scR")]);$("scBar").remove();
+  box.appendChild($("lsBar"));box.appendChild($("note"));
+  side.appendChild(det)}
+$("eOlipP").textContent="olip+isos 調整版+境目(採用)";
+setMethod("mask");setEdge("olipisos1pair");
 selectPhoto(PHOTOS[0].key);
 })();
 </script>
