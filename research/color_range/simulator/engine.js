@@ -238,6 +238,18 @@
   }
   // Mixed-boundary layer (R67 'endpoints' idea): local foreground F and background B colours from the confident
   // inside (m>.72) and outside (m<.18) of the range, a = position of x on the B->F segment, gate = trust in that model.
+  let FAST = 0; function setFast(v) { FAST = v; }
+  function down(src, w, h, F) { const w2 = Math.ceil(w / F), h2 = Math.ceil(h / F), o = new Float64Array(w2 * h2), c = new Float64Array(w2 * h2);
+    for (let y = 0; y < h; y++) { const r = ((y / F) | 0) * w2; for (let x = 0; x < w; x++) { const k = r + ((x / F) | 0); o[k] += src[y * w + x]; c[k]++; } }
+    for (let k = 0; k < o.length; k++) o[k] /= c[k]; return o; }
+  function up(src, w2, h2, w, h, F) { const o = new Float64Array(w * h);
+    for (let y = 0; y < h; y++) { const fy = Math.min(Math.max((y + .5) / F - .5, 0), h2 - 1), y0 = Math.min(Math.floor(fy), Math.max(h2 - 2, 0)), ty = fy - y0, y1 = Math.min(y0 + 1, h2 - 1);
+      for (let x = 0; x < w; x++) { const fx = Math.min(Math.max((x + .5) / F - .5, 0), w2 - 1), x0 = Math.min(Math.floor(fx), Math.max(w2 - 2, 0)), tx = fx - x0, x1 = Math.min(x0 + 1, w2 - 1);
+        o[y * w + x] = (1 - ty) * ((1 - tx) * src[y0 * w2 + x0] + tx * src[y0 * w2 + x1]) + ty * ((1 - tx) * src[y1 * w2 + x0] + tx * src[y1 * w2 + x1]); } }
+    return o; }
+  // large-sigma blur on a 1/F grid (FAST only): the field is low-pass anyway
+  function gblurL(src, w, h, sigma) { if (!FAST || sigma < 12) return gblur(src, w, h, sigma); const F = FAST, w2 = Math.ceil(w / F), h2 = Math.ceil(h / F);
+    return up(gblur(down(src, w, h, F), w2, h2, sigma / F), w2, h2, w, h, F); }
   function gblur(src, w, h, sigma) { const k = Math.max(3, 2 * Math.round(Math.sqrt(sigma * sigma + 1) * .5) + 1); return box(box(box(src, w, h, k), w, h, k), w, h, k); }
   function mixing(img, m, sigma) {
     sigma = sigma || 12; const { w, h, n, x } = img, wF = new Float64Array(n), wB = new Float64Array(n);
@@ -270,22 +282,23 @@
 
   // ---------- R89 edge refinement of the edit (port of research/color_range/r89/candidates.py wgf / wgf_mix)
   // 1-D running min/max (van Herk / Gil-Werman) with scipy 'reflect' borders, separable 2-D.
-  function runExt(src, w, h, k, isMax) {
-    const r = k >> 1, out = new Float64Array(w * h), tmp = new Float64Array(w * h);
-    const pass = (get, set, len, count) => {
-      const pad = new Float64Array(len + 2 * r), g = new Float64Array(len + 2 * r), hh = new Float64Array(len + 2 * r);
-      const refl = (i) => { while (i < 0 || i >= len) i = i < 0 ? -i - 1 : 2 * len - i - 1; return i; };
-      const op = isMax ? Math.max : Math.min;
-      for (let c = 0; c < count; c++) {
-        const N = len + 2 * r;
-        for (let i = 0; i < N; i++) pad[i] = get(c, refl(i - r));
-        for (let i = 0; i < N; i++) g[i] = (i % k === 0) ? pad[i] : op(g[i - 1], pad[i]);
-        for (let i = N - 1; i >= 0; i--) hh[i] = (i === N - 1 || (i + 1) % k === 0) ? pad[i] : op(hh[i + 1], pad[i]);
-        for (let i = 0; i < len; i++) set(c, i, op(hh[i], g[Math.min(i + k - 1, N - 1)]));
-      }
-    };
-    pass((y, x) => src[y * w + x], (y, x, v) => { tmp[y * w + x] = v; }, w, h);
-    pass((x, y) => tmp[y * w + x], (x, y, v) => { out[y * w + x] = v; }, h, w);
+  function runExt(src, w, h, k, isMax) { // van Herk / Gil-Werman running max/min, reflect border; vertical pass row-wise
+    const r = k >> 1, out = new Float64Array(w * h), tmp = new Float64Array(w * h), sg = isMax ? 1 : -1;
+    const line = (len) => { const N = len + 2 * r, ref = new Int32Array(N); for (let i = 0; i < N; i++) { let j = i - r; while (j < 0 || j >= len) j = j < 0 ? -j - 1 : 2 * len - j - 1; ref[i] = j; } return ref; };
+    { const ref = line(w), N = w + 2 * r, pad = new Float64Array(N), g = new Float64Array(N), hh = new Float64Array(N);
+      for (let y = 0; y < h; y++) { const o = y * w;
+        for (let i = 0; i < N; i++) pad[i] = sg * src[o + ref[i]];
+        for (let i = 0; i < N; i++) g[i] = (i % k === 0) ? pad[i] : (g[i - 1] > pad[i] ? g[i - 1] : pad[i]);
+        for (let i = N - 1; i >= 0; i--) hh[i] = (i === N - 1 || (i + 1) % k === 0) ? pad[i] : (hh[i + 1] > pad[i] ? hh[i + 1] : pad[i]);
+        for (let i = 0; i < w; i++) { const a = hh[i], c = g[Math.min(i + k - 1, N - 1)]; tmp[o + i] = sg * (a > c ? a : c); } } }
+    { const ref = line(h), N = h + 2 * r, G = new Float64Array(N * w), H = new Float64Array(N * w);
+      for (let i = 0; i < N; i++) { const so = ref[i] * w, go = i * w;
+        if (i % k === 0) for (let x = 0; x < w; x++) G[go + x] = sg * tmp[so + x];
+        else for (let x = 0; x < w; x++) { const v = sg * tmp[so + x], q = G[go - w + x]; G[go + x] = q > v ? q : v; } }
+      for (let i = N - 1; i >= 0; i--) { const so = ref[i] * w, go = i * w;
+        if (i === N - 1 || (i + 1) % k === 0) for (let x = 0; x < w; x++) H[go + x] = sg * tmp[so + x];
+        else for (let x = 0; x < w; x++) { const v = sg * tmp[so + x], q = H[go + w + x]; H[go + x] = q > v ? q : v; } }
+      for (let y = 0; y < h; y++) { const go = y * w, co = Math.min(y + k - 1, N - 1) * w, o = y * w; for (let x = 0; x < w; x++) { const a = H[go + x], c = G[co + x]; out[o + x] = sg * (a > c ? a : c); } } }
     return out;
   }
   // Purity-weighted guided filter of the edit delta D = m(T(x)-x): only local light/dark extremes vote in the
@@ -390,20 +403,24 @@
       // the level fields are low-pass (double box r=32), so they are built on a 1/4 grid and sampled bilinearly
       const F = SC >= .99 ? 2 : 1, w2 = Math.ceil(w / F), h2 = Math.ceil(h / F), n2 = w2 * h2, KB = odd(65 * SC / F), bx = (z) => box(box(z, w2, h2, KB), w2, h2, KB);
       const cell = new Int32Array(n), cnt = new Float64Array(n2), m2 = new Float64Array(n), wv = new Float64Array(n2), wy = new Float64Array(n2), Ns = [], Ds = [];
-      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const i = yy * w + xx, c = F === 2 ? (yy >> 1) * w2 + (xx >> 1) : i; cell[i] = c; cnt[c]++; m2[i] = m[i] * m[i]; }
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const i = yy * w + xx, c = F > 1 ? ((yy / F) | 0) * w2 + ((xx / F) | 0) : i; cell[i] = c; cnt[c]++; m2[i] = m[i] * m[i]; }
       // sparse levels: a pixel's weight is ~0 below t = li - 1.8 and ~m^2 above t = li + 1.8 (|z| > 12); only the levels in between
       // need the sigmoid, the saturated part is a running sum (pixels sorted by the level where they saturate)
       const ZC = 12, idx = [], kS = new Int32Array(n), cntK = new Int32Array(K + 1), cumW = new Float64Array(n2), cumY = new Float64Array(n2);
       for (let i = 0; i < n; i++) { if (m2[i] < 1e-8) { kS[i] = K; continue; } kS[i] = Math.min(K, Math.max(0, Math.floor((li[i] + ZC * soft - l0) / step) + 1)); cntK[kS[i]]++; idx.push(i); }
       const st = new Int32Array(K + 2); for (let k = 0; k <= K; k++) st[k + 1] = st[k] + cntK[k]; const ord = new Int32Array(st[K + 1]), fillp = st.slice();
       for (const i of idx) ord[fillp[kS[i]]++] = i;
-      const act = idx, lact = new Float64Array(act.length); for (let j = 0; j < act.length; j++) lact[j] = li[act[j]];
+      // per pixel 1/(1+exp((L-t)/soft)) = 1/(1+EL*Et): EL per pixel, Et per level, so no exp in the level loop.
+      // Pixels are bucketed by kS; at level k only buckets k+1..k+WB can be unsaturated and above t - ZC*soft.
+      const na = ord.length, lact = new Float64Array(na), EL = new Float64Array(na), Ma = new Float64Array(na), Yv = new Float64Array(na), Ca = new Int32Array(na), WB = Math.ceil(2 * ZC * soft / step) + 2;
+      for (let p = 0; p < na; p++) { const i = ord[p]; lact[p] = li[i]; EL[p] = Math.exp(Math.min((li[i] - l0) / soft, 700)); Ma[p] = m2[i]; Yv[p] = Yc[i]; Ca[p] = cell[i]; }
       for (let k = 0; k < K; k++) {
         const t = l0 + k * step; for (let p = st[k]; p < st[k + 1]; p++) { const i = ord[p], c = cell[i], mm = m2[i]; cumW[c] += mm; cumY[c] += mm * Yc[i]; }
         wv.set(cumW); wy.set(cumY);
         const tlo = t - ZC * soft;
-        for (let j = 0; j < act.length; j++) { const L = lact[j]; if (L < tlo || kS[act[j]] <= k) continue; const i = act[j], mm = m2[i];
-          const ww = mm / (1 + Math.exp(Math.min(Math.max((L - t) / soft, -40), 40))), c = cell[i]; wv[c] += ww; wy[c] += ww * Yc[i]; }
+        const Et = Math.exp(-(t - l0) / soft);
+        for (let p = st[k + 1], pe = st[Math.min(K, k + WB) + 1]; p < pe; p++) { if (lact[p] < tlo) continue;
+          const r = Ma[p] / (1 + EL[p] * Et), c = Ca[p]; wv[c] += r; wy[c] += r * Yv[p]; }
         for (let c = 0; c < n2; c++) { wv[c] /= cnt[c]; wy[c] /= cnt[c]; }
         Ns.push(bx(wy)); Ds.push(bx(wv));
       }
@@ -478,7 +495,7 @@
       ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); sT[i] = Math.log2(Math.max(YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], 1e-6) / Y);
       const L = Math.max(q[3 * i], 1e-3); A[i] = q[3 * i + 1] / L; B[i] = q[3 * i + 2] / L;
       const ww = m[i] * m[i]; W[i] = ww; wl[i] = ww * li[i]; ws[i] = ww * sb[i]; wa[i] = ww * A[i]; wb[i] = ww * B[i]; }
-    const den = gblur(W, w, h, sigma), gl = gblur(wl, w, h, sigma), gsb = gblur(ws, w, h, sigma), ga = gblur(wa, w, h, sigma), gb = gblur(wb, w, h, sigma);
+    const den = gblurL(W, w, h, sigma), gl = gblurL(wl, w, h, sigma), gsb = gblurL(ws, w, h, sigma), ga = gblurL(wa, w, h, sigma), gb = gblurL(wb, w, h, sigma);
     const lis = gblur(li, w, h, 4 * SC), sbs = gblur(sb, w, h, 4 * SC), sTs = gblur(sT, w, h, 4 * SC), g = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const dn = Math.max(den[i], 1e-6), d = lis[i] - gl[i] / dn, fl = Math.min(gsb[i] / dn - kappa * Math.max(d, 0) - beta * Math.max(-d, 0), sTs[i]);
@@ -533,9 +550,9 @@
   let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
   function pairGate(pts, img) {
     const { w, h, n } = img, K = pts.length, g = new Float32Array(n); if (K < 2) return g;
-    const supp = pts.map(p => gblur(Float64Array.from(p.m), w, h, PGS * SC));
+    const supp = pts.map(p => gblurL(Float64Array.from(p.m), w, h, PGS * SC));
     for (let i = 0; i < n; i++) { let s1 = 0, s2 = 0; for (let k = 0; k < K; k++) { const v = supp[k][i]; if (v > s1) { s2 = s1; s1 = v; } else if (v > s2) s2 = v; } g[i] = smooth((s2 - PGT) / (3 * PGT)); }
-    const gs = gblur(Float64Array.from(g), w, h, PGS * SC / 2); for (let i = 0; i < n; i++) g[i] = gs[i];
+    const gs = gblurL(Float64Array.from(g), w, h, PGS * SC / 2); for (let i = 0; i < n; i++) g[i] = gs[i];
     return g;
   }
   function blendPair(y, ys, g) { for (let i = 0; i < g.length; i++) { const t = g[i]; if (t <= 0) continue; for (let c = 0; c < 3; c++) { const j = 3 * i + c; y[j] += t * (ys[j] - y[j]); } } }
@@ -550,6 +567,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
