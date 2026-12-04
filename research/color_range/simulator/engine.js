@@ -151,21 +151,65 @@
     return lut;
   }
   const lookup = (lut, x) => { const n = lut.length - 1, f = Math.min(Math.max(x, 0), 1) * n, i = Math.min(Math.floor(f), n - 1), t = f - i; return lut[i] + t * (lut[i + 1] - lut[i]); };
-  const CMAX = .32;
+  const CMAX = .5;
+  // The saturation curve's axis is C / cmaxAt(h, L) = (C/L) / (largest C/L of that hue in Rec.2020).
+  // The data are scene-referred floats (a channel can exceed 1), so the gamut is a cone: C/L has one maximum per hue.
+  // Rec.2020 rather than ProPhoto, whose cone reaches imaginary cyans (C/L up to 5.8) and would make the curve useless there.
+  const S2R = [[.6274, .3293, .0433], [.0691, .9195, .0114], [.0164, .0880, .8956]];
+  const GAMUTS = { prophoto: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], rec2020: S2R.map(r => [0, 1, 2].map(j => r[0] * P2S[0][j] + r[1] * P2S[1][j] + r[2] * P2S[2][j])) };
+  let GM = GAMUTS.rec2020, CMT = null;
+  function setGamut(k) { GM = GAMUTS[k]; CMT = null; }
+  function cmaxTable() { // max C/L per hue degree (361 entries, wraps)
+    const T = new Float32Array(361), o = [0, 0, 0], L = .5;
+    for (let i = 0; i < 360; i++) {
+      const ca = Math.cos(i * Math.PI / 180), sa = Math.sin(i * Math.PI / 180); let lo = 0, hi = 8;
+      for (let k = 0; k < 26; k++) { const c = .5 * (lo + hi); fromLab(L, c * ca, c * sa, o); const v0 = GM[0][0] * o[0] + GM[0][1] * o[1] + GM[0][2] * o[2], v1 = GM[1][0] * o[0] + GM[1][1] * o[1] + GM[1][2] * o[2], v2 = GM[2][0] * o[0] + GM[2][1] * o[1] + GM[2][2] * o[2]; if (Math.min(v0, v1, v2) >= -1e-9) lo = c; else hi = c; }
+      T[i] = lo / L;
+    }
+    T[360] = T[0]; return T;
+  }
+  function cmaxAt(h, L) {
+    if (!CMT) CMT = cmaxTable();
+    const fh = ((h % 360) + 360) % 360, i = Math.min(Math.floor(fh), 359), th = fh - i;
+    return Math.max(L, 1e-3) * (CMT[i] + th * (CMT[i + 1] - CMT[i]));
+  }
+  // Separate / unify the hue interval between two anchors (design doc "local 2-point" candidate): returns the hue shift (deg) per original hue, 0.1 deg steps.
+  // s > 0: arc x 2^s, the outward move of each end limited to .45 w tanh; s < 0: arc x (1+s), s = -1 collapses to the middle hue. Identity outside the guards (w beyond each end).
+  function pairLUT(h1, h2, s) {
+    const N = 3600, lut = new Float32Array(N + 1), gs = ((h2 - h1 + 540) % 360) - 180, g = Math.abs(gs), half = g / 2, c = h1 + gs / 2;
+    if (g < 1 || !s) return lut;
+    const w = Math.min(g, (360 - g) / 3, 30), e = s > 0 ? half + .45 * w * Math.tanh(half * (Math.pow(2, s) - 1) / (.45 * w)) : half * (1 + Math.max(s, -1));
+    const sec = (half + w - e) / w, m0 = Math.min(e / half, 3 * sec) * w, m1 = w;
+    for (let i = 0; i <= N; i++) {
+      const d = ((i / 10 - c + 540) % 360 + 360) % 360 - 180, ad = Math.abs(d); let out;
+      if (ad <= half) out = ad * e / half;
+      else if (ad < half + w) { const t = (ad - half) / w, t2 = t * t, t3 = t2 * t; out = (2 * t3 - 3 * t2 + 1) * e + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * (half + w) + (t3 - t2) * m1; }
+      else out = ad;
+      lut[i] = (d < 0 ? -1 : 1) * (out - ad);
+    }
+    return lut;
+  }
 
   // Edit of one anchor: returns the edited colour of (x0,x1,x2) in o.
   // dh: hue rotation in degrees (wheel drag). cLUT: saturation curve on OKLab C/CMAX (C' = f(C), a,b scaled).
   // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
   function editor(op) {
-    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, doLab = op.dh !== 0 || cL;
+    const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, hL = op.hLUT, doLab = op.dh !== 0 || cL || hL;
     const q = [0, 0, 0], r = [0, 0, 0];
     return function (x0, x1, x2, o) {
       let t0 = x0, t1 = x1, t2 = x2;
       if (doLab || lL) toLab(x0, x1, x2, q);
       if (doLab) {
-        let a = q[1], b = q[2], k = 1;
-        if (cL) { const C = Math.hypot(a, b); if (C > 1e-6) { const u = C / CMAX; k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; } }
-        fromLab(q[0], k * (a * ct - b * st), k * (a * st + b * ct), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
+        let a = q[1], b = q[2], k = 1, c2 = ct, s2 = st;
+        if (cL || hL) {
+          const C = Math.hypot(a, b);
+          if (C > 1e-6) {
+            const h = Math.atan2(b, a) * 180 / Math.PI;
+            if (cL) { const u = C / cmaxAt(h, q[0]); k = u <= 1 ? lookup(cL, u) / u : lookup(cL, 1); if (!(k >= 0)) k = 0; }
+            if (hL) { const f = (((h % 360) + 360) % 360) * 10, i = Math.min(Math.floor(f), 3599), tt = (op.dh + hL[i] + (f - i) * (hL[i + 1] - hL[i])) * Math.PI / 180; c2 = Math.cos(tt); s2 = Math.sin(tt); }
+          }
+        }
+        fromLab(q[0], k * (a * c2 - b * s2), k * (a * s2 + b * c2), r); t0 = r[0]; t1 = r[1]; t2 = r[2];
       }
       if (lL && q[0] > 1e-4) {
         const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
@@ -285,12 +329,13 @@
   }
   // mode 'strong' = R89 wgf32s, 'strongn' = R89b wgf32n (never weaker than the direct edit), 'safe' = R89 wgfmix32. y is edited in place; m is the range of this point.
   function applyPointEdge(y, m, op, img, mode, mix, px, t) {
+    if (mode === 'olipisos' || mode === 'olipisos1') { const x = Float32Array.from(y); applyIsos(y, m, op, img, mode === 'olipisos' ? .4 : .1, mode === 'olipisos'); return applyOlip(y, x, m, op, img, .9); }
     if (mode === 'os') return applyOneSided(y, m, op, img, px, t || 0, .85);
     if (mode === 'rampisos') { const x = Float32Array.from(y); applyIsos(y, m, op, img, .4, true); return applyRamp(y, x, op, img, px, .10); }
     if (mode === 'isos') return applyIsos(y, m, op, img, .4, true);
     if (mode === 'isos1') return applyIsos(y, m, op, img, .1, false);
     if (mode === 'gain') { // hue/saturation: strong + keep-inside on the additive delta; lightness: the same fit on the log2 exposure gain
-      if (op.dh || op.cLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null }, img, 'strongn');
+      if (op.dh || op.cLUT || op.hLUT) applyPointEdge(y, m, { dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, lLUT: null }, img, 'strongn');
       if (op.lLUT) {
         const n = img.n, ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], lg = new Float32Array(3 * n), x = Float32Array.from(y);
         for (let i = 0; i < n; i++) { ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o);
@@ -322,9 +367,13 @@
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
   // edited luminance and by the strong+keep-inside lift. Port of research/color_range/r89/edge_order.py isos().
   function applyIsos(y, m, op, img, delta, cap) {
-    const { w, h, n } = img, x = Float32Array.from(y), Yof = (a, i) => YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2];
-    const yc = Float32Array.from(x); applyPoint(yc, m, op);
-    const yn = Float32Array.from(x); if (cap) applyPointEdge(yn, m, op, img, 'strongn');
+    const x = Float32Array.from(y), yc = Float32Array.from(x); applyPoint(yc, m, op);
+    const yn = cap ? Float32Array.from(x) : null; if (cap) applyPointEdge(yn, m, op, img, 'strongn');
+    isosCore(y, x, yc, m, img, delta, yn);
+  }
+  // Tone-order deficit lift (R89d). x = input, yc = edited, m = range; yn (optional) = cap from wgf32n. Writes y.
+  function isosCore(y, x, yc, m, img, delta, yn, gate) {
+    const { w, h, n } = img, cap = !!yn, Yof = (a, i) => YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2];
     const li = new Float64Array(n), lc = new Float64Array(n), lw = new Float64Array(n), Yc = new Float64Array(n);
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i < n; i++) { const Yi = Math.max(Yof(x, i), 1e-6); Yc[i] = Math.max(Yof(yc, i), 1e-6); li[i] = Math.log2(Yi); lc[i] = Math.log2(Yc[i]);
@@ -335,12 +384,24 @@
       const l0 = Math.floor(lo) - 1, K = Math.ceil((hi + 1 - l0) / step) + 1;
       const k0 = new Int32Array(n), u = new Float32Array(n), num = new Float64Array(n), den = new Float64Array(n);
       for (let i = 0; i < n; i++) { const f = Math.min(Math.max((lis[i] - delta - l0) / step, 0), K - 1.001); k0[i] = Math.floor(f); u[i] = f - k0[i]; }
-      const bx = (z) => box(box(z, w, h, 65), w, h, 65), wv = new Float64Array(n), wy = new Float64Array(n);
+      // the level fields are low-pass (double box r=32), so they are built on a 1/4 grid and sampled bilinearly
+      const F = 2, w2 = Math.ceil(w / F), h2 = Math.ceil(h / F), n2 = w2 * h2, bx = (z) => box(box(z, w2, h2, 33), w2, h2, 33);
+      const cell = new Int32Array(n), cnt = new Float64Array(n2), m2 = new Float64Array(n), wv = new Float64Array(n2), wy = new Float64Array(n2), Ns = [], Ds = [];
+      for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const i = yy * w + xx, c = (yy >> 1) * w2 + (xx >> 1); cell[i] = c; cnt[c]++; m2[i] = m[i] * m[i]; }
       for (let k = 0; k < K; k++) {
-        const t = l0 + k * step;
-        for (let i = 0; i < n; i++) { const ww = m[i] * m[i] / (1 + Math.exp(Math.min(Math.max((li[i] - t) / soft, -40), 40))); wv[i] = ww; wy[i] = ww * Yc[i]; }
-        const N = bx(wy), D = bx(wv);
-        for (let i = 0; i < n; i++) { if (k0[i] === k) { num[i] += (1 - u[i]) * N[i]; den[i] += (1 - u[i]) * D[i]; } else if (k0[i] + 1 === k) { num[i] += u[i] * N[i]; den[i] += u[i] * D[i]; } }
+        const t = l0 + k * step; wv.fill(0); wy.fill(0);
+        for (let i = 0; i < n; i++) { const mm = m2[i]; if (mm < 1e-8) continue; const ww = mm / (1 + Math.exp(Math.min(Math.max((li[i] - t) / soft, -40), 40))), c = cell[i]; wv[c] += ww; wy[c] += ww * Yc[i]; }
+        for (let c = 0; c < n2; c++) { wv[c] /= cnt[c]; wy[c] /= cnt[c]; }
+        Ns.push(bx(wy)); Ds.push(bx(wv));
+      }
+      for (let yy = 0; yy < h; yy++) {
+        const fy = Math.min(Math.max((yy + .5) / F - .5, 0), h2 - 1), y0 = Math.min(Math.floor(fy), h2 - 2 < 0 ? 0 : h2 - 2), ty = fy - y0, y1 = Math.min(y0 + 1, h2 - 1);
+        for (let xx = 0; xx < w; xx++) {
+          const fx = Math.min(Math.max((xx + .5) / F - .5, 0), w2 - 1), x0 = Math.min(Math.floor(fx), w2 - 2 < 0 ? 0 : w2 - 2), tx = fx - x0, x1 = Math.min(x0 + 1, w2 - 1);
+          const i = yy * w + xx, a00 = y0 * w2 + x0, a01 = y0 * w2 + x1, a10 = y1 * w2 + x0, a11 = y1 * w2 + x1, c00 = (1 - tx) * (1 - ty), c01 = tx * (1 - ty), c10 = (1 - tx) * ty, c11 = tx * ty;
+          const sm = (Z) => c00 * Z[a00] + c01 * Z[a01] + c10 * Z[a10] + c11 * Z[a11], k = k0[i], uu = u[i];
+          num[i] = (1 - uu) * sm(Ns[k]) + uu * sm(Ns[k + 1]); den[i] = (1 - uu) * sm(Ds[k]) + uu * sm(Ds[k + 1]);
+        }
       }
       const clo = box(runExt(runExt(lcs, w, h, 49, true), w, h, 49, false), w, h, 5), gw = cap ? gblur(lw, w, h, 4) : lw;
       for (let i = 0; i < n; i++) {
@@ -349,7 +410,7 @@
       }
     }
     const gs = gblur(g, w, h, 2);
-    for (let i = 0; i < n; i++) { const f = Math.pow(2, gs[i]); y[3 * i] = yc[3 * i] * f; y[3 * i + 1] = yc[3 * i + 1] * f; y[3 * i + 2] = yc[3 * i + 2] * f; }
+    for (let i = 0; i < n; i++) { const f = Math.pow(2, gs[i] * (gate ? gate[i] : 1)); y[3 * i] = yc[3 * i] * f; y[3 * i + 1] = yc[3 * i + 1] * f; y[3 * i + 2] = yc[3 * i + 2] * f; }
   }
 
   // ---------- R90c: bright side of the same object must not be overtaken by the lifted interior
@@ -358,7 +419,7 @@
   // is slope-limited (k stops less per input stop above the bright end of the decided range). Hue/saturation use m.
   function applyOneSided(y, m, op, img, px, t, k) {
     const { n } = img, x = Float32Array.from(y);
-    applyPoint(y, m, { dh: op.dh, cLUT: op.cLUT, lLUT: null });
+    applyPoint(y, m, { dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, lLUT: null });
     if (!op.lLUT) return;
     const mo = guided(img, rawRange(img, px, t, true).m); for (let i = 0; i < n; i++) if (m[i] > mo[i]) mo[i] = m[i];
     const ed = editor({ dh: 0, cLUT: null, lLUT: op.lLUT }), o = [0, 0, 0], sf = new Float32Array(n), l = new Float32Array(n), ins = [];
@@ -392,6 +453,28 @@
         const v = Y * rs[j] * (1 + ma * (g - 1)) * rk[j]; if (v > P) P = v; }
       const f = P / lumP(y, i); if (f > 1) { y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f; }
     }
+  }
+
+  // 'olip' (R90c theory member): same-chromaticity pixels brighter than the local in-range mean get a slope-limited
+  // lift: stops >= sref - kappa*(l - lref), capped by the full edit. y: edited base, x: input. Port of r90c_theory.olip.
+  function applyOlip(y, x, m, op, img, kappa) {
+    if (!op.lLUT) return;
+    const { w, h, n, q } = img, beta = 2, sigma = 32, sc = .10, shh = 6, sup0 = .03, ed = editor(op), o = [0, 0, 0];
+    const li = new Float64Array(n), sb = new Float64Array(n), sT = new Float64Array(n), W = new Float64Array(n), wl = new Float64Array(n), ws = new Float64Array(n), wa = new Float64Array(n), wb = new Float64Array(n), A = new Float64Array(n), B = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const Y = lumP(x, i); li[i] = Math.log2(Y); sb[i] = Math.log2(lumP(y, i) / Y);
+      ed(x[3 * i], x[3 * i + 1], x[3 * i + 2], o); sT[i] = Math.log2(Math.max(YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], 1e-6) / Y);
+      const L = Math.max(q[3 * i], 1e-3); A[i] = q[3 * i + 1] / L; B[i] = q[3 * i + 2] / L;
+      const ww = m[i] * m[i]; W[i] = ww; wl[i] = ww * li[i]; ws[i] = ww * sb[i]; wa[i] = ww * A[i]; wb[i] = ww * B[i]; }
+    const den = gblur(W, w, h, sigma), gl = gblur(wl, w, h, sigma), gsb = gblur(ws, w, h, sigma), ga = gblur(wa, w, h, sigma), gb = gblur(wb, w, h, sigma);
+    const lis = gblur(li, w, h, 4), sbs = gblur(sb, w, h, 4), sTs = gblur(sT, w, h, 4), g = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const dn = Math.max(den[i], 1e-6), d = lis[i] - gl[i] / dn, fl = Math.min(gsb[i] / dn - kappa * Math.max(d, 0) - beta * Math.max(-d, 0), sTs[i]);
+      const ar = ga[i] / dn, br = gb[i] / dn, dc = Math.log(Math.max(Math.hypot(A[i], B[i]), 1e-4) / Math.max(Math.hypot(ar, br), 1e-4)) / sc;
+      const dh = ((((Math.atan2(B[i], A[i]) - Math.atan2(br, ar)) * 180 / Math.PI) + 540) % 360 - 180) / shh;
+      g[i] = Math.exp(-.5 * (dc * dc + dh * dh)) * smooth(den[i] / sup0) * Math.max(fl - sbs[i], 0);
+    }
+    const gg = gblur(g, w, h, 2);
+    for (let i = 0; i < n; i++) { const f = Math.pow(2, gg[i]); y[3 * i] *= f; y[3 * i + 1] *= f; y[3 * i + 2] *= f; }
   }
   // Research reference op (kept for the Python cross-check): hue/sat in ACM units, exposure-type lightness.
   function applyPointACM(y, m, op) {
@@ -431,6 +514,18 @@
     return rgba;
   }
 
-  const API = { wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX };
+  // Where two anchors' ranges meet (lantern _DSF6470: blue fringe against an almost neutral wall), each range covers the shared edge
+  // only partly and the partial edits leave a dark band. There the chosen result is blended toward the same anchors done with the
+  // strong version + keep inside (wgf32n), whose colour-guided refit carries each edit to same-coloured pixels. pts: [{m}].
+  let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
+  function pairGate(pts, img) {
+    const { w, h, n } = img, K = pts.length, g = new Float32Array(n); if (K < 2) return g;
+    const supp = pts.map(p => gblur(Float64Array.from(p.m), w, h, PGS));
+    for (let i = 0; i < n; i++) { let s1 = 0, s2 = 0; for (let k = 0; k < K; k++) { const v = supp[k][i]; if (v > s1) { s2 = s1; s1 = v; } else if (v > s2) s2 = v; } g[i] = smooth((s2 - PGT) / (3 * PGT)); }
+    const gs = gblur(Float64Array.from(g), w, h, PGS / 2); for (let i = 0; i < n; i++) g[i] = gs[i];
+    return g;
+  }
+  function blendPair(y, ys, g) { for (let i = 0; i < g.length; i++) { const t = g[i]; if (t <= 0) continue; for (let c = 0; c < 3; c++) { const j = 3 * i + c; y[j] += t * (ys[j] - y[j]); } } }
+  const API = { setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
