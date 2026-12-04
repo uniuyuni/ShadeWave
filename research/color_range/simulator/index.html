@@ -89,7 +89,7 @@ a{color:var(--acc)}
     <div class="side">
       <div class="card">
         <div class="ttl">補正の方式<span class="sp"></span><span class="val">試作の見比べ用</span></div>
-        <div class="bar" style="margin:0"><button class="small on" id="mCurve">点ごとのカーブ(今)</button><button class="small" id="mMask">マスク+基本補正</button></div>
+        <div class="bar" style="margin:0"><button class="small on" id="mCurve">点ごとのカーブ(今)</button><button class="small" id="mMask">マスク+基本補正</button><button class="small" id="mColor">色の調整(全体)</button></div>
         <div class="hint" id="methodHint"></div>
       </div>
       <div class="anchors" id="anchors"></div>
@@ -104,7 +104,16 @@ a{color:var(--acc)}
         <div class="ttl"><button id="cSat" class="small on">彩度</button><button id="cLight" class="small">明度</button><span class="sp"></span><button class="small" id="curveReset">戻す</button></div>
         <canvas class="pad" id="curve" width="560" height="560"></canvas>
         <div class="hint" id="curveHint"></div>
+        <div class="bar" style="margin:6px 0 0"><span class="small" style="opacity:.8">彩度の横軸</span><button class="small on" id="axRel">色相ごとの最大に対する割合(今)</button><button class="small" id="axCl">彩度÷明度</button><button class="small" id="axAbs">彩度そのまま</button></div>
         <div class="bar" id="lsBar" style="margin:6px 0 0"><span class="small" style="opacity:.8">彩度を下げる時の範囲</span><button class="small" id="lsOld">今まで</button><button class="small on" id="lsNew">薄い側も含める(R91)</button></div>
+      </div>
+
+      <div class="card" id="colorCard" style="display:none">
+        <div class="ttl">色の調整の効く場所</div>
+        <div class="bar" style="margin:0"><button class="small on" id="scW">色相の窓で全体(採用案)</button><button class="small" id="scR">各点のスポイト範囲(比較用)</button></div>
+        <div class="row" id="winRow"><label for="win">窓の幅</label><input type="range" id="win" min="10" max="90" step="5" value="40"><output id="winOut">±40°</output></div>
+        <div class="bar" id="narRow" style="margin:6px 0 0"><span class="small" style="opacity:.8">マスクで絞る</span><button class="small on" id="nr-1">なし</button><button class="small" id="nr0">A の範囲</button><button class="small" id="nr1">B の範囲</button><button class="small" id="nr2">C の範囲</button></div>
+        <div class="hint">色相の窓: 各点の色相を中心に、幅の中だけなめらかに効きます(端に向かって弱まる)。動かした色相が大きい時は、色の並びが入れ替わらないよう窓を自動で広げます。灰色に近い色(彩度 .005〜.03)は弱めます。2 点の間の分離・統合も同じく全体にかかります。マスクで絞る = その点のスポイト範囲の中だけにする。この方式では縁の補正は使いません。</div>
       </div>
 
       <div class="card" id="basicCard" style="display:none">
@@ -167,7 +176,7 @@ const PHOTOS = [
 const NAMES=["A","B","C"], COLORS=["--p1","--p2","--p3"];
 const ID=()=>[[0,0],[1,1]];
 const newPoint=(px,on)=>({on,px:px?px.slice():null,h0:null,neutral:false,dh:0,ex:0,sk:1,sat:ID(),light:ID(),shade:0,mask:null,maskKey:"",histL:null,histC:null,lut:{}});
-const state={photo:null,view:"after",active:0,per:{},pair:{},imgs:{},curveKind:"sat",edge:"none",lowSat:true,method:"curve"};
+const state={photo:null,view:"after",active:0,per:{},pair:{},imgs:{},curveKind:"sat",edge:"none",lowSat:true,method:"curve",scope:"win",win:40,narrow:-1,axis:"rel"};
 const PAIRS=[[0,1],[1,2],[0,2]];
 const $=id=>document.getElementById(id);
 const cv=$("cv"),ctx=cv.getContext("2d"),mk=$("mk"),busy=$("busy");
@@ -215,14 +224,14 @@ function refresh(){
   const pts=cur();
   ancEls.forEach((el,i)=>{const p=pts[i];el.d.classList.toggle("active",i===state.active);
     el.tog.textContent=p.on?"オン":"オフ";el.tog.classList.toggle("on",p.on);
-    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2))}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(parts.length===0)parts.push("補正なし")}
+    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2))}else if(state.method==="color"){if(curveChanged(p.sat))parts.push("彩度カーブ")}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(parts.length===0)parts.push("補正なし")}
     el.st.textContent=parts.join("・");el.d.style.opacity=p.px&&!p.on?.6:1});
   const p=act();$("hueVal").textContent=p.px?(p.neutral?"無彩色の点 ":"")+fmtDh(p.dh):"";
   if(state.photo){const pr=state.pair[state.photo.key];PAIRS.forEach(([i,j],k)=>{const ok=liveHue(pts[i])&&liveHue(pts[j]);pairEls[k].inp.disabled=!ok;pairEls[k].inp.value=Math.round(pr[k]*100);pairEls[k].out.textContent=pr[k]?(pr[k]>0?"+":"")+pr[k]:"0";pairEls[k].inp.parentNode.style.opacity=ok?1:.45})}
   $("bEx").value=Math.round(p.ex*100);$("bExOut").textContent=fmtEx(p.ex);$("bSat").value=Math.round(p.sk*100);$("bSatOut").textContent="×"+p.sk.toFixed(2);
   $("shade").value=Math.round(p.shade*100);$("shadeOut").textContent=p.shade?String(p.shade):"0";
   $("curveHint").textContent=state.curveKind==="sat"
-    ?"横軸 = 元の彩度(その色相でいちばん鮮やかな色を 1 とした割合。明るさで割ってあるので、露出を変えても位置は動きません)、縦軸 = 補正後の彩度。灰色は選んでいる点の範囲にある彩度の分布。左下(彩度 0)は固定で、無彩色に色を付けません。クリックで点を追加、右クリック(またはダブルクリック)で削除。"
+    ?"横軸 = 元の彩度("+({rel:"その色相でいちばん鮮やかな色を 1 とした割合。明るさで割ってあるので、露出を変えても位置は動きません",cl:"彩度÷明度。どの色相も同じ目盛り(0.6 で右端)。黄色のように最大が低い色相は左に寄ります",abs:"OKLab の彩度そのもの(0.3 で右端)。露出を変えると位置が動きます"}[state.axis])+")、縦軸 = 補正後の彩度。灰色は選んでいる点の範囲にある彩度の分布。左下(彩度 0)は固定で、無彩色に色を付けません。クリックで点を追加、右クリック(またはダブルクリック)で削除。"
     :"横軸 = 元の明度(OKLab L)、縦軸 = 補正後の明度。リニアの倍率でかけるので露出型と同じ性質です(全体を 1.26 倍に持ち上げると露出 +1 段)。クリックで点を追加、右クリック(またはダブルクリック)で削除。";
   drawMarkers();drawWheel();drawCurve();
 }
@@ -236,6 +245,7 @@ $("note").innerHTML='<b>この画面で使っている決定事項</b><ul>'+
  '<li>影側: 2 点目スポイトの代わりのスライダー(0〜1.5、初期 0)</li>'+
  '<li>明度: カーブをリニアの倍率でかける露出型。彩度: OKLab C のカーブ。横軸は (C÷L) ÷(その色相で Rec.2020 が出せる最大の C÷L)。ProPhoto の最大は実在しないシアンまで含むので使わない。右端より鮮やかな色はカーブ右端の倍率のまま(試作、資料では未決)</li>'+
  '<li>表示: 今の表示(sRGB へ放射状に寄せる)</li>'+
+ '<li>色の調整(全体)(試作、12/4): 彩度カーブ・3 点色相・2 点の分離統合を、各点の色相を中心にした窓(上げ下げが cos の形、幅は ±10〜90°、動かす量の 1.6 倍より狭くはしない)と、彩度 .005〜.03 で弱める門で画像全体にかける。窓が重なる所は各点の重みを合計 1 以下にそろえて混ぜる。マスクで絞ると、その点のスポイト範囲を掛ける。彩度の横軸は 3 案を切替(色相ごとの Rec.2020 最大に対する割合 / 彩度÷明度を 0.6 で割ったもの / OKLab の彩度を 0.3 で割ったもの)</li>'+
  '<li>補正の方式(試作、12/4): マスク+基本補正=スポイトの範囲をマスクとして独立させ、中を露出(リニア倍率)・彩度(OKLab C の倍率)・色相の一律補正で変える。仕上がり = 補正前×(1−マスク)+補正後×マスクで、今の方式と同じ混ぜ方。違いは補正量が元の色によらず一定なこと(カーブ方式は、カーブの形しだいでマスクの薄い所の色がさらに弱く補正される)。縁の補正と R91 の切替はどちらの方式でも効く</li>'+
  '<li>点同士は A → B → C の順に重ねがけ。範囲はどれも元画像で測る</li>'+
  '<li>縁の補正(R89、試用): なし=今の方式。強い版=補正量を、近くの明るい端と暗い端の画素だけを手がかりに縁へ引き直す(重み付きガイデッドフィルタ、半径 32)。ぼけた縁の暗い帯が消えるが、範囲外の細い隙間も明るくなる。強い版+内側保持=範囲の内側は今の補正より弱めない版(R89b wgf32n、内側の段数の目減りとムラを防ぐ)。倍率版=明度は足す量ではなく露出の倍率(段数)で同じ当て直しをし、内側は弱めない(にじみが強い版の 1/2〜1/3)。色相・彩度は強い版+内側保持と同じ。新案 isos(R89d)=範囲の内側は今のまま、補正後に縁が内側より暗くなる「明暗の逆転」の分だけを、なめらかな段数で縁に上乗せ(計算は 1 点 2〜3 秒。なめらかな部分を 1/2 の解像度で計算して速くした)。os085(R90c)=スポイトより明るい側では範囲の明るさ条件を外し、明るい画素ほど持ち上げを減らして内側に追い越されないようにする(縁の処理なし)。ramp+isos(R90c)=isos のあと、同じ色(色相と彩度÷明度)で自分より暗い場合の仕上がりを下回らないよう、明るい画素を持ち上げる。olip+isos(R90c 推奨)=isos のあと、近くの範囲内と同じ色みで、それより明るい画素にだけ「追い越されない最低限」の持ち上げを足す。olip+isos 調整版=縁の部分を isos 調整版にしたもの。彩度を下げる時の範囲(R91): 薄い側も含める=彩度カーブが彩度を下げる形のとき、その分だけはスポイトより彩度の低い同じ色も外さない(彩度を下げても色は増えないため。灰色に近い彩度 0.01 未満は対象外)。明度と色相は今までの範囲のまま。灯籠の青いにじみの残りが 25%→10%。olip+isos 調整版+境目=2 点以上の範囲が接する所(灯籠の青い縁とクリームの壁など)だけ「強い版+内側保持」に寄せたもの。境目ではどちらの範囲も半分しか効かず、足しても補正が足りずに帯になるため。強い版は色の近い画素へ補正を運び直すので帯が消える。境目から離れた所は olip+isos 調整版のまま(計算は 2 倍ほどかかる)。isos 調整版=逆転とみなす差を 0.4 段→0.1 段にし、強い版による上限を外したもの(範囲に半分しか入らない葉の輪っかを消す、他の写真のにじみは増える)。安全版(改善が半分)は全写真で強い版が良いとの判定で外した。どちらも 1 点あたり 1〜3 秒かかるので、操作が止まってから描き直す。R67 の混色処理は縁に盛り上がりが出て不採用</li></ul>'+
@@ -281,6 +291,8 @@ function drawWheel(){
   if(!state.photo)return;const pts=cur(),pops=pairOps(),psh=pts.map(p=>p.px&&p.h0!==null&&liveHue(p)?pairShift(p.h0,pops):0);
   const live=pts.map((p,i)=>({p,i})).filter(o=>o.p.px&&o.p.h0!==null&&o.p.on);
   if(live.length>1){wx.strokeStyle="rgba(255,255,255,.9)";wx.lineWidth=3;wx.beginPath();live.forEach((o,k)=>{const [x,y]=angPos(o.p.h0+psh[o.i]+o.p.dh,PR);k?wx.lineTo(x,y):wx.moveTo(x,y)});if(live.length>2)wx.closePath();wx.stroke()}
+  if(state.method==="color"&&state.scope==="win")pts.forEach((p,i)=>{if(!p.px||p.h0===null||!p.on||p.neutral)return;const W=Math.max(state.win,1.6*Math.abs(p.dh));
+    wx.strokeStyle=css(COLORS[i]);wx.globalAlpha=.45;wx.lineWidth=10;wx.beginPath();wx.arc(WCX,WCX,PR-34-12*i,-(p.h0+W)*Math.PI/180,-(p.h0-W)*Math.PI/180);wx.stroke();wx.globalAlpha=1});
   pts.forEach((p,i)=>{if(!p.px||p.h0===null)return;const col=css(COLORS[i]),a=i===state.active,h=p.h0+psh[i]+p.dh,sh=psh[i]+p.dh;
     wx.globalAlpha=p.on?1:.4;
     const [ox,oy]=angPos(p.h0,PR);wx.strokeStyle="rgba(255,255,255,.9)";wx.lineWidth=2;wx.beginPath();wx.arc(ox,oy,9,0,Math.PI*2);wx.stroke();
@@ -391,9 +403,14 @@ function editsOf(p,st){
   if(state.method==="mask"){const ck=p.sk,eg=Math.pow(2,p.ex);if(!(p.dh||ck!==1||eg!==1))return[];
     if(state.lowSat&&ck<1){const r=[{m:lowOf(p,st),op:{dh:0,ck,cLUT:null,lLUT:null},plain:true}];if(p.dh||eg!==1)r.push({m:p.mask,op:{dh:p.dh,eg,cLUT:null,lLUT:null}});return r}
     return[{m:p.mask,op:{dh:p.dh,ck,eg,cLUT:null,lLUT:null}}]}
-  const cL=lutOf(p,"sat"),lL=lutOf(p,"light"),sp=satSplit(p,st);
+  const cL=lutOf(p,"sat"),lL=state.method==="color"?null:lutOf(p,"light"),sp=satSplit(p,st);
   if(sp){const r=[{m:sp.w,op:{dh:0,cLUT:sp.cL,lLUT:null},plain:true}];if(p.dh||lL)r.push({m:p.mask,op:{dh:p.dh,cLUT:null,lLUT:lL}});return r}
   return p.dh||cL||lL?[{m:p.mask,op:{dh:p.dh,cLUT:cL,lLUT:lL}}]:[]}
+// colour tool on the whole image: hue window x low-chroma gate (engine colorTool); pair edits summed into one hue-shift table
+function colorWin(y,st){const pts=cur().filter(p=>p.on&&p.px&&p.h0!==null&&!p.neutral).map(p=>({h0:p.h0,dh:p.dh,cLUT:lutOf(p,"sat"),W:state.win}));
+  const po=pairOps();let PH=null;if(po.length){PH=new Float32Array(3601);po.forEach(o=>{for(let i=0;i<=3600;i++)PH[i]+=o.op.hLUT[i]})}
+  const nm=state.narrow>=0?cur()[state.narrow]:null;if(nm&&!(nm.on&&nm.mask))return;
+  E.colorTool(y,st.img,{pts,pairHL:PH,mask:nm?nm.mask:null})}
 function lutOf(p,kind){if(!curveChanged(p[kind]))return null;return p.lut[kind]||(p.lut[kind]=E.curveLUT(p[kind],1024))}
 function paintNow(){
   const P=state.photo,st=state.imgs[P&&P.key];if(!st||!st.img)return;const id=ctx.createImageData(P.w,P.h);
@@ -402,13 +419,15 @@ function paintNow(){
     for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+v*(255-g);d[4*i]=d[4*i+1]=d[4*i+2]=o;d[4*i+3]=255}}
   else{const ek=edgeKey(),c=st.edgeCache;
     if(ek&&c&&c.key===ek)id.data.set(c.data);
-    else{const y=Float32Array.from(st.img.x);pairOps().forEach(o=>E.applyPoint(y,o.m,o.op));
-      cur().forEach(p=>{if(!p.on||!p.mask)return;editsOf(p,st).forEach(e=>E.applyPoint(y,e.m,e.op))});
+    else{const y=Float32Array.from(st.img.x);
+      if(state.method==="color"&&state.scope==="win")colorWin(y,st);
+      else{pairOps().forEach(o=>E.applyPoint(y,o.m,o.op));
+      cur().forEach(p=>{if(!p.on||!p.mask)return;editsOf(p,st).forEach(e=>E.applyPoint(y,e.m,e.op))})}
       E.display(y,id.data);if(ek)scheduleEdge(ek)}}
   ctx.putImageData(id,0,0);
 }
 // ---------- R89 edge refinement (heavy: runs after the edit settles, then replaces the quick result)
-function edgeKey(){if(state.edge==="none")return null;const P=state.photo;
+function edgeKey(){if(state.edge==="none"||state.method==="color")return null;const P=state.photo;
   const ops=cur().filter(p=>p.on&&p.mask&&(state.method==="mask"?(p.dh||p.ex||p.sk!==1):(p.dh||curveChanged(p.sat)||curveChanged(p.light)))).map(p=>state.method==="mask"?[p.maskKey,p.dh,p.ex,p.sk]:[p.maskKey,p.dh,p.sat,p.light]);
   const po=pairOps().map(o=>o.key);
   return ops.length||po.length?P.key+"|"+state.method+"|"+state.edge+"|"+state.lowSat+"|"+JSON.stringify([ops,po]):null}
@@ -433,12 +452,20 @@ const onBasic=()=>{const p=act();if(!p.px)return;p.ex=+$("bEx").value/100;p.sk=+
 $("bEx").addEventListener("input",onBasic);$("bSat").addEventListener("input",onBasic);
 $("basicReset").onclick=()=>{const p=act();p.ex=0;p.sk=1;refresh();paint()};
 const MH={curve:"今の方式です。点ごとに、彩度と明度をカーブ(元の値 → 補正後)で決めます。カーブの補正量はマスクの効き具合でさらに薄まります。",
-  mask:"スポイトの範囲をそのままマスクとして使い、マスクの中を露出・彩度・色相の一律の補正で変えます(本体の基本補正にマスクを付けた形)。カーブは使いません。2 つの方式の点の補正は別々に覚えているので、ボタンで行き来して同じ点で見比べられます。"};
-const setMethod=v=>{state.method=v;$("mCurve").classList.toggle("on",v==="curve");$("mMask").classList.toggle("on",v==="mask");
-  $("curveCard").style.display=v==="curve"?"":"none";$("basicCard").style.display=v==="mask"?"":"none";
+  mask:"スポイトの範囲をそのままマスクとして使い、マスクの中を露出・彩度・色相の一律の補正で変えます(本体の基本補正にマスクを付けた形)。カーブは使いません。露出と彩度の倍率はカーブとは別に覚えています(色相は共通)。",
+  color:"採用した別機能の試作です。彩度カーブ・3 点色相・2 点の分離統合を、スポイトの範囲ではなく各点の色相の窓で画像全体にかけます(明度カーブは使いません)。比較用に、今までどおりスポイト範囲の中だけにかける切替もあります。"};
+const setMethod=v=>{state.method=v;$("mCurve").classList.toggle("on",v==="curve");$("mMask").classList.toggle("on",v==="mask");$("mColor").classList.toggle("on",v==="color");
+  $("curveCard").style.display=v==="mask"?"none":"";$("basicCard").style.display=v==="mask"?"":"none";$("colorCard").style.display=v==="color"?"":"none";
+  $("cLight").style.display=v==="color"?"none":"";if(v==="color"&&state.curveKind!=="sat")$("cSat").click();
   (v==="mask"?$("lsSlot"):$("curveCard")).appendChild($("lsBar"));$("methodHint").textContent=MH[v];
   $("prS").textContent=v==="mask"?"彩度 ×1.75":"彩度 +1";$("prL").textContent=v==="mask"?"露出 +1.6 段":"明度 +1.6 段";refresh();paint()};
-$("mCurve").onclick=()=>setMethod("curve");$("mMask").onclick=()=>setMethod("mask");$("methodHint").textContent=MH.curve;
+$("mCurve").onclick=()=>setMethod("curve");$("mMask").onclick=()=>setMethod("mask");$("mColor").onclick=()=>setMethod("color");
+const setScope=v=>{state.scope=v;$("scW").classList.toggle("on",v==="win");$("scR").classList.toggle("on",v==="rng");$("winRow").style.opacity=$("narRow").style.opacity=v==="win"?1:.45;refresh();paint()};
+$("scW").onclick=()=>setScope("win");$("scR").onclick=()=>setScope("rng");
+$("win").addEventListener("input",()=>{state.win=+$("win").value;$("winOut").textContent="±"+state.win+"°";refresh();paint()});
+[-1,0,1,2].forEach(k=>{$("nr"+k).onclick=()=>{state.narrow=k;[-1,0,1,2].forEach(j=>$("nr"+j).classList.toggle("on",j===k));paint()}});
+const setAxis=v=>{state.axis=v;E.setAxis(v);[["axRel","rel"],["axCl","cl"],["axAbs","abs"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));cur&&state.photo&&cur().forEach(p=>{if(p.mask)hist(state.imgs[state.photo.key].img,p)});refresh();paint()};
+$("axRel").onclick=()=>setAxis("rel");$("axCl").onclick=()=>setAxis("cl");$("axAbs").onclick=()=>setAxis("abs");$("methodHint").textContent=MH.curve;
 selectPhoto(PHOTOS[0].key);
 })();
 </script>

@@ -171,7 +171,11 @@
     }
     T[360] = T[0]; return T;
   }
+  // saturation-curve axis (12/4 comparison): 'rel' = C/L / max C/L of the hue in Rec.2020 (default), 'cl' = (C/L)/.6 (same scale for every hue), 'abs' = C/.3 (moves with exposure)
+  let AXIS = 'rel'; function setAxis(k) { AXIS = k; }
   function cmaxAt(h, L) {
+    if (AXIS === 'abs') return .3;
+    if (AXIS === 'cl') return Math.max(L, 1e-3) * .6;
     if (!CMT) CMT = cmaxTable();
     const fh = ((h % 360) + 360) % 360, i = Math.min(Math.floor(fh), 359), th = fh - i;
     return Math.max(L, 1e-3) * (CMT[i] + th * (CMT[i + 1] - CMT[i]));
@@ -550,6 +554,27 @@
   // Where two anchors' ranges meet (lantern _DSF6470: blue fringe against an almost neutral wall), each range covers the shared edge
   // only partly and the partial edits leave a dark band. There the chosen result is blended toward the same anchors done with the
   // strong version + keep inside (wgf32n), whose colour-guided refit carries each edit to same-coloured pixels. pts: [{m}].
+  // ---------- colour tool applied to the whole image (12/4: hue window x low-chroma gate instead of the eyedropper range)
+  // pts: [{h0, dh, cLUT, W}] (W = half width of the hue window in degrees); pairHL: hue-shift table (3601) from pairLUT or null;
+  // gate on chroma smooth((C-.005)/.025); optional mask narrows it. Window = raised cosine, widened to 1.6|dh| so hue order is kept.
+  function colorTool(y, img, cfg) {
+    const pts = cfg.pts.filter(p => p.dh || p.cLUT), PH = cfg.pairHL; if (!pts.length && !PH) return;
+    const N = 3600, wt = pts.map(p => { const W = Math.max(p.W, 1.6 * Math.abs(p.dh), 1), t = new Float32Array(N + 1);
+      for (let i = 0; i <= N; i++) { const d = Math.abs(((i / 10 - p.h0 + 540) % 360) - 180); t[i] = d < W ? .5 * (1 + Math.cos(Math.PI * d / W)) : 0; } return t; });
+    const sh = new Float32Array(N + 1), K = pts.length;
+    for (let i = 0; i <= N; i++) { let s = 0; for (let k = 0; k < K; k++) s += wt[k][i]; const nz = Math.max(1, s); let d = PH ? PH[i] : 0;
+      for (let k = 0; k < K; k++) { wt[k][i] /= nz; d += wt[k][i] * pts[k].dh; } sh[i] = d; }
+    const n = img.n, q = [0, 0, 0], r = [0, 0, 0], M = cfg.mask;
+    for (let i = 0; i < n; i++) {
+      const mm = M ? M[i] : 1; if (mm <= 0) continue;
+      toLab(y[3 * i], y[3 * i + 1], y[3 * i + 2], q); const C = Math.hypot(q[1], q[2]); if (C < .005) continue;
+      const g = mm * smooth((C - .005) / .025), h = ((Math.atan2(q[2], q[1]) * 180 / Math.PI) + 360) % 360, f = h * 10, j = Math.min(Math.floor(f), N - 1), tt = f - j;
+      let k = 1; if (K) { const u = C / cmaxAt(h, q[0]); for (let c = 0; c < K; c++) { const L = pts[c].cLUT; if (!L) continue; const w = wt[c][j] + tt * (wt[c][j + 1] - wt[c][j]); if (w <= 0) continue;
+        let kc = u <= 1 ? lookup(L, u) / u : lookup(L, 1); if (!(kc >= 0)) kc = 0; k += w * (kc - 1); } }
+      const hn = (h + g * (sh[j] + tt * (sh[j + 1] - sh[j]))) * Math.PI / 180, Cn = C * (1 + g * (k - 1));
+      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); y[3 * i] = r[0]; y[3 * i + 1] = r[1]; y[3 * i + 2] = r[2];
+    }
+  }
   let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
   function pairGate(pts, img) {
     const { w, h, n } = img, K = pts.length, g = new Float32Array(n); if (K < 2) return g;
@@ -570,6 +595,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
