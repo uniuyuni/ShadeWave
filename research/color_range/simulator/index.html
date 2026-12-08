@@ -83,7 +83,7 @@ a{color:var(--acc)}
         </div>
         <div class="busy" id="busy">計算中…</div>
       </div>
-      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い。縁の補正がオンなら、それを含めた実際の効き具合で、100% を超える所は赤)。スペースを押している間は補正前。</div>
+      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い)。マスク方式ではこのマスクがそのまま最終で、補正の中身によらず同じです(縁の補正は使いません)。スペースを押している間は補正前。</div>
     </div>
 
     <div class="side">
@@ -129,7 +129,7 @@ a{color:var(--acc)}
         <div class="row"><label for="fillS">中まで</label><input type="range" id="fillS" min="0" max="100" step="10" value="80"><output id="fillOut">0.8</output></div>
         <div class="row"><label for="hueS">色相で補う</label><input type="range" id="hueS" min="0" max="100" step="10" value="100"><output id="hueOut">1</output></div>
         <div class="row"><label for="hiS">明部</label><input type="range" id="hiS" min="0" max="100" step="10" value="0"><output id="hiOut">0</output></div>
-        <div class="hint">中まで: 基準と同じかそれより暗い近い色(少し暗い中心・葉脈など)にも満額で効かせ、マスクを重ねなくても中が均一に上がるようにします。0 で今までの範囲。明部: 基準より明るい部分(色相が少しずれた明るい葉など)を、範囲のすぐ近くだけ入れます。離れた明るい地面は入りません。色相で補う: 範囲のすぐ近くで、色相が同じ所(ハイライトの周り・ぼけた縁)を色の調整と同じ効き方で足します。そのとき縁の画素は葉の明るさまでしか持ち上げないので、明るい背景が光りません(0 で今までどおり、縁の補正 olip+isos を使う)。逆光の縁が光りやすいので初期値は 0。露出を上げるときは、白に近い所ほどゆるやかに止まるようにしています(肩)。</div>
+        <div class="hint">中まで: 基準と同じかそれより暗い近い色(少し暗い中心・葉脈など)にも満額で効かせ、マスクを重ねなくても中が均一に上がるようにします。0 で今までの範囲。明部: 基準より明るい部分(色相が少しずれた明るい葉など)を、範囲のすぐ近くだけ入れます。離れた明るい地面は入りません。色相で補う: 範囲の中心から、色相が近く(±20° は満額、40° で 0)明るさのわりの彩度が基準の 4 割以上ある所へ、つながっている所だけ広げ、内側のくぼみを埋めたものをマスクにします(ハイライトの周り・ぼけた縁が色の調整と同じだけ上がる。離れた同じ色の物や地面には広がらない)。0 で今までの範囲。マスクの効き具合は段数で混ぜるので、マスク 3 割なら上げた段数の 3 割です。露出を上げるときは、白に近い所ほどゆるやかに止まるようにしています(肩)。</div>
       </div>
 
       <div class="card">
@@ -407,7 +407,7 @@ async function recompute(){
   for(const p of cur()){if(!p.on||!p.px)continue;
     if(p.h0===null){const s=E.seedOf(st.img,p.px);p.h0=s.h;p.neutral=s.neutral}
     const k=p.px.join(",")+"|"+p.shade+"|"+p.fill+"|"+p.hi+"|"+p.hue;
-    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue});p.mask=R.m;p.hw=R.hw}p.maskKey=k;p.mix=null;hist(st.img,p)}
+    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue,W:40,Wf:20,cg:.4});p.hw=R.hw;p.mask=p.hue>0?E.fillMask(st.img,R.m,R.hw):R.m}p.maskKey=k;p.mix=null;hist(st.img,p)}
 }
   if(my!==gen)return;busy.style.display="none";refresh();paint();
 }
@@ -462,7 +462,8 @@ function paintNow(){
   ctx.putImageData(id,0,0);
 }
 // ---------- R89 edge refinement (heavy: runs after the edit settles, then replaces the quick result)
-function edgeKey(){if(state.edge==="none"||state.method==="color")return null;const P=state.photo;
+// v38: the mask method needs no edge stage: the mask itself (range + same-hue growth + valley fill) is final and edit-independent
+function edgeKey(){if(state.edge==="none"||state.method==="color"||state.method==="mask")return null;const P=state.photo;
   const ops=cur().filter(p=>p.on&&p.mask&&((p.dh||p.ex||p.sk!==1||curveChanged(p.sat)||curveChanged(p.light)))).map(p=>[p.maskKey,p.dh,p.ex,p.sk,p.sat,p.light]);
   const po=pairOps().map(o=>o.key);
   return ops.length||po.length?P.key+"|"+state.method+"|"+state.edge+"|"+state.lowSat+"|"+JSON.stringify([ops,po]):null}

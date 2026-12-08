@@ -152,8 +152,8 @@
     let m = guided(img, raw), HW = null;
     // 12/8 v30: near the range, also take the colour tool's weight (hue window x chroma gate, guided-smoothed), so highlights and
     // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
-    if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
-        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * .5 * (1 + Math.cos(Math.PI * d / W)); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / .25); }
+    if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, Wf = o.Wf || 0, cgw = o.cgw || .25, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
+        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * (d <= Wf ? 1 : .5 * (1 + Math.cos(Math.PI * (d - Wf) / (W - Wf)))); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / cgw); }
         const hw = guided(img, wm); HW = hw;
         // v32: the window also needs C/L near the seed's (ratio gate from cg, default .55) so warm haze / ground is not grown into.
         // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
@@ -297,6 +297,15 @@
     }
   }
   let BLEND = 1; function setBlend(v) { BLEND = v; }
+  // v38: an edit-independent mask (usable as a real mask): valleys of m filled by reconstruction-by-erosion up to the hue gate hw,
+  // then guided. No dependence on the edit; the stop-domain blend then makes its strength scale with the edit.
+  function fillMask(img, m, hw, k) {
+    const n = img.n, w = img.w, h = img.h; k = k || 9; let r = new Float64Array(n).fill(1);
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (!yy || !xx || yy === h - 1 || xx === w - 1) r[yy * w + xx] = m[yy * w + xx];
+    for (let it = 0; it < 300; it++) { const e = runExt(r, w, h, k, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(m[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
+    const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.max(m[i], Math.min(r[i], hw ? hw[i] : 0));
+    const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, g[i])); return g;
+  }
   // v37: the edge refinement turned into a mask. meff = stops applied by the refinement / stops of this edit at m = 1;
   // inner valleys (pixels darker in meff than the ring around them, where the refinement stopped and the plain mask took over)
   // are filled by reconstruction-by-erosion, but only as far as the hue gate hw (same colour as the pick) allows;
@@ -679,6 +688,6 @@
     // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
   // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
   function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
-  const API = { edgeMask, setBlend, setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { fillMask, edgeMask, setBlend, setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
