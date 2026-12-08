@@ -288,9 +288,15 @@
         const F = mix.F, a = mix.a[i], F0 = F[3 * i], F1 = F[3 * i + 1], F2 = F[3 * i + 2]; ed(F0, F1, F2, f);
         d0 += g * (a * (f[0] - F0) - d0); d1 += g * (a * (f[1] - F1) - d1); d2 += g * (a * (f[2] - F2) - d2);
       }
-      y[3 * i] = x0 + d0; y[3 * i + 1] = x1 + d1; y[3 * i + 2] = x2 + d2;
+      let y0 = x0 + d0, y1 = x1 + d1, y2 = x2 + d2;
+      if (BLEND && g <= 0 && w < 1) { // v35: luminance is blended in stops (x * G^w), colour stays a linear mix, so a strong lift
+        // does not pile up in the mask's outer tail (linear: half the visible change already at m = 1/(sqrt(G)+1))
+        const Yx = YP[0] * x0 + YP[1] * x1 + YP[2] * x2, Yo = YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], Yl = YP[0] * y0 + YP[1] * y1 + YP[2] * y2;
+        if (Yx > 1e-6 && Yo > 1e-6 && Yl > 1e-6) { const k = Yx * Math.pow(Yo / Yx, w) / Yl; y0 *= k; y1 *= k; y2 *= k; } }
+      y[3 * i] = y0; y[3 * i + 1] = y1; y[3 * i + 2] = y2;
     }
   }
+  let BLEND = 1; function setBlend(v) { BLEND = v; }
   // Mixed-boundary layer (R67 'endpoints' idea): local foreground F and background B colours from the confident
   // inside (m>.72) and outside (m<.18) of the range, a = position of x on the B->F segment, gate = trust in that model.
   let FAST = 0; function setFast(v) { FAST = v; }
@@ -659,6 +665,6 @@
     // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
   // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
   function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
-  const API = { setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { setBlend, setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
