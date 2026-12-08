@@ -437,10 +437,14 @@
   // R89d 'isos': inside the range = current edit; the edge gets only the tone-order deficit (edited edge darker than
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
   // edited luminance and by the strong+keep-inside lift. Port of research/color_range/history/r89/edge_order.py isos().
+  // v33: gate (optional per-pixel 0..1) limits the lift; ISOG > 0 gates by smooth(m / ISOG) so pixels wholly outside the range
+  // (ground beside the leaf) are not pushed up to stay brighter than the lifted edge.
+  let ISOG = .08; function setIsoGate(v) { ISOG = v; }
   function applyIsos(y, m, op, img, delta, cap) {
     const x = Float32Array.from(y), yc = Float32Array.from(x); applyPoint(yc, m, op);
     const yn = cap ? Float32Array.from(x) : null; if (cap) applyPointEdge(yn, m, op, img, 'strongn');
-    isosCore(y, x, yc, m, img, delta, yn);
+    const gate = ISOG > 0 ? Float32Array.from(gblur(Float64Array.from(m, v => smooth(v / ISOG)), img.w, img.h, 2 * SC)) : null;
+    isosCore(y, x, yc, m, img, delta, yn, gate);
   }
   // Tone-order deficit lift (R89d). x = input, yc = edited, m = range; yn (optional) = cap from wgf32n. Writes y.
   function isosCore(y, x, yc, m, img, delta, yn, gate) {
@@ -655,6 +659,6 @@
     // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
   // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
   function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
-  const API = { baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
