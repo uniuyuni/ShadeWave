@@ -582,7 +582,7 @@
   // pts: [{h0, dh, cLUT, W}] (W = half width of the hue window in degrees); pairHL: hue-shift table (3601) from pairLUT or null;
   // gate on chroma smooth((C-.005)/.025); optional mask narrows it. Window = raised cosine, widened to 1.6|dh| so hue order is kept.
   function colorTool(y, img, cfg) {
-    const pts = cfg.pts.filter(p => p.dh || p.cLUT), PH = cfg.pairHL; if (!pts.length && !PH) return;
+    const pts = cfg.pts.filter(p => p.dh || p.cLUT || p.lLUT), PH = cfg.pairHL; if (!pts.length && !PH) return;
     const N = 3600, wt = pts.map(p => { const W = Math.max(p.W, 1.6 * Math.abs(p.dh), 1), t = new Float32Array(N + 1);
       for (let i = 0; i <= N; i++) { const d = Math.abs(((i / 10 - p.h0 + 540) % 360) - 180); t[i] = d < W ? .5 * (1 + Math.cos(Math.PI * d / W)) : 0; } return t; });
     const sh = new Float32Array(N + 1), K = pts.length;
@@ -593,10 +593,11 @@
       const mm = M ? M[i] : 1; if (mm <= 0) continue;
       toLab(y[3 * i], y[3 * i + 1], y[3 * i + 2], q); const C = Math.hypot(q[1], q[2]); if (C < .005) continue;
       const g = mm * smooth((C - .005) / .025), h = ((Math.atan2(q[2], q[1]) * 180 / Math.PI) + 360) % 360, f = h * 10, j = Math.min(Math.floor(f), N - 1), tt = f - j;
-      let k = 1; if (K) { const u = C / cmaxAt(h, q[0]); for (let c = 0; c < K; c++) { const L = pts[c].cLUT; if (!L) continue; const w = wt[c][j] + tt * (wt[c][j + 1] - wt[c][j]); if (w <= 0) continue;
-        let kc = u <= 1 ? lookup(L, u) / u : lookup(L, 1); if (!(kc >= 0)) kc = 0; k += w * (kc - 1); } }
+      let k = 1, gl = 1; if (K) { const u = C / cmaxAt(h, q[0]); for (let c = 0; c < K; c++) { const L = pts[c].cLUT, LL = pts[c].lLUT; if (!L && !LL) continue; const w = wt[c][j] + tt * (wt[c][j + 1] - wt[c][j]); if (w <= 0) continue;
+        if (L) { let kc = u <= 1 ? lookup(L, u) / u : lookup(L, 1); if (!(kc >= 0)) kc = 0; k += w * (kc - 1); }
+        if (LL && q[0] > 1e-4) { const L0 = q[0], L2 = L0 <= 1 ? lookup(LL, L0) : L0 * lookup(LL, 1), qq = Math.max(L2, 0) / L0; gl += w * (qq * qq * qq - 1); } } }
       const hn = (h + g * (sh[j] + tt * (sh[j + 1] - sh[j]))) * Math.PI / 180, Cn = C * (1 + g * (k - 1));
-      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); y[3 * i] = r[0]; y[3 * i + 1] = r[1]; y[3 * i + 2] = r[2];
+      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); const gg = 1 + g * (gl - 1); y[3 * i] = r[0] * gg; y[3 * i + 1] = r[1] * gg; y[3 * i + 2] = r[2] * gg;
     }
   }
   let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
@@ -619,6 +620,9 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+    // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
+  // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
+  function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
+  const API = { follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);

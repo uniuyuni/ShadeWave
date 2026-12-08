@@ -231,7 +231,7 @@ function refresh(){
   const pts=cur();
   ancEls.forEach((el,i)=>{const p=pts[i];el.d.classList.toggle("active",i===state.active);
     el.tog.textContent=p.on?"オン":"オフ";el.tog.classList.toggle("on",p.on);
-    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2))}else if(state.method==="color"){if(curveChanged(p.sat))parts.push("彩度カーブ")}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(p.px&&p.fill!==.8)parts.push("中まで "+p.fill);if(p.px&&p.hi)parts.push("明部 "+p.hi);if(parts.length===0)parts.push("補正なし")}
+    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2))}else if(state.method==="color"){if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(p.px&&p.fill!==.8)parts.push("中まで "+p.fill);if(p.px&&p.hi)parts.push("明部 "+p.hi);if(parts.length===0)parts.push("補正なし")}
     el.st.textContent=parts.join("・");el.d.style.opacity=p.px&&!p.on?.6:1});
   const p=act();$("hueVal").textContent=p.px?(p.neutral?"無彩色の点 ":"")+fmtDh(p.dh):"";
   if(state.photo){const pr=state.pair[state.photo.key];PAIRS.forEach(([i,j],k)=>{const ok=liveHue(pts[i])&&liveHue(pts[j]);pairEls[k].inp.disabled=!ok;pairEls[k].inp.value=Math.round(pr[k]*100);pairEls[k].out.textContent=pr[k]?(pr[k]>0?"+":"")+pr[k]:"0";pairEls[k].inp.parentNode.style.opacity=ok?1:.45})}
@@ -417,15 +417,17 @@ let raf=0;function paint(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;pa
 function lowOf(p,st){if(p.lowKey!==p.maskKey){p.low=E.lowRange(st.img,p.px,p.shade,p.mask);p.lowKey=p.maskKey}return p.low}
 function satSplit(p,st){const cL=lutOf(p,"sat");return state.lowSat&&cL&&E.lowersChroma(cL)?{w:lowOf(p,st),cL}:null}
 // the edit steps of one point, in order: {m, op, plain}. plain = always the simple blend (R91 desaturation part)
+// v27: the edge follows the exposure amount (engine follow); cached per mask and exposure
+function followOf(p){if(!p.ex)return p.mask;const k=p.maskKey+"|"+p.ex;if(p.folKey!==k){p.fol=E.follow(p.mask,p.ex);p.folKey=k}return p.fol}
 function editsOf(p,st){
   if(state.method==="mask"){const ck=p.sk,eg=Math.pow(2,p.ex);if(!(p.dh||ck!==1||eg!==1))return[];
-    if(state.lowSat&&ck<1){const r=[{m:lowOf(p,st),op:{dh:0,ck,cLUT:null,lLUT:null},plain:true}];if(p.dh||eg!==1)r.push({m:p.mask,op:{dh:p.dh,eg,cLUT:null,lLUT:null}});return r}
-    return[{m:p.mask,op:{dh:p.dh,ck,eg,cLUT:null,lLUT:null}}]}
-  const cL=lutOf(p,"sat"),lL=state.method==="color"?null:lutOf(p,"light"),sp=satSplit(p,st);
+    if(state.lowSat&&ck<1){const r=[{m:lowOf(p,st),op:{dh:0,ck,cLUT:null,lLUT:null},plain:true}];if(p.dh||eg!==1)r.push({m:followOf(p),op:{dh:p.dh,eg,cLUT:null,lLUT:null}});return r}
+    return[{m:followOf(p),op:{dh:p.dh,ck,eg,cLUT:null,lLUT:null}}]}
+  const cL=lutOf(p,"sat"),lL=lutOf(p,"light"),sp=satSplit(p,st);
   if(sp){const r=[{m:sp.w,op:{dh:0,cLUT:sp.cL,lLUT:null},plain:true}];if(p.dh||lL)r.push({m:p.mask,op:{dh:p.dh,cLUT:null,lLUT:lL}});return r}
   return p.dh||cL||lL?[{m:p.mask,op:{dh:p.dh,cLUT:cL,lLUT:lL}}]:[]}
 // colour tool on the whole image: hue window x low-chroma gate (engine colorTool); pair edits summed into one hue-shift table
-function colorWin(y,st){const pts=cur().filter(p=>p.on&&p.px&&p.h0!==null&&!p.neutral).map(p=>({h0:p.h0,dh:p.dh,cLUT:lutOf(p,"sat"),W:state.win}));
+function colorWin(y,st){const pts=cur().filter(p=>p.on&&p.px&&p.h0!==null&&!p.neutral).map(p=>({h0:p.h0,dh:p.dh,cLUT:lutOf(p,"sat"),lLUT:lutOf(p,"light"),W:state.win}));
   const po=pairOps();let PH=null;if(po.length){PH=new Float32Array(3601);po.forEach(o=>{for(let i=0;i<=3600;i++)PH[i]+=o.op.hLUT[i]})}
   const nm=state.narrow>=0?cur()[state.narrow]:null;if(nm&&!(nm.on&&nm.mask))return;
   E.colorTool(y,st.img,{pts,pairHL:PH,mask:nm?nm.mask:null})}
@@ -474,7 +476,7 @@ const MH={curve:"研究用(旧方式)です。点ごとに、彩度と明度を�
   color:"彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。"};
 const setMethod=v=>{state.method=v;$("mCurve").classList.toggle("on",v==="curve");$("mMask").classList.toggle("on",v==="mask");$("mColor").classList.toggle("on",v==="color");
   $("curveCard").style.display=v==="mask"?"none":"";$("basicCard").style.display=v==="mask"?"":"none";$("colorCard").style.display=v==="color"?"":"none";
-  $("cLight").style.display=v==="color"?"none":"";if(v==="color"&&state.curveKind!=="sat")$("cSat").click();
+  
   $("shade").closest(".card").style.display=v==="color"?"none":"";$("pairs").closest(".card").style.display=v==="mask"?"none":"";
   $("methodHint").textContent=MH[v];
   $("prS").textContent=v==="mask"?"彩度 ×1.75":"彩度 +1";$("prL").textContent=v==="mask"?"露出 +1.6 段":"明度 +1.6 段";if(state.photo){refresh();paint()}};
