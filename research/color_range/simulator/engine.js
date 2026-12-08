@@ -149,12 +149,12 @@
       for (let i = 0; i < n; i++) { const v = rr[i] * Math.min(1, 3 * near[i]); if (v > raw[i]) raw[i] = v; } }
     if (o.fill) { const th = 1 - .65 * o.fill, Ls = r.seed.L, q = img.q; // fill only up to the seed lightness (darker centre, veins); brighter pixels keep raw
       for (let i = 0; i < n; i++) { const f = 1 - smooth((q[3 * i] - Ls) / .08), d = 1 + f * (th - 1); raw[i] = Math.min(1, raw[i] / d); } }
-    let m = guided(img, raw);
+    let m = guided(img, raw), HW = null;
     // 12/8 v30: near the range, also take the colour tool's weight (hue window x chroma gate, guided-smoothed), so highlights and
     // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
     if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
         for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * .5 * (1 + Math.cos(Math.PI * d / W)); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / .25); }
-        const hw = guided(img, wm);
+        const hw = guided(img, wm); HW = hw;
         // v32: the window also needs C/L near the seed's (ratio gate from cg, default .55) so warm haze / ground is not grown into.
         // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
         // highlights and blurred edges attached to the leaf are reached; separate same-hue objects are not.
@@ -162,7 +162,7 @@
         for (let it = 0; it < (o.R || 30); it++) { const d = runExt(g, img.w, img.h, 5, true); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.min(d[i], hw[i]); if (v > g[i] + 1e-4) { g[i] = v; ch = 1; } } if (!ch) break; }
         const gs = guided(img, Float32Array.from(g));
         for (let i = 0; i < n; i++) { const v = o.hue * gs[i]; if (v > m[i]) m[i] = v; } } }
-    return { m, seed: r.seed }; }
+    return { m, seed: r.seed, hw: HW }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
   function curveLUT(pts, n) {
@@ -297,6 +297,20 @@
     }
   }
   let BLEND = 1; function setBlend(v) { BLEND = v; }
+  // v37: the edge refinement turned into a mask. meff = stops applied by the refinement / stops of this edit at m = 1;
+  // inner valleys (pixels darker in meff than the ring around them, where the refinement stopped and the plain mask took over)
+  // are filled by reconstruction-by-erosion, but only as far as the hue gate hw (same colour as the pick) allows;
+  // the result is guided-smoothed and applied once with the stop-domain blend.
+  function edgeMask(img, x, yE, op, m, hw) {
+    const n = img.n, w = img.w, h = img.h, full = Float32Array.from(x); applyPoint(full, new Float32Array(n).fill(1), op);
+    const Y = (a, i) => Math.max(YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2], 1e-6), me = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const yi = Y(x, i), sf = Math.log2(Y(full, i) / yi); me[i] = Math.abs(sf) < .05 ? m[i] : Math.min(1, Math.max(0, Math.log2(Y(yE, i) / yi) / sf)); }
+    let r = new Float64Array(n).fill(1); for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (!yy || !xx || yy === h - 1 || xx === w - 1) r[yy * w + xx] = me[yy * w + xx];
+    for (let it = 0; it < 400; it++) { const e = runExt(r, w, h, 5, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(me[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
+    const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.max(me[i], Math.min(r[i], hw ? hw[i] : 0));
+    const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, g[i]));
+    return { m: g, me };
+  }
   // Mixed-boundary layer (R67 'endpoints' idea): local foreground F and background B colours from the confident
   // inside (m>.72) and outside (m<.18) of the range, a = position of x on the B->F segment, gate = trust in that model.
   let FAST = 0; function setFast(v) { FAST = v; }
@@ -665,6 +679,6 @@
     // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
   // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
   function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
-  const API = { setBlend, setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { edgeMask, setBlend, setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);

@@ -407,7 +407,7 @@ async function recompute(){
   for(const p of cur()){if(!p.on||!p.px)continue;
     if(p.h0===null){const s=E.seedOf(st.img,p.px);p.h0=s.h;p.neutral=s.neutral}
     const k=p.px.join(",")+"|"+p.shade+"|"+p.fill+"|"+p.hi+"|"+p.hue;
-    if(p.maskKey!==k){await tick();if(my!==gen)return;p.mask=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue}).m;p.maskKey=k;p.mix=null;hist(st.img,p)}
+    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue});p.mask=R.m;p.hw=R.hw}p.maskKey=k;p.mix=null;hist(st.img,p)}
 }
   if(my!==gen)return;busy.style.display="none";refresh();paint();
 }
@@ -449,7 +449,7 @@ function paintNow(){
   if(held||state.view==="before")id.data.set(st.base);
   else if(state.view==="range"){const p=act(),b=st.base,d=id.data;let m=p.mask&&p.on?p.mask:null;
     // v36: with the edge refinement on, show the effective mask = stops actually applied / stops at full strength
-    if(m){const ek=edgeKey(),c=st.edgeCache;if(ek){if(c&&c.key===ek&&c.y)m=effMask(p,st,c.y);else scheduleEdge(ek)}}
+    if(m){const ek=edgeKey(),c=st.edgeCache;if(ek){if(c&&c.key===ek&&c.y)m=c.effs&&c.effs.get(p)||effMask(p,st,c.y);else scheduleEdge(ek)}}
     for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+Math.min(v,1)*(255-g),r=Math.min(Math.max((v-1.03)/.3,0),1);
       d[4*i]=o;d[4*i+1]=d[4*i+2]=o*(1-.6*r);d[4*i+3]=255}}
   else{const ek=edgeKey(),c=st.edgeCache;
@@ -471,15 +471,20 @@ function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=s
   const P=state.photo,st=state.imgs[P.key];busy.style.display="block";busy.textContent="縁の補正を計算中…";await tick();
   const stale=()=>{if(my!==edgeGen||edgeKey()!==ek){if(!edgeKey())busy.style.display="none";return true}return false};
   const pairMode=state.edge==="olipisos1pair",live=cur().filter(p=>p.on&&p.mask&&editsOf(p,st).length);
+  const effs=new Map();
   const runAll=async mode=>{const y=Float32Array.from(st.img.x);
     for(const o of pairOps()){E.applyPointEdge(y,o.m,o.op,st.img,mode==='safe'?'strongn':mode,null,o.px,o.shade);await tick();if(stale())return null}
     for(const p of live){if(mode==="safe"&&!p.mix)p.mix=E.mixing(st.img,p.mask,12);
-      for(const e of editsOf(p,st)){if(e.plain)E.applyPoint(y,e.m,e.op);else E.applyPointEdge(y,e.m,e.op,st.img,mode,p.mix,p.px,p.shade)}
+      for(const e of editsOf(p,st)){if(e.plain)E.applyPoint(y,e.m,e.op);
+        else if(state.method==="mask"&&mode==="olipisos1"){ // v37: the refinement becomes a mask (valleys filled within the hue gate), applied once
+          const yE=Float32Array.from(y);E.applyPointEdge(yE,e.m,e.op,st.img,mode,null,p.px,p.shade);await tick();if(stale())return null;
+          const r=E.edgeMask(st.img,Float32Array.from(y),yE,e.op,e.m,p.hw);E.applyPoint(y,r.m,e.op);effs.set(p,r.m)}
+        else E.applyPointEdge(y,e.m,e.op,st.img,mode,p.mix,p.px,p.shade)}
       await tick();if(stale())return null}
     return y};
   const y=await runAll(pairMode?"olipisos1":state.edge);if(!y)return;
   if(pairMode&&live.length>1){busy.textContent="2 点の境目を計算中…";await tick();const ys=await runAll("strongn");if(!ys)return;E.blendPair(y,ys,E.pairGate(live.map(p=>({m:p.mask})),st.img))}
-  const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d,y};busy.style.display="none";paint()},350)}
+  const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d,y,effs};busy.style.display="none";paint()},350)}
 const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"],["eOlipP","olipisos1pair"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));$("eMain").classList.toggle("on",v!=="none");$("eMain").textContent=v==="none"?"オフ":v==="olipisos1pair"?"オン":"研究用";if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
 $("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eIsos1").onclick=()=>setEdge("isos1");$("eOs").onclick=()=>setEdge("os");$("eRamp").onclick=()=>setEdge("rampisos");$("eOlip").onclick=()=>setEdge("olipisos");$("eOlip1").onclick=()=>setEdge("olipisos1");$("eOlipP").onclick=()=>setEdge("olipisos1pair");$("eStrong").onclick=()=>setEdge("strong");
 const setLow=v=>{state.lowSat=v;$("lsOld").classList.toggle("on",!v);$("lsNew").classList.toggle("on",v);paint()};$("lsOld").onclick=()=>setLow(false);$("lsNew").onclick=()=>setLow(true);
