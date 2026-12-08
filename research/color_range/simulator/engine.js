@@ -154,8 +154,13 @@
     // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
     if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, wm = new Float32Array(n);
         for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * .5 * (1 + Math.cos(Math.PI * d / W)); }
-        const hw = guided(img, wm), bin = Float64Array.from(m, v => v > .5 ? 1 : 0), near = gblur(bin, img.w, img.h, o.R || 16);
-        for (let i = 0; i < n; i++) { const v = o.hue * hw[i] * Math.min(1, 3 * near[i]); if (v > m[i]) m[i] = v; } } }
+        const hw = guided(img, wm);
+        // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
+        // highlights and blurred edges attached to the leaf are reached; separate same-hue objects are not.
+        let g = Float64Array.from(m, (v, i) => Math.min(v > .5 ? 1 : 0, hw[i]));
+        for (let it = 0; it < (o.R || 30); it++) { const d = runExt(g, img.w, img.h, 5, true); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.min(d[i], hw[i]); if (v > g[i] + 1e-4) { g[i] = v; ch = 1; } } if (!ch) break; }
+        const gs = guided(img, Float32Array.from(g));
+        for (let i = 0; i < n; i++) { const v = o.hue * gs[i]; if (v > m[i]) m[i] = v; } } }
     return { m, seed: r.seed }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
