@@ -83,7 +83,7 @@ a{color:var(--acc)}
         </div>
         <div class="busy" id="busy">計算中…</div>
       </div>
-      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い)。マスク方式ではこのマスクがそのまま最終で、補正の中身によらず同じです(縁の補正は使いません)。スペースを押している間は補正前。</div>
+      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い)。マスク方式ではこのマスクがそのまま最終で、補正の中身によらず同じです。縁の補正オンは、ぼけた縁の混ざった画素を「葉の色がどれだけ混ざっているか」でマスクに足したもの(オフは足さない)。スペースを押している間は補正前。</div>
     </div>
 
     <div class="side">
@@ -407,7 +407,9 @@ async function recompute(){
   for(const p of cur()){if(!p.on||!p.px)continue;
     if(p.h0===null){const s=E.seedOf(st.img,p.px);p.h0=s.h;p.neutral=s.neutral}
     const k=p.px.join(",")+"|"+p.shade+"|"+p.fill+"|"+p.hi+"|"+p.hue;
-    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue,W:40,Wf:20,cg:.4});p.hw=R.hw;p.mask=p.hue>0?E.fillMask(st.img,R.m,R.hw):R.m}p.maskKey=k;p.mix=null;hist(st.img,p)}
+    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue,W:40,Wf:20,cg:.4});p.hw=R.hw;p.maskBase=p.hue>0?E.fillMask(st.img,R.m,R.hw):R.m;
+        // v40: mixed-edge mask, edit-independent: local inside/outside colours F,B, alpha of x on B->F (engine mixing), max with the mask where the model fits
+        const mx=E.mixing(st.img,p.maskBase,12),mm=new Float32Array(p.maskBase.length);for(let i=0;i<mm.length;i++)mm[i]=Math.max(p.maskBase[i],mx.gate[i]*mx.a[i]);p.maskMix=mm;syncMask(p)}p.maskKey=k;p.mix=null;hist(st.img,p)}
 }
   if(my!==gen)return;busy.style.display="none";refresh();paint();
 }
@@ -444,7 +446,9 @@ function effMask(p,st,y){const k=st.edgeCache.key+"|"+state.active;if(st.edgeCac
   for(let i=0;i<n;i++){const yi=Y(x,i),sf=Math.log2(Y(full,i)/yi);m[i]=Math.abs(sf)<.05?p.mask[i]:Math.max(0,Math.log2(Y(y,i)/yi)/sf)}
   st.edgeCache.eff={k,m};return m}
 function lutOf(p,kind){if(!curveChanged(p[kind]))return null;return p.lut[kind]||(p.lut[kind]=E.curveLUT(p[kind],1024))}
-function paintNow(){
+// mask method: the edge switch picks the mixed-edge mask (on) or the plain mask (off); both are fixed per point, not per edit
+function syncMask(p){if(p.maskBase)p.mask=state.method==="mask"&&state.edge!=="none"?p.maskMix:p.maskBase}
+function paintNow(){if(state.photo&&cur())cur().forEach(syncMask);
   const P=state.photo,st=state.imgs[P&&P.key];if(!st||!st.img)return;const id=ctx.createImageData(P.w,P.h);
   if(held||state.view==="before")id.data.set(st.base);
   else if(state.view==="range"){const p=act(),b=st.base,d=id.data;let m=p.mask&&p.on?p.mask:null;
