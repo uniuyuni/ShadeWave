@@ -155,14 +155,16 @@
     if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, Wf = o.Wf || 0, cgw = o.cgw || .25, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
         for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * (d <= Wf ? 1 : .5 * (1 + Math.cos(Math.PI * (d - Wf) / (W - Wf)))); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / cgw); if (o.hiOnly) wm[i] *= smooth((img.q[3 * i] - s0.L + o.hiOnly) / .05); }
         // v41: hiOnly = growth only to pixels no darker than seed L - hiOnly (the dark side is fill's job); sharp = light blur instead of guided (keeps tree leaves crisp)
-        const hw = o.sharp ? Float32Array.from(gblur(Float64Array.from(wm), img.w, img.h, o.sharp)) : guided(img, wm); HW = hw;
+        // v42 (o.edge): the gate is per pixel (no blur) and every smoothed result is capped by it again, so growth/fill cannot
+        // spill across a colour edge into a different colour (pink ribbon inside a navy skirt); no step limit (runs until converged).
+        const hw = o.edge ? wm : o.sharp ? Float32Array.from(gblur(Float64Array.from(wm), img.w, img.h, o.sharp)) : guided(img, wm); HW = hw;
         // v32: the window also needs C/L near the seed's (ratio gate from cg, default .55) so warm haze / ground is not grown into.
         // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
         // highlights and blurred edges attached to the leaf are reached; separate same-hue objects are not.
         let g = Float64Array.from(m, (v, i) => Math.min(v > .5 ? 1 : 0, hw[i]));
-        for (let it = 0; it < (o.R || 30); it++) { const d = runExt(g, img.w, img.h, 5, true); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.min(d[i], hw[i]); if (v > g[i] + 1e-4) { g[i] = v; ch = 1; } } if (!ch) break; }
+        for (let it = 0; it < (o.R || (o.edge ? 400 : 30)); it++) { const d = runExt(g, img.w, img.h, 5, true); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.min(d[i], hw[i]); if (v > g[i] + 1e-4) { g[i] = v; ch = 1; } } if (!ch) break; }
         const gs = guided(img, Float32Array.from(g));
-        for (let i = 0; i < n; i++) { const v = o.hue * gs[i]; if (v > m[i]) m[i] = v; } } }
+        for (let i = 0; i < n; i++) { const v = o.hue * (o.edge ? Math.min(gs[i], hw[i]) : gs[i]); if (v > m[i]) m[i] = v; } } }
     return { m, seed: r.seed, hw: HW }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
@@ -300,12 +302,12 @@
   let BLEND = 0; function setBlend(v) { BLEND = v; }
   // v38: an edit-independent mask (usable as a real mask): valleys of m filled by reconstruction-by-erosion up to the hue gate hw,
   // then guided. No dependence on the edit; the stop-domain blend then makes its strength scale with the edit.
-  function fillMask(img, m, hw, k, maxIt) {
+  function fillMask(img, m, hw, k, maxIt, cap) {
     const n = img.n, w = img.w, h = img.h; k = k || 9; maxIt = maxIt || 300; let r = new Float64Array(n).fill(1);
     for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (!yy || !xx || yy === h - 1 || xx === w - 1) r[yy * w + xx] = m[yy * w + xx];
     for (let it = 0; it < maxIt; it++) { const e = runExt(r, w, h, k, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(m[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
     const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.max(m[i], Math.min(r[i], hw ? hw[i] : 0));
-    const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, g[i])); return g;
+    const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, cap ? Math.min(g[i], Math.max(m[i], hw[i])) : g[i])); return g;
   }
   // v37: the edge refinement turned into a mask. meff = stops applied by the refinement / stops of this edit at m = 1;
   // inner valleys (pixels darker in meff than the ring around them, where the refinement stopped and the plain mask took over)

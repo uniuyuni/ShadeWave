@@ -407,7 +407,7 @@ async function recompute(){
   for(const p of cur()){if(!p.on||!p.px)continue;
     if(p.h0===null){const s=E.seedOf(st.img,p.px);p.h0=s.h;p.neutral=s.neutral}
     const k=p.px.join(",")+"|"+p.shade+"|"+p.fill+"|"+p.hi+"|"+p.hue;
-    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue,W:40,Wf:20,cg:.4,hiOnly:.05,sharp:1.5});p.hw=R.hw;p.maskBase=p.hue>0?E.fillMask(st.img,R.m,R.hw):R.m;
+    if(p.maskKey!==k){await tick();if(my!==gen)return;{const R=E.range(st.img,p.px,p.shade,{fill:p.fill,hi:p.hi,hue:p.hue,W:40,Wf:20,cg:.4,hiOnly:.05,edge:1});p.hw=R.hw;p.maskBase=p.hue>0?E.fillMask(st.img,R.m,R.hw,9,300,true):R.m;
         // v40: mixed-edge mask, edit-independent: local inside/outside colours F,B, alpha of x on B->F (engine mixing), max with the mask where the model fits
         const mx=E.mixing(st.img,p.maskBase,12),mm=new Float32Array(p.maskBase.length);for(let i=0;i<mm.length;i++){const v=p.maskBase[i],t=Math.min(1,v/.05);mm[i]=Math.max(v,mx.gate[i]*mx.a[i]*t*t*(3-2*t))}p.maskMix=mm;syncMask(p)}p.maskKey=k;p.mix=null;hist(st.img,p)}
 }
