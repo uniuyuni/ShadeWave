@@ -83,7 +83,7 @@ a{color:var(--acc)}
         </div>
         <div class="busy" id="busy">計算中…</div>
       </div>
-      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い)。スペースを押している間は補正前。</div>
+      <div class="hint" id="hint">写真をクリックすると選んでいる点のスポイトが移ります。「範囲」は選んでいる点の効き具合(白ほど強い。縁の補正がオンなら、それを含めた実際の効き具合で、100% を超える所は赤)。スペースを押している間は補正前。</div>
     </div>
 
     <div class="side">
@@ -436,12 +436,22 @@ function colorWin(y,st){const pts=cur().filter(p=>p.on&&p.px&&p.h0!==null&&!p.ne
   const po=pairOps();let PH=null;if(po.length){PH=new Float32Array(3601);po.forEach(o=>{for(let i=0;i<=3600;i++)PH[i]+=o.op.hLUT[i]})}
   const nm=state.narrow>=0?cur()[state.narrow]:null;if(nm&&!(nm.on&&nm.mask))return;
   E.colorTool(y,st.img,{pts,pairHL:PH,mask:nm?nm.mask:null})}
+// effective mask under the edge refinement: log2(Y_out/Y_in) / log2(Y_full/Y_in), Y_full = this point's edit at m = 1.
+// Where the edit hardly changes lightness (< .05 stop) the plain mask is shown. Values above 1 (over-lift) are tinted red.
+function effMask(p,st,y){const k=st.edgeCache.key+"|"+state.active;if(st.edgeCache.eff&&st.edgeCache.eff.k===k)return st.edgeCache.eff.m;
+  const x=st.img.x,n=st.img.n,full=Float32Array.from(x),one=new Float32Array(n).fill(1);editsOf(p,st).forEach(e=>E.applyPoint(full,one,e.op));
+  const Y=(a,i)=>Math.max(.2880402*a[3*i]+.7118741*a[3*i+1]+.0000857*a[3*i+2],1e-6),m=new Float32Array(n);
+  for(let i=0;i<n;i++){const yi=Y(x,i),sf=Math.log2(Y(full,i)/yi);m[i]=Math.abs(sf)<.05?p.mask[i]:Math.max(0,Math.log2(Y(y,i)/yi)/sf)}
+  st.edgeCache.eff={k,m};return m}
 function lutOf(p,kind){if(!curveChanged(p[kind]))return null;return p.lut[kind]||(p.lut[kind]=E.curveLUT(p[kind],1024))}
 function paintNow(){
   const P=state.photo,st=state.imgs[P&&P.key];if(!st||!st.img)return;const id=ctx.createImageData(P.w,P.h);
   if(held||state.view==="before")id.data.set(st.base);
-  else if(state.view==="range"){const p=act(),m=p.mask&&p.on?p.mask:null,b=st.base,d=id.data;
-    for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+v*(255-g);d[4*i]=d[4*i+1]=d[4*i+2]=o;d[4*i+3]=255}}
+  else if(state.view==="range"){const p=act(),b=st.base,d=id.data;let m=p.mask&&p.on?p.mask:null;
+    // v36: with the edge refinement on, show the effective mask = stops actually applied / stops at full strength
+    if(m){const ek=edgeKey(),c=st.edgeCache;if(ek){if(c&&c.key===ek&&c.y)m=effMask(p,st,c.y);else scheduleEdge(ek)}}
+    for(let i=0;i<P.w*P.h;i++){const v=m?m[i]:0,g=(.299*b[4*i]+.587*b[4*i+1]+.114*b[4*i+2])*.18,o=g+Math.min(v,1)*(255-g),r=Math.min(Math.max((v-1.03)/.3,0),1);
+      d[4*i]=o;d[4*i+1]=d[4*i+2]=o*(1-.6*r);d[4*i+3]=255}}
   else{const ek=edgeKey(),c=st.edgeCache;
     if(ek&&c&&c.key===ek)id.data.set(c.data);
     else{const y=Float32Array.from(st.img.x);
@@ -469,7 +479,7 @@ function scheduleEdge(ek){clearTimeout(edgeTimer);const my=++edgeGen;edgeTimer=s
     return y};
   const y=await runAll(pairMode?"olipisos1":state.edge);if(!y)return;
   if(pairMode&&live.length>1){busy.textContent="2 点の境目を計算中…";await tick();const ys=await runAll("strongn");if(!ys)return;E.blendPair(y,ys,E.pairGate(live.map(p=>({m:p.mask})),st.img))}
-  const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d};busy.style.display="none";paint()},350)}
+  const d=new Uint8ClampedArray(P.w*P.h*4);E.display(y,d);st.edgeCache={key:ek,data:d,y};busy.style.display="none";paint()},350)}
 const setEdge=v=>{state.edge=v;[["eNone","none"],["eStrong","strong"],["eStrongN","strongn"],["eGain","gain"],["eIsos","isos"],["eIsos1","isos1"],["eOs","os"],["eRamp","rampisos"],["eOlip","olipisos"],["eOlip1","olipisos1"],["eOlipP","olipisos1pair"]].forEach(([id,k])=>$(id).classList.toggle("on",k===v));$("eMain").classList.toggle("on",v!=="none");$("eMain").textContent=v==="none"?"オフ":v==="olipisos1pair"?"オン":"研究用";if(v==="none"){edgeGen++;clearTimeout(edgeTimer);busy.style.display="none"}paint()};
 $("eNone").onclick=()=>setEdge("none");$("eStrongN").onclick=()=>setEdge("strongn");$("eGain").onclick=()=>setEdge("gain");$("eIsos").onclick=()=>setEdge("isos");$("eIsos1").onclick=()=>setEdge("isos1");$("eOs").onclick=()=>setEdge("os");$("eRamp").onclick=()=>setEdge("rampisos");$("eOlip").onclick=()=>setEdge("olipisos");$("eOlip1").onclick=()=>setEdge("olipisos1");$("eOlipP").onclick=()=>setEdge("olipisos1pair");$("eStrong").onclick=()=>setEdge("strong");
 const setLow=v=>{state.lowSat=v;$("lsOld").classList.toggle("on",!v);$("lsNew").classList.toggle("on",v);paint()};$("lsOld").onclick=()=>setLow(false);$("lsNew").onclick=()=>setLow(true);
