@@ -153,8 +153,9 @@
     // 12/8 v30: near the range, also take the colour tool's weight (hue window x chroma gate, guided-smoothed), so highlights and
     // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
     if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, Wf = o.Wf || 0, cgw = o.cgw || .25, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
-        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * (d <= Wf ? 1 : .5 * (1 + Math.cos(Math.PI * (d - Wf) / (W - Wf)))); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / cgw); }
-        const hw = guided(img, wm); HW = hw;
+        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * (d <= Wf ? 1 : .5 * (1 + Math.cos(Math.PI * (d - Wf) / (W - Wf)))); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / cgw); if (o.hiOnly) wm[i] *= smooth((img.q[3 * i] - s0.L + o.hiOnly) / .05); }
+        // v41: hiOnly = growth only to pixels no darker than seed L - hiOnly (the dark side is fill's job); sharp = light blur instead of guided (keeps tree leaves crisp)
+        const hw = o.sharp ? Float32Array.from(gblur(Float64Array.from(wm), img.w, img.h, o.sharp)) : guided(img, wm); HW = hw;
         // v32: the window also needs C/L near the seed's (ratio gate from cg, default .55) so warm haze / ground is not grown into.
         // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
         // highlights and blurred edges attached to the leaf are reached; separate same-hue objects are not.
@@ -299,10 +300,10 @@
   let BLEND = 0; function setBlend(v) { BLEND = v; }
   // v38: an edit-independent mask (usable as a real mask): valleys of m filled by reconstruction-by-erosion up to the hue gate hw,
   // then guided. No dependence on the edit; the stop-domain blend then makes its strength scale with the edit.
-  function fillMask(img, m, hw, k) {
-    const n = img.n, w = img.w, h = img.h; k = k || 9; let r = new Float64Array(n).fill(1);
+  function fillMask(img, m, hw, k, maxIt) {
+    const n = img.n, w = img.w, h = img.h; k = k || 9; maxIt = maxIt || 300; let r = new Float64Array(n).fill(1);
     for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (!yy || !xx || yy === h - 1 || xx === w - 1) r[yy * w + xx] = m[yy * w + xx];
-    for (let it = 0; it < 300; it++) { const e = runExt(r, w, h, k, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(m[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
+    for (let it = 0; it < maxIt; it++) { const e = runExt(r, w, h, k, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(m[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
     const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.max(m[i], Math.min(r[i], hw ? hw[i] : 0));
     const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, g[i])); return g;
   }
