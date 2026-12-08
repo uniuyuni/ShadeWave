@@ -152,9 +152,10 @@
     let m = guided(img, raw);
     // 12/8 v30: near the range, also take the colour tool's weight (hue window x chroma gate, guided-smoothed), so highlights and
     // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
-    if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, wm = new Float32Array(n);
-        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * .5 * (1 + Math.cos(Math.PI * d / W)); }
+    if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
+        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * .5 * (1 + Math.cos(Math.PI * d / W)); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / .25); }
         const hw = guided(img, wm);
+        // v32: the window also needs C/L near the seed's (ratio gate from cg, default .55) so warm haze / ground is not grown into.
         // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
         // highlights and blurred edges attached to the leaf are reached; separate same-hue objects are not.
         let g = Float64Array.from(m, (v, i) => Math.min(v > .5 ? 1 : 0, hw[i]));
