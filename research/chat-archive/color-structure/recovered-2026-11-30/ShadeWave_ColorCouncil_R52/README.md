@@ -1,0 +1,1 @@
+R52: component proxy from mask-derived local endpoint seeds; residual/confidence blend with direct edit. No H downstream edge extension in Q/R, compare A direct for isolation; H visual reference only. Synthetic fixtures reused R37 audit, not independent. Run experiment.py with _DSF9281(1).jpg; display JPEG only, not RAW. Oracle component error is zero by construction.

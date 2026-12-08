@@ -1,0 +1,567 @@
+{
+  "schema_version": 1,
+  "source": "docs/color-research-interim-r56.md and docs/color-research-handoff.md",
+  "status": "inventory only; not original metrics",
+  "rounds": [
+    {
+      "round": 1,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 2,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 3,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 4,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 5,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 6,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 7,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 8,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 9,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 10,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 11,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 12,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 13,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 14,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 15,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 16,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 17,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 18,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 19,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 20,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 21,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 22,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 23,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 24,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 25,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 26,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 27,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 28,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 29,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 30,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 31,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 32,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 33,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 34,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 35,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 36,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 37,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 38,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 39,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 40,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 41,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 42,
+      "archive": "ShadeWave_ColorCouncil_R42.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 43,
+      "archive": "ShadeWave_ColorCouncil_R43.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 44,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 45,
+      "archive": "ShadeWave_ColorCouncil_R45.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 46,
+      "archive": "ShadeWave_ColorCouncil_R46.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 47,
+      "archive": "ShadeWave_ColorCouncil_R47.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 48,
+      "archive": "ShadeWave_ColorCouncil_R48.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 49,
+      "archive": "ShadeWave_ColorCouncil_R49.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 50,
+      "archive": "ShadeWave_ColorCouncil_R50.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 51,
+      "archive": "ShadeWave_ColorCouncil_R51.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 52,
+      "archive": "ShadeWave_ColorCouncil_R52.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 53,
+      "archive": "ShadeWave_ColorCouncil_R53.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 54,
+      "archive": "ShadeWave_ColorCouncil_R54.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 55,
+      "archive": "ShadeWave_ColorCouncil_R55.zip",
+      "archive_status": "reported_not_recovered",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    },
+    {
+      "round": 56,
+      "archive": null,
+      "archive_status": "unconfirmed",
+      "source_code": "not_individually_verified",
+      "results": "not_recovered",
+      "metrics": "reported_in_docs_not_original_json",
+      "config": "not_individually_verified",
+      "masks": "not_recovered"
+    }
+  ]
+}

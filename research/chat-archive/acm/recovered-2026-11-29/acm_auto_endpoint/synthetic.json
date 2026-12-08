@@ -1,0 +1,107 @@
+[
+  {
+    "bg": "blue",
+    "mode": "category",
+    "rmse": 0.011969416135689496,
+    "alpha_mae": 0.037854723223351566,
+    "anchor_distance": 0.254662845291702
+  },
+  {
+    "bg": "blue",
+    "mode": "auto",
+    "rmse": 0.0006838911937851053,
+    "alpha_mae": 0.002347820126002389,
+    "anchor_distance": 0.254662845291702
+  },
+  {
+    "bg": "blue",
+    "mode": "guard",
+    "rmse": 0.00913225876282359,
+    "alpha_mae": 0.030563231456336156,
+    "anchor_distance": 0.254662845291702
+  },
+  {
+    "bg": "green",
+    "mode": "category",
+    "rmse": 0.03511485464154715,
+    "alpha_mae": 0.2224568773856409,
+    "anchor_distance": 0.0815895533724961
+  },
+  {
+    "bg": "green",
+    "mode": "auto",
+    "rmse": 0.004861753299654009,
+    "alpha_mae": 0.017336872222266767,
+    "anchor_distance": 0.0815895533724961
+  },
+  {
+    "bg": "green",
+    "mode": "guard",
+    "rmse": 0.005345217110751854,
+    "alpha_mae": 0.0152698708687313,
+    "anchor_distance": 0.0815895533724961
+  },
+  {
+    "bg": "ochre",
+    "mode": "category",
+    "rmse": 0.07011045891100656,
+    "alpha_mae": 0.43835198499564215,
+    "anchor_distance": 0.03124088768524333
+  },
+  {
+    "bg": "ochre",
+    "mode": "auto",
+    "rmse": 0.0006385111788730374,
+    "alpha_mae": 0.002410938010905614,
+    "anchor_distance": 0.03124088768524333
+  },
+  {
+    "bg": "ochre",
+    "mode": "guard",
+    "rmse": 0.007787389667445349,
+    "alpha_mae": 0.0254513219826485,
+    "anchor_distance": 0.03124088768524333
+  },
+  {
+    "bg": "near",
+    "mode": "category",
+    "rmse": 0.08060745272331023,
+    "alpha_mae": 0.5021946541253136,
+    "anchor_distance": 0.003519463351995865
+  },
+  {
+    "bg": "near",
+    "mode": "auto",
+    "rmse": 0.0044681793854983365,
+    "alpha_mae": 0.019085400072157258,
+    "anchor_distance": 0.003519463351995865
+  },
+  {
+    "bg": "near",
+    "mode": "guard",
+    "rmse": 0.0080744417259399,
+    "alpha_mae": 0.028075563372355002,
+    "anchor_distance": 0.003519463351995865
+  },
+  {
+    "bg": "same",
+    "mode": "category",
+    "rmse": 0.08071817960185526,
+    "alpha_mae": 0.5028499838807875,
+    "anchor_distance": 0.0003664205061291057
+  },
+  {
+    "bg": "same",
+    "mode": "auto",
+    "rmse": 0.08329892228461043,
+    "alpha_mae": 0.596018952848827,
+    "anchor_distance": 0.0003664205061291057
+  },
+  {
+    "bg": "same",
+    "mode": "guard",
+    "rmse": 0.08996137269095818,
+    "alpha_mae": 0.6350647937005687,
+    "anchor_distance": 0.0003664205061291057
+  }
+]

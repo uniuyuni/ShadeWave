@@ -1,0 +1,19 @@
+"""R90 theory: drift-capped LOCAL hue centre. Same spot_full formula, but the hue centre follows the local
+in-range mean hue (smooth field, sigma px), capped at +-cap degrees from the seed; needs in-range support nearby."""
+import numpy as np
+from research.color_range.history.r89 import common as C
+from research.color_range.history.r70 import range_methods as RM
+
+def lseed(q, px, m, sigma=24, cap=15., sup0=.15, iters=3, half=3, lw=.25):
+    h, w = q.shape[:2]; x0, y0 = px; P = q[y0 - half:y0 + half + 1, x0 - half:x0 + half + 1].reshape(-1, 3); seed = np.median(P, 0)
+    Cs = np.hypot(seed[1], seed[2]); hs = np.degrees(np.arctan2(seed[2], seed[1])); hue = np.degrees(np.arctan2(q[..., 2], q[..., 1]))
+    dh = (hue - hs + 180) % 360 - 180; hw = max(8., 2.5 * np.sqrt(np.mean(((np.degrees(np.arctan2(P[:, 2], P[:, 1])) - hs + 180) % 360 - 180) ** 2)))
+    Cq = np.hypot(q[..., 1], q[..., 2]); zc = np.log(np.maximum(Cq, 1e-6) / Cs) / np.log(1.7); zl = (q[..., 0] - seed[0]) / max(.06, 2.5 * P[:, 0].std())
+    base = np.exp(-.5 * (zc ** 2 + lw * zl ** 2)) * RM.smooth((Cq - .0125) / .0125); mm = m.copy()
+    for _ in range(iters):
+        wv = mm ** 2; den = C.gblur(wv, sigma)
+        off = np.clip(C.gblur(wv * dh, sigma) / np.maximum(den, 1e-6), -cap, cap) * C.smooth(den / sup0)   # local hue drift
+        r = base * np.exp(-.5 * ((dh - off) / hw) ** 2); r = r * RM.smooth((r - .08) / .17)
+        m2 = np.clip(C.guided_multi(q * np.array([1, 2, 2]), r[..., None], 8, 1e-3)[..., 0], 0, 1)
+        mm = np.maximum(m, m2)
+    return mm

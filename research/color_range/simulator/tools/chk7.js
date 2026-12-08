@@ -1,0 +1,15 @@
+const {chromium}=require('playwright'),fs=require('fs');const R=__dirname+'/sim',O=__dirname+'/';
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1500,height:1400}});const e=[];p.on('pageerror',x=>e.push(String(x)));p.on('console',m=>{if(m.type()==='error')e.push(m.text())});
+await p.route('http://sim.test/**',r=>{const f=R+new URL(r.request().url()).pathname;if(!fs.existsSync(f))return r.fulfill({status:404,body:''});const t=f.endsWith('.html')?'text/html':f.endsWith('.js')?'text/javascript':'application/wasm';r.fulfill({body:fs.readFileSync(f),contentType:t})});
+const idle=()=>p.waitForFunction(()=>document.getElementById('busy').style.display==='none',null,{timeout:180000});
+await p.goto('http://sim.test/index.html');await idle();
+await p.click('#mColor');await p.waitForTimeout(300);
+console.log(await p.evaluate(()=>[...document.querySelectorAll('.anc .st')].map(x=>x.textContent).join(' / ')));
+await p.click('#prH');await p.click('#prS');await p.waitForTimeout(800);
+await p.locator('#cv').screenshot({path:O+'col_win.png'});await p.screenshot({path:O+'col_ui.png'});
+await p.click('#scR');await p.waitForTimeout(800);await p.locator('#cv').screenshot({path:O+'col_rng.png'});
+await p.click('#scW');await p.click('#axAbs');await p.waitForTimeout(800);await p.locator('#cv').screenshot({path:O+'col_abs.png'});
+await p.click('#nr0');await p.waitForTimeout(800);
+const t=await p.evaluate(async()=>{const s=performance.now();document.getElementById('win').value=60;document.getElementById('win').dispatchEvent(new Event('input'));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return performance.now()-s});console.log('paint ms',t|0);
+await p.click('#mCurve');await p.waitForTimeout(500);await p.click('#mMask');await p.waitForTimeout(500);
+console.log('errs',e);await b.close()})();

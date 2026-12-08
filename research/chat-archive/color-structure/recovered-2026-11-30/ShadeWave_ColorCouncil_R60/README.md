@@ -1,0 +1,2 @@
+# R60: direct selection versus residual propagation
+AC reduces core distance to 32px; AD requires local foreground/background evidence (sigma12, .15); AE combines. All retain AB. AF squares direct mask, AG uses m*smooth(m/.65). ROI manually selected; no physical truth. Ema/leaf H reproduced; direct A differs 3 pixels. No red test, no new independent input. R57 dependencies needed; no images included. Do not adopt merely because fewer pixels change.
