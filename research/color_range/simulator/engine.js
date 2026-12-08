@@ -296,7 +296,7 @@
       y[3 * i] = y0; y[3 * i + 1] = y1; y[3 * i + 2] = y2;
     }
   }
-  let BLEND = 1; function setBlend(v) { BLEND = v; }
+  let BLEND = 0; function setBlend(v) { BLEND = v; }
   // v38: an edit-independent mask (usable as a real mask): valleys of m filled by reconstruction-by-erosion up to the hue gate hw,
   // then guided. No dependence on the edit; the stop-domain blend then makes its strength scale with the edit.
   function fillMask(img, m, hw, k) {
