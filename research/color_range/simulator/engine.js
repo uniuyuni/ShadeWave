@@ -589,15 +589,23 @@
     for (let i = 0; i <= N; i++) { let s = 0; for (let k = 0; k < K; k++) s += wt[k][i]; const nz = Math.max(1, s); let d = PH ? PH[i] : 0;
       for (let k = 0; k < K; k++) { wt[k][i] /= nz; d += wt[k][i] * pts[k].dh; } sh[i] = d; }
     const n = img.n, q = [0, 0, 0], r = [0, 0, 0], M = cfg.mask;
+    // 12/8 v28: the lightness part uses a spatially smoothed weight (colour-guided filter of hue window x chroma gate x mask).
+    // Per-pixel weights made grey/brown speckles and their coloured neighbours get very different lifts, flipping their order.
+    const LW = pts.map(p => { if (!p.lLUT) return null; const c = pts.indexOf(p), wm = new Float32Array(n), xi = img.x;
+      for (let i = 0; i < n; i++) { const mm = M ? M[i] : 1; if (mm <= 0) continue; const C = img.C[i]; if (C < .005) continue;
+        const f = img.H[i] * 10, j = Math.min(Math.floor(f), N - 1), tt = f - j; wm[i] = mm * smooth((C - .005) / .025) * (wt[c][j] + tt * (wt[c][j + 1] - wt[c][j])); }
+      return guided(img, wm); });
     for (let i = 0; i < n; i++) {
       const mm = M ? M[i] : 1; if (mm <= 0) continue;
-      toLab(y[3 * i], y[3 * i + 1], y[3 * i + 2], q); const C = Math.hypot(q[1], q[2]); if (C < .005) continue;
+      toLab(y[3 * i], y[3 * i + 1], y[3 * i + 2], q); const C = Math.hypot(q[1], q[2]); if (C < .005 && !LW.some(a => a && a[i] > 0)) continue;
       const g = mm * smooth((C - .005) / .025), h = ((Math.atan2(q[2], q[1]) * 180 / Math.PI) + 360) % 360, f = h * 10, j = Math.min(Math.floor(f), N - 1), tt = f - j;
       let k = 1, gl = 1; if (K) { const u = C / cmaxAt(h, q[0]); for (let c = 0; c < K; c++) { const L = pts[c].cLUT, LL = pts[c].lLUT; if (!L && !LL) continue; const w = wt[c][j] + tt * (wt[c][j + 1] - wt[c][j]); if (w <= 0) continue;
         if (L) { let kc = u <= 1 ? lookup(L, u) / u : lookup(L, 1); if (!(kc >= 0)) kc = 0; k += w * (kc - 1); }
-        if (LL && q[0] > 1e-4) { const L0 = q[0], L2 = L0 <= 1 ? lookup(LL, L0) : L0 * lookup(LL, 1), qq = Math.max(L2, 0) / L0; gl += w * (qq * qq * qq - 1); } } }
+        } }
+      for (let c = 0; c < K; c++) { const LL = pts[c].lLUT; if (!LL || q[0] <= 1e-4) continue; const ws = LW[c][i]; if (ws <= 0) continue;
+        const L0 = q[0], L2 = L0 <= 1 ? lookup(LL, L0) : L0 * lookup(LL, 1), qq = Math.max(L2, 0) / L0; gl += ws * (qq * qq * qq - 1); }
       const hn = (h + g * (sh[j] + tt * (sh[j + 1] - sh[j]))) * Math.PI / 180, Cn = C * (1 + g * (k - 1));
-      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); const gg = 1 + g * (gl - 1); y[3 * i] = r[0] * gg; y[3 * i + 1] = r[1] * gg; y[3 * i + 2] = r[2] * gg;
+      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); const gg = gl; y[3 * i] = r[0] * gg; y[3 * i + 1] = r[1] * gg; y[3 * i + 2] = r[2] * gg;
     }
   }
   let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
