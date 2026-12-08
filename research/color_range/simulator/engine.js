@@ -90,7 +90,8 @@
   }
 
   // Raw (unsmoothed) range for one eyedropper point with the shade slider t (0 = R73b spot_full L.25).
-  function rawRange(img, px, t, brightFree) {
+  function rawRange(img, px, t, brightFree, hi) {
+    hi = hi || 0;
     const s0 = seedOf(img, px), n = img.n, q = img.q, m = new Float32Array(n);
     const steps = t > 0 ? SHADE.n : 1, seeds = [];
     for (let j = 0; j < steps; j++) {
@@ -105,7 +106,13 @@
       for (const s of seeds) {
         let z2;
         if (s0.neutral) { const za = Math.hypot(q[3 * i + 1] - s.a, q[3 * i + 2] - s.b) / s0.sab, zl = (L - s.L) / s.sL; z2 = za * za + (brightFree && L > s0.L ? 0 : LW) * zl * zl; }
-        else { const zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, zh = cdist(H, s.h) / s.hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + (brightFree && L > s0.L ? 0 : LW) * zl * zl; }
+        else {
+          // 12/8 highlight side (hi 0..1): above the seed lightness, the hue tolerance widens (bright leaves drift in OKLab hue),
+          // the lightness penalty fades, and lower chroma toward white is not penalised down to s.C x (1-L)/(1-s.L).
+          let zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, hw = s.hw, lw = brightFree && L > s0.L ? 0 : LW;
+          if (hi > 0 && L > s.L) { const u = smooth((L - s.L) / .2); lw *= 1 - hi; hw = s.hw * (1 + 2 * hi * u);
+            if (C < s.C) { const g = Math.max(.05, Math.min(1, (1 - L) / Math.max(1 - s.L, 1e-3))), Ce = s.C * (1 + hi * (g - 1)); zc = C > Ce ? 0 : Math.log(Math.max(C, 1e-6) / Ce) / lnk; } }
+          const zh = cdist(H, s.h) / hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + lw * zl * zl; }
         const v = Math.exp(-.5 * z2); if (v > best) best = v;
       }
       if (!s0.neutral) best *= smooth((C - .5 * NEUTRAL_C) / (.5 * NEUTRAL_C));
@@ -130,7 +137,11 @@
     return out;
   }
 
-  function range(img, px, t) { const r = rawRange(img, px, t); return { m: guided(img, r.m), seed: r.seed }; }
+  // 12/8 edge width W (px): the mask itself carries the edge. max(m, min(1, 1.5 x gauss(m, W))) fills the partly-selected
+  // interior (darker centre, veins) to full strength and gives a smooth outward ramp of about W px (it spills outward, like Lightroom).
+  function soften(img, m, W) { if (!W) return m; const t = gblur(Float64Array.from(m), img.w, img.h, W), o = new Float32Array(img.n);
+    for (let i = 0; i < img.n; i++) { const v = 1.5 * t[i]; o[i] = Math.max(m[i], v > 1 ? 1 : v); } return o; }
+  function range(img, px, t, o) { o = o || {}; const r = rawRange(img, px, t, false, o.hi); return { m: soften(img, guided(img, r.m), o.W || 0), seed: r.seed }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
   function curveLUT(pts, n) {
@@ -595,6 +606,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { soften, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
