@@ -231,7 +231,7 @@ function refresh(){
   const pts=cur();
   ancEls.forEach((el,i)=>{const p=pts[i];el.d.classList.toggle("active",i===state.active);
     el.tog.textContent=p.on?"オン":"オフ";el.tog.classList.toggle("on",p.on);
-    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2))}else if(state.method==="color"){if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(p.px&&p.fill!==.8)parts.push("中まで "+p.fill);if(p.px&&p.hi)parts.push("明部 "+p.hi);if(parts.length===0)parts.push("補正なし")}
+    const parts=[];if(!p.px)parts.push("未設定");else{if(p.dh)parts.push("色相 "+fmtDh(p.dh));if(state.method==="mask"){if(p.ex)parts.push("露出 "+fmtEx(p.ex));if(p.sk!==1)parts.push("彩度 ×"+p.sk.toFixed(2));if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}else if(state.method==="color"){if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}else{if(curveChanged(p.sat))parts.push("彩度カーブ");if(curveChanged(p.light))parts.push("明度カーブ")}if(p.shade)parts.push("影側 "+p.shade);if(p.px&&p.fill!==.8)parts.push("中まで "+p.fill);if(p.px&&p.hi)parts.push("明部 "+p.hi);if(parts.length===0)parts.push("補正なし")}
     el.st.textContent=parts.join("・");el.d.style.opacity=p.px&&!p.on?.6:1});
   const p=act();$("hueVal").textContent=p.px?(p.neutral?"無彩色の点 ":"")+fmtDh(p.dh):"";
   if(state.photo){const pr=state.pair[state.photo.key];PAIRS.forEach(([i,j],k)=>{const ok=liveHue(pts[i])&&liveHue(pts[j]);pairEls[k].inp.disabled=!ok;pairEls[k].inp.value=Math.round(pr[k]*100);pairEls[k].out.textContent=pr[k]?(pr[k]>0?"+":"")+pr[k]:"0";pairEls[k].inp.parentNode.style.opacity=ok?1:.45})}
@@ -370,8 +370,8 @@ function onCurve(){const p=act();delete p.lut[state.curveKind];refresh();if(stat
 const PRE={sat:[[0,0],[1/1.733,1],[1,1]],light:[[0,0],[0.2,0.289],[0.4,0.579],[0.5,0.724],[0.6,0.868],[0.7,0.981],[0.8,0.999],[1,1]]};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 $("prH").onclick=()=>{const p=act();if(!p.px)return;p.dh=p.dh===30?0:30;refresh();paint()};
-$("prS").onclick=()=>{const p=act();if(!p.px)return;if(state.method==="mask"){p.sk=p.sk===1.75?1:1.75;refresh();paint();return}p.sat=same(p.sat,PRE.sat)?ID():PRE.sat.map(q=>q.slice());delete p.lut.sat;refresh();paint()};
-$("prL").onclick=()=>{const p=act();if(!p.px)return;if(state.method==="mask"){p.ex=p.ex===1.6?0:1.6;refresh();paint();return}p.light=same(p.light,PRE.light)?ID():PRE.light.map(q=>q.slice());delete p.lut.light;refresh();paint()};
+$("prS").onclick=()=>{const p=act();if(!p.px)return;p.sat=same(p.sat,PRE.sat)?ID():PRE.sat.map(q=>q.slice());delete p.lut.sat;refresh();paint()};
+$("prL").onclick=()=>{const p=act();if(!p.px)return;p.light=same(p.light,PRE.light)?ID():PRE.light.map(q=>q.slice());delete p.lut.light;refresh();paint()};
 
 // ---------- shade slider
 let shadeT=0;
@@ -418,11 +418,14 @@ function lowOf(p,st){if(p.lowKey!==p.maskKey){p.low=E.lowRange(st.img,p.px,p.sha
 function satSplit(p,st){const cL=lutOf(p,"sat");return state.lowSat&&cL&&E.lowersChroma(cL)?{w:lowOf(p,st),cL}:null}
 // the edit steps of one point, in order: {m, op, plain}. plain = always the simple blend (R91 desaturation part)
 // v27: the edge follows the exposure amount (engine follow); cached per mask and exposure
-function followOf(p){if(!p.ex)return p.mask;const k=p.maskKey+"|"+p.ex;if(p.folKey!==k){p.fol=E.follow(p.mask,p.ex);p.folKey=k}return p.fol}
+// strength in stops = exposure + the lightness curve's lift at the eyedropper's lightness
+function liftStops(p,st){let s=p.ex;const lL=lutOf(p,"light");if(lL){if(p.seedL===undefined||p.seedKey!==p.maskKey){p.seedL=E.seedOf(st.img,p.px).L;p.seedKey=p.maskKey}const L=Math.min(Math.max(p.seedL,1e-3),1),f=L*(lL.length-1),i=Math.min(Math.floor(f),lL.length-2),v=lL[i]+(f-i)*(lL[i+1]-lL[i]);s+=3*Math.log2(Math.max(v,1e-4)/L)}return s}
+function followOf(p,st){return p.mask;/* v29: follow() made the backlit edge glow (yellow leaf), so it is off */const s=liftStops(p,st);if(!s)return p.mask;const k=p.maskKey+"|"+s.toFixed(3);if(p.folKey!==k){p.fol=E.follow(p.mask,s);p.folKey=k}return p.fol}
 function editsOf(p,st){
-  if(state.method==="mask"){const ck=p.sk,eg=Math.pow(2,p.ex);if(!(p.dh||ck!==1||eg!==1))return[];
-    if(state.lowSat&&ck<1){const r=[{m:lowOf(p,st),op:{dh:0,ck,cLUT:null,lLUT:null},plain:true}];if(p.dh||eg!==1)r.push({m:followOf(p),op:{dh:p.dh,eg,cLUT:null,lLUT:null}});return r}
-    return[{m:followOf(p),op:{dh:p.dh,ck,eg,cLUT:null,lLUT:null}}]}
+  if(state.method==="mask"){const ck=p.sk,eg=Math.pow(2,p.ex),cL=lutOf(p,"sat"),lL=lutOf(p,"light");if(!(p.dh||ck!==1||eg!==1||cL||lL))return[];
+    const sp=satSplit(p,st);
+    if(state.lowSat&&(ck<1||sp)){const r=[{m:lowOf(p,st),op:{dh:0,ck,cLUT:sp?sp.cL:null,lLUT:null},plain:true}];if(p.dh||eg!==1||lL)r.push({m:followOf(p,st),op:{dh:p.dh,eg,cLUT:sp?null:cL,lLUT:lL}});return r}
+    return[{m:followOf(p,st),op:{dh:p.dh,ck,eg,cLUT:cL,lLUT:lL}}]}
   const cL=lutOf(p,"sat"),lL=lutOf(p,"light"),sp=satSplit(p,st);
   if(sp){const r=[{m:sp.w,op:{dh:0,cLUT:sp.cL,lLUT:null},plain:true}];if(p.dh||lL)r.push({m:p.mask,op:{dh:p.dh,cLUT:null,lLUT:lL}});return r}
   return p.dh||cL||lL?[{m:p.mask,op:{dh:p.dh,cLUT:cL,lLUT:lL}}]:[]}
@@ -448,7 +451,7 @@ function paintNow(){
 }
 // ---------- R89 edge refinement (heavy: runs after the edit settles, then replaces the quick result)
 function edgeKey(){if(state.edge==="none"||state.method==="color")return null;const P=state.photo;
-  const ops=cur().filter(p=>p.on&&p.mask&&(state.method==="mask"?(p.dh||p.ex||p.sk!==1):(p.dh||curveChanged(p.sat)||curveChanged(p.light)))).map(p=>state.method==="mask"?[p.maskKey,p.dh,p.ex,p.sk]:[p.maskKey,p.dh,p.sat,p.light]);
+  const ops=cur().filter(p=>p.on&&p.mask&&((p.dh||p.ex||p.sk!==1||curveChanged(p.sat)||curveChanged(p.light)))).map(p=>[p.maskKey,p.dh,p.ex,p.sk,p.sat,p.light]);
   const po=pairOps().map(o=>o.key);
   return ops.length||po.length?P.key+"|"+state.method+"|"+state.edge+"|"+state.lowSat+"|"+JSON.stringify([ops,po]):null}
 let edgeTimer=0,edgeGen=0;
@@ -475,11 +478,11 @@ const MH={curve:"研究用(旧方式)です。点ごとに、彩度と明度を�
   mask:"点のスポイト範囲をマスクにして、中を露出・彩度・色相で一律に変えます。",
   color:"彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。"};
 const setMethod=v=>{state.method=v;$("mCurve").classList.toggle("on",v==="curve");$("mMask").classList.toggle("on",v==="mask");$("mColor").classList.toggle("on",v==="color");
-  $("curveCard").style.display=v==="mask"?"none":"";$("basicCard").style.display=v==="mask"?"":"none";$("colorCard").style.display=v==="color"?"":"none";
+  $("curveCard").style.display="";$("basicCard").style.display=v==="mask"?"":"none";$("colorCard").style.display=v==="color"?"":"none";
   
   $("shade").closest(".card").style.display=v==="color"?"none":"";$("pairs").closest(".card").style.display=v==="mask"?"none":"";
   $("methodHint").textContent=MH[v];
-  $("prS").textContent=v==="mask"?"彩度 ×1.75":"彩度 +1";$("prL").textContent=v==="mask"?"露出 +1.6 段":"明度 +1.6 段";if(state.photo){refresh();paint()}};
+  if(state.photo){refresh();paint()}};
 $("mCurve").onclick=()=>setMethod("curve");$("mMask").onclick=()=>setMethod("mask");$("mColor").onclick=()=>setMethod("color");
 const setScope=v=>{state.scope=v;$("scW").classList.toggle("on",v==="win");$("scR").classList.toggle("on",v==="rng");$("winRow").style.opacity=$("narRow").style.opacity=v==="win"?1:.45;refresh();paint()};
 $("scW").onclick=()=>setScope("win");$("scR").onclick=()=>setScope("rng");
