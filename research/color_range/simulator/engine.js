@@ -147,7 +147,8 @@
     const r = rawRange(img, px, t, false, 0), raw = Float32Array.from(r.m), n = img.n;
     if (o.hi) { const core = guided(img, r.m), bin = Float64Array.from(core, v => v > .5 ? 1 : 0), near = gblur(bin, img.w, img.h, 16), rr = rawRange(img, px, t, false, o.hi).m;
       for (let i = 0; i < n; i++) { const v = rr[i] * Math.min(1, 3 * near[i]); if (v > raw[i]) raw[i] = v; } }
-    if (o.fill) { const th = 1 - .65 * o.fill; for (let i = 0; i < n; i++) raw[i] = Math.min(1, raw[i] / th); }
+    if (o.fill) { const th = 1 - .65 * o.fill, Ls = r.seed.L, q = img.q; // fill only up to the seed lightness (darker centre, veins); brighter pixels keep raw
+      for (let i = 0; i < n; i++) { const f = 1 - smooth((q[3 * i] - Ls) / .08), d = 1 + f * (th - 1); raw[i] = Math.min(1, raw[i] / d); } }
     return { m: guided(img, raw), seed: r.seed }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
@@ -220,6 +221,7 @@
   // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
   const hasL = op => !!op.lLUT || (op.eg !== undefined && op.eg !== 1), hasC = op => !!(op.dh || op.cLUT || op.hLUT || (op.ck !== undefined && op.ck !== 1));
   const lOnly = op => ({ dh: 0, cLUT: null, lLUT: op.lLUT, eg: op.eg }), cOnly = op => ({ dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, ck: op.ck, lLUT: null });
+  let KNEE = .6; function setKnee(k) { KNEE = k; }
   function editor(op) {
     const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, hL = op.hLUT, ck = op.ck === undefined ? 1 : op.ck, eg = op.eg === undefined ? 1 : op.eg, doLab = op.dh !== 0 || cL || hL || ck !== 1;
     // ck: uniform chroma multiplier, eg: uniform exposure gain (linear) — the 'mask + basic correction' method
@@ -243,7 +245,11 @@
         const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
         const qq = Math.max(L2, 0) / L, g = qq * qq * qq; t0 *= g; t1 *= g; t2 *= g;
       }
-      o[0] = t0 * eg; o[1] = t1 * eg; o[2] = t2 * eg;
+      let g = eg;
+      if (eg > 1 && KNEE < 1) { // 12/8: highlight shoulder, Lightroom-like: brighten without slamming near-white pixels into clip
+        const Yi = Math.max(YP[0] * t0 + YP[1] * t1 + YP[2] * t2, 1e-6), Ye = Yi * eg;
+        if (Ye > KNEE) { const Yc = KNEE + (1 - KNEE) * Math.tanh((Ye - KNEE) / (1 - KNEE)); g = Math.max(1, Yc / Yi); } }
+      o[0] = t0 * g; o[1] = t1 * g; o[2] = t2 * g;
     };
   }
   // mix (optional, from mixing()): mixed boundary pixels get a*(T(F)-F) instead of m*(T(x)-x), blended by the gate.
@@ -613,6 +619,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
