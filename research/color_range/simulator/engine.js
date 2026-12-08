@@ -149,7 +149,14 @@
       for (let i = 0; i < n; i++) { const v = rr[i] * Math.min(1, 3 * near[i]); if (v > raw[i]) raw[i] = v; } }
     if (o.fill) { const th = 1 - .65 * o.fill, Ls = r.seed.L, q = img.q; // fill only up to the seed lightness (darker centre, veins); brighter pixels keep raw
       for (let i = 0; i < n; i++) { const f = 1 - smooth((q[3 * i] - Ls) / .08), d = 1 + f * (th - 1); raw[i] = Math.min(1, raw[i] / d); } }
-    return { m: guided(img, raw), seed: r.seed }; }
+    let m = guided(img, raw);
+    // 12/8 v30: near the range, also take the colour tool's weight (hue window x chroma gate, guided-smoothed), so highlights and
+    // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
+    if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, wm = new Float32Array(n);
+        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * .5 * (1 + Math.cos(Math.PI * d / W)); }
+        const hw = guided(img, wm), bin = Float64Array.from(m, v => v > .5 ? 1 : 0), near = gblur(bin, img.w, img.h, o.R || 16);
+        for (let i = 0; i < n; i++) { const v = o.hue * hw[i] * Math.min(1, 3 * near[i]); if (v > m[i]) m[i] = v; } } }
+    return { m, seed: r.seed }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
   function curveLUT(pts, n) {
@@ -253,6 +260,17 @@
     };
   }
   // mix (optional, from mixing()): mixed boundary pixels get a*(T(F)-F) instead of m*(T(x)-x), blended by the gate.
+  // 12/8 v30: base cap. A mixed edge pixel in front of a bright background is mostly background; multiplying the whole pixel
+  // lifts the background part and makes a glowing ribbon. The edit is applied to the pixel scaled down to the local in-range
+  // luminance (normalised average over m>.8 within ~sigma px), i.e. only up to what the leaf itself contributes.
+  function baseCap(img, m, sigma) { const { w, h, n, x } = img, a = new Float64Array(n), c = new Float64Array(n), cap = new Float32Array(n).fill(1);
+    for (let i = 0; i < n; i++) if (m[i] > .8) { c[i] = 1; a[i] = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2]; }
+    const sa = gblur(a, w, h, sigma), sc = gblur(c, w, h, sigma);
+    for (let i = 0; i < n; i++) { if (m[i] <= 0 || sc[i] < 1e-3) continue; const Yl = sa[i] / sc[i], Y = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2]; if (Y > Yl) cap[i] = Math.max(Yl / Y, 0); }
+    return cap; }
+  function applyCapped(y, m, op, cap) { const n = m.length, ed = editor(op), o = [0, 0, 0];
+    for (let i = 0; i < n; i++) { const w = m[i]; if (w <= 0) continue; const c = cap[i], x0 = y[3 * i] * c, x1 = y[3 * i + 1] * c, x2 = y[3 * i + 2] * c; ed(x0, x1, x2, o);
+      y[3 * i] += w * (o[0] - x0); y[3 * i + 1] += w * (o[1] - x1); y[3 * i + 2] += w * (o[2] - x2); } }
   function applyPoint(y, m, op, mix) {
     const n = m.length, ed = editor(op), o = [0, 0, 0], f = [0, 0, 0];
     for (let i = 0; i < n; i++) {
@@ -631,6 +649,6 @@
     // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
   // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
   function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
-  const API = { follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
