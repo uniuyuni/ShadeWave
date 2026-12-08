@@ -50,7 +50,7 @@ a{color:var(--acc)}
   <h1>スポイト補正シミュレーター</h1>
   <p class="lead">決まった仕様の試用版です。写真をクリックすると、選んでいる点(A/B/C)のスポイトがそこに置かれます。「マスク」は点の範囲の中を露出・彩度・色相で一律に変えます。「色の調整」は彩度カーブ・色相・2 点の分離統合を、点の色相の窓で画像全体にかけます。今までの比較用の切替は、右下の「研究用の切替」に畳んであります。</p>
 
-  <div class="photos" id="photos"></div>
+  <div class="photos" id="photos"><button id="openFile" title="手元のファイルを開く(シミュレーター用の .dat.wasm / .bin、または JPEG・PNG など)">ファイルを開く…</button><input type="file" id="fileIn" accept=".wasm,.dat,.bin,image/*" style="display:none"></div>
 
   <div class="main">
     <div class="card">
@@ -391,13 +391,35 @@ async function load(key){
     const base=E.display(x,new Uint8ClampedArray(P.w*P.h*4));state.imgs[key]={img,base};return img})();
   state.imgs[key]={loading};return loading;
 }
+// local files (file:// cannot fetch data/): a simulator data file (log2 uint16, matched to a known photo by name, else sized by
+// its length) or an ordinary image (sRGB -> linear ProPhoto D50, long edge 1024, median luminance -> .18 like the RAW export)
+const S2PP=[[0.529346,0.330073,0.140581],[0.098374,0.873461,0.028165],[0.016883,0.117672,0.865444]];
+function addPhoto(P,x){if(!PHOTOS.find(p=>p.key===P.key)){PHOTOS.push(P);const b=document.createElement("button");b.textContent=P.label;b.dataset.key=P.key;b.onclick=()=>selectPhoto(P.key);$("photos").appendChild(b)}
+  const img=E.prepare(x,P.w,P.h),base=E.display(x,new Uint8ClampedArray(P.w*P.h*4));state.imgs[P.key]={img,base};delete state.per[P.key];selectPhoto(P.key)}
+async function openFile(f){busy.style.display="block";busy.textContent="ファイルを読み込み中…";await tick();
+  try{const nm=f.name,stem=nm.replace(/\.(dat\.wasm|wasm|dat|bin)$/i,"");
+    if(/\.(wasm|dat|bin)$/i.test(nm)){const u=new Uint16Array(await f.arrayBuffer()),n=u.length/3;
+      let P=PHOTOS.find(p=>p.key===stem||p.label.includes(stem)||stem.includes(p.key));
+      if(P&&P.w*P.h!==n)P=null;
+      if(!P){const dims=[[1024,683],[1024,684],[683,1024],[684,1024],[1024,682],[682,1024],[1024,768],[768,1024],[1024,1024],[1024,576],[576,1024]].find(([w,h])=>w*h===n);
+        if(!dims)throw new Error("size");P={key:"file:"+nm,label:nm,w:dims[0],h:dims[1],px:[dims[0]>>1,dims[1]>>1]}}
+      else P={...P,key:"file:"+nm,label:nm};
+      addPhoto(P,E.decode(u));return}
+    const bm=await createImageBitmap(f),k=1024/Math.max(bm.width,bm.height),w=Math.round(bm.width*Math.min(k,1)),h=Math.round(bm.height*Math.min(k,1));
+    const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d");g.drawImage(bm,0,0,w,h);const d=g.getImageData(0,0,w,h).data;
+    const lin=v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)},x=new Float32Array(w*h*3),Ys=new Float32Array(w*h);
+    for(let i=0;i<w*h;i++){const r=lin(d[4*i]),gg=lin(d[4*i+1]),b=lin(d[4*i+2]);for(let j=0;j<3;j++)x[3*i+j]=Math.max(S2PP[j][0]*r+S2PP[j][1]*gg+S2PP[j][2]*b,1e-6);Ys[i]=.2880402*x[3*i]+.7118741*x[3*i+1]+.0000857*x[3*i+2]}
+    const med=Float32Array.from(Ys).sort()[w*h>>1]||.18,sc=.18/Math.max(med,1e-6);for(let i=0;i<x.length;i++)x[i]*=sc;
+    addPhoto({key:"file:"+nm,label:nm,w,h,px:[w>>1,h>>1]},x)}
+  catch(e){busy.textContent="このファイルは読めませんでした("+(e.message||e)+")"}}
+$("openFile").onclick=()=>$("fileIn").click();$("fileIn").onchange=e=>{const f=e.target.files[0];e.target.value="";if(f)openFile(f)};
 async function selectPhoto(key){
   const P=PHOTOS.find(p=>p.key===key);state.photo=P;
   document.querySelectorAll("#photos button").forEach(b=>b.classList.toggle("on",b.dataset.key===key));
   if(!state.per[key])state.per[key]=[newPoint(P.px,true),newPoint(null,false),newPoint(null,false)];if(!state.pair[key])state.pair[key]=[0,0,0];
   cv.width=P.w;cv.height=P.h;refresh();
   busy.style.display="block";busy.textContent="写真を読み込み中…";
-  try{await load(key)}catch(e){busy.textContent="読み込みに失敗しました";return}
+  try{await load(key)}catch(e){busy.textContent=location.protocol==="file:"?"ローカルで開いたときは写真を自動で読めません。左上の「ファイルを開く…」から data フォルダの .dat.wasm(または JPEG など)を選んでください":"読み込みに失敗しました";return}
   if(state.photo!==P)return;recompute();
 }
 let gen=0;
