@@ -141,7 +141,14 @@
   // interior (darker centre, veins) to full strength and gives a smooth outward ramp of about W px (it spills outward, like Lightroom).
   function soften(img, m, W) { if (!W) return m; const t = gblur(Float64Array.from(m), img.w, img.h, W), o = new Float32Array(img.n);
     for (let i = 0; i < img.n; i++) { const v = 1.5 * t[i]; o[i] = Math.max(m[i], v > 1 ? 1 : v); } return o; }
-  function range(img, px, t, o) { o = o || {}; const r = rawRange(img, px, t, false, o.hi); return { m: soften(img, guided(img, r.m), o.W || 0), seed: r.seed }; }
+  // 12/8 v25: fill = 0..1 lets moderately matching pixels (slightly darker centre, veins) reach full strength: raw / th, th = 1 - .65 fill.
+  // hi = highlight side (see rawRange), accepted only near the confident range (gauss(core>.5, 16px) x 3), so bright ground far away is not picked.
+  function range(img, px, t, o) { o = o || {};
+    const r = rawRange(img, px, t, false, 0), raw = Float32Array.from(r.m), n = img.n;
+    if (o.hi) { const core = guided(img, r.m), bin = Float64Array.from(core, v => v > .5 ? 1 : 0), near = gblur(bin, img.w, img.h, 16), rr = rawRange(img, px, t, false, o.hi).m;
+      for (let i = 0; i < n; i++) { const v = rr[i] * Math.min(1, 3 * near[i]); if (v > raw[i]) raw[i] = v; } }
+    if (o.fill) { const th = 1 - .65 * o.fill; for (let i = 0; i < n; i++) raw[i] = Math.min(1, raw[i] / th); }
+    return { m: guided(img, raw), seed: r.seed }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
   function curveLUT(pts, n) {
@@ -606,6 +613,6 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { soften, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+  const API = { soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
