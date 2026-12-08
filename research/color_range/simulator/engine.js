@@ -437,9 +437,9 @@
   // R89d 'isos': inside the range = current edit; the edge gets only the tone-order deficit (edited edge darker than
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
   // edited luminance and by the strong+keep-inside lift. Port of research/color_range/history/r89/edge_order.py isos().
-  // v33: gate (optional per-pixel 0..1) limits the lift; ISOG > 0 gates by smooth(m / ISOG) so pixels wholly outside the range
+  // v33: gate (optional per-pixel 0..1) limits the lift; ISOG > 0 gates by smooth(m / ISOG) (v34: .02 keeps the blurred tail m .02-.1 lifted as before) so pixels wholly outside the range
   // (ground beside the leaf) are not pushed up to stay brighter than the lifted edge.
-  let ISOG = .08; function setIsoGate(v) { ISOG = v; }
+  let ISOG = .02; function setIsoGate(v) { ISOG = v; }
   function applyIsos(y, m, op, img, delta, cap) {
     const x = Float32Array.from(y), yc = Float32Array.from(x); applyPoint(yc, m, op);
     const yn = cap ? Float32Array.from(x) : null; if (cap) applyPointEdge(yn, m, op, img, 'strongn');
