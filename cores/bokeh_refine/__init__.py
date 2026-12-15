@@ -1,25 +1,17 @@
-"""玉ボケ補正（Bokeh Refine）: 玉ボケの年輪・もやもやの除去と縁の計測。
+"""玉ボケ補正（Bokeh Refine）: 玉ボケの中の年輪ボケ・まだら模様を薄くする（採用構成 v23b）。
 
-Kivy 非依存の純関数群。入力は float32 ProPhoto リニア（HDR で 1.0 超あり）。
-値のクリップやガンマは一切行わない。設計は docs/bokeh-refine-design.md を参照（§11 にこのパッケージの構成）。
+Kivy 非依存の純関数群。入力は float32 ProPhoto リニア（HDR で 1.0 超あり）。流れは pipeline.py、閾値は config.py。
 
-  analyze()       段階 A-E, G（検出 -> 幾何 -> 滑らかなモデル -> テンプレート -> 信頼度 -> 縁の計測）
-  render()        段階 F（差分の描き直し）。玉ボケの支持域の外は入力とビット単位で一致する
+  analyze()       解析（検出 → 平坦化 → 取り消し → 輪型 → arcband → 筋の保護）。Texture 100 の結果を差分タイルで持つ
+  render()        描き直し（Texture 0〜100）。s=0 で入力、s=1 で v23b とビット一致
   refine_bokeh()  1 件キャッシュ付きの便利関数（強さだけを動かしたときは render だけ再実行）
-
-調整値は BokehConfig（config.py）に集約している。analyze / get_analysis / refine_bokeh の config 引数で差し替える。
 """
 from .cache import clear_cache, image_fingerprint
-from .config import DEFAULT_CONFIG, BokehConfig, BokehConfigError
-from .debug import DEBUG_DIR_ENV, dump_debug
-from .measure import summary_text
-from .pipeline import analyze, cached_summary, get_analysis, refine_bokeh
-from .render import render
-from .template import TEMPLATE_MODELS, TemplateModel
-from .types import BokehAnalysis, BokehDisc
+from .config import DEFAULT_CONFIG, BokehConfig
+from .pipeline import Analysis, analyze, cached_summary, get_analysis, refine_bokeh, render, summary_text
+from .types import BokehDisc
 
 __all__ = [
     "analyze", "render", "refine_bokeh", "get_analysis", "clear_cache", "cached_summary", "summary_text",
-    "dump_debug", "image_fingerprint", "DEBUG_DIR_ENV",
-    "BokehDisc", "BokehAnalysis", "BokehConfig", "BokehConfigError", "DEFAULT_CONFIG", "TemplateModel", "TEMPLATE_MODELS",
+    "image_fingerprint", "Analysis", "BokehDisc", "BokehConfig", "DEFAULT_CONFIG",
 ]

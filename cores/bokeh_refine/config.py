@@ -1,20 +1,13 @@
-"""玉ボケ補正の調整値（BokehConfig）。
+"""玉ボケ補正（年輪ボケ・まだら模様の除去、採用構成 v23b）の閾値と採用値。ここ以外に閾値を置かない。
 
-段階ごとの frozen dataclass にまとめる。どの段階の関数も、引数の config から値を読む（モジュール定数やグローバル状態は持たない）。
-調整・実験は `dataclasses.replace` で差し替える:
+すべて frozen dataclass（ハッシュ可能なので、解析のキャッシュのキーにそのまま使える）。値を変えるときは dataclasses.replace で写しを作る:
 
-    cfg = replace(DEFAULT_CONFIG, template=replace(DEFAULT_CONFIG.template, leave_one_out=False))
+    cfg = replace(DEFAULT_CONFIG, protect=replace(DEFAULT_CONFIG.protect, ...))
     analyze(img, config=cfg)
 
-frozen なのでハッシュ可能で、解析のキャッシュのキーにそのまま使える。
-複数の段階が参照する値は、持ち主の段階に置く（半径・コントラストの下限は detect、縁の可視率・重なり・白飛び率の上限は geometry）。
-配列の形を決める構造定数（テンプレートのグリッド GRID、同心円ビン数 N_RBIN、多項式の項数 N_POLY）は調整値ではないので config には置かない（template.py / model.py）。
+detect・geometry は候補の検出と円の当てはめ（detect.py・geometry.py）、ほかは v23b の各段（overlap・flatten・gates・ring・arcband・protect）。
 """
-from dataclasses import dataclass, field
-
-
-class BokehConfigError(Exception):
-    """設定の誤り（未知のテンプレートの種類など）。縮退した入力で出る数値エラーとは別物なので、解析は握りつぶさずに伝える。"""
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -49,49 +42,254 @@ class GeometryConfig:
 
 
 @dataclass(frozen=True)
-class ModelConfig:
-    """段階 C: 滑らかな玉ボケモデルの当てはめ。"""
-    fit_max_pixels: int = 6000            # 当てはめに使う画素数の上限（滑らかなので間引いてよい）
+class FlatParams:
+    """段階 1（flatten.stage1 / add_independent）。旧 flat2.FP2・flat3.FP3・flat7.FP3 の採用値。"""
+    # 外形と背景
+    bg_gap: float = 8.0
+    bg_w: float = 6.0
+    nt: int = 180
+    out_a0: tuple = (0.75, 1.3)       # 外形の当てはめの許容
+    out_m1: float = 0.6
+    out_m2: float = 0.4
+    out_rms: float = 0.12
+    rim_max: float = 1.8              # 縁/内部がこれを超える = 縁だけ明るく内部が暗い（丸い字形・リング）
+    arc_min: float = 0.40             # 重なった玉ボケ: 外形の弧の支持率（方位平均）の下限
+    shade_strength: float = 1.0       # 残す傾き（口径食の片寄り）の割合
+    # 偏心中心（核の位置）
+    pip_k: tuple = (0.60, 0.107)      # 初期値（画像内の孤立玉ボケが 8 個以上あれば自己校正する）
+    search_r: float = 0.22            # 玉ボケごとの c_e 探索範囲（予測位置まわり, R に対する割合）
+    wide_r: float = 0.55              # 校正用の広域探索範囲
+    wide_trust: float = 0.25
+    ring_pen: float = 0.15
+    ring_min_R: float = 12.0          # これより小さい玉ボケは年輪を解像できないのでモデル化しない
+    ring_min_expl: float = 0.12       # 動径波が相対変動の分散のこれ未満しか説明しないなら Ring は使わない
+    pip_zone: float = 0.30
+    pip_rad: float = 4.5
+    pip_sg: float = 0.7
+    pip_k_sig: float = 6.0
+    # 補正量
+    rim_strength: float = 1.0         # 0 = 縁の明るさは入力のまま, 1 = 内部と同じ明るさまで均す
+    rim_in: tuple = (0.50, 0.72)
+    sg_t: float = 1.2                 # 残差補正の帯域 [px]
+    fade_px: float = 2.0
+    lp_sigma: float = 5.0             # 重なった玉ボケの残差補正で残す低周波の尺度 [px]
+    loose_taper: float = 0.3          # 重なった玉ボケ: 補正の台の端から内側へ R*この割合かけてなめらかに 0 に落とす
+    fmax: float = 0.7
+    # ディテール保護
+    prot_k: float = 4.5
+    prot_cap: float = 9.0
+    prot_frac: float = 0.012
+    prot_sigma: float = 1.2
+    prot_dilate: int = 1
+    prot_min_area: int = 30
+    max_prot_frac: float = 0.30
+    # 外す判定
+    trms_max: float = 0.19
+    gate_iter: int = 3                # 仕上げの門（入力に無い円形の縁）の繰り返し
+    refine_passes: int = 2            # 他の玉ボケのモデルを引いた再解析の回数
+    # lenient（add_independent）だけ: 輪型でも通す条件と、trms の緩め
+    trms_res: float = 0.12            # 説明されない残りの大きさの上限（T16 の字形は 0.14-0.16）
+    trms_expl: float = 0.45           # 説明できる補正（年輪・縁）の大きさの上限（安全弁）
+    rim_w_min: float = 4.5
+    rim_max_hi: float = 4.0
+    rim_big_R: float = 18.0           # 大きい玉ボケ（R>=18）は edge_w 1.4 から許す（T16 の字形は R<=16.5）
+    rim_edge_min: float = 2.0
+    rim_arc_min: float = 0.55
 
 
 @dataclass(frozen=True)
-class TemplateConfig:
-    """段階 D: 模様（年輪・もやもや）のテンプレート。kind でテンプレートの作り方を選ぶ（template.TEMPLATE_MODELS）。"""
-    kind: str = "global_loo"              # "global_loo" = 画像全体で 1 枚の頑健なテンプレート + leave-one-out
-    min_discs: int = 3                    # これ未満の玉ボケ数ではテンプレートを作らない
-    max_discs: int = 64                   # テンプレートの推定に使う玉ボケの上限（有効セルが多い順）
-    blur_sigma: float = 0.8               # もやもや成分の平滑化の sigma [セル]
-    leave_one_out: bool = True            # 玉ボケごとに、その玉ボケ自身を除いたテンプレートで補正する（自分の背景ディテールの混入を防ぐ）
-    reg_rounds: tuple = ((1.0, 13),)      # 位置合わせの探索（範囲の倍率, 探索点数）の繰り返し
+class OverlapConfig:
+    """重なった玉ボケの再検出（overlap.find_overlapped）。"""
+    pk_thr: float = 0.08
+    min_support: float = 0.40
+    rscale: tuple = (0.78, 1.30)
+    min_seeds: int = 8
+    seed_radius: float = 800.0
 
 
 @dataclass(frozen=True)
-class ConfidenceConfig:
-    """段階 E: 信頼度の重みと安全ゲート。"""
-    full_conf_radius: float = 16.0        # 半径が min_radius -> この値で信頼度を線形に 0 -> 1
-    min_valid_frac: float = 0.3           # テクスチャを測れたセルの割合の下限
-    outlier_t: float = 0.3                # 残差テクスチャの絶対値がこれを超えるセルを外れ値とする
-    outlier_frac_max: float = 0.05        # 外れ値のセルの割合がこれを超える玉ボケは対象外
-    detail_std_max: float = 0.15          # 残差テクスチャの std がこれを超えたら本物のディテール
-    conc_std_max: float = 0.10            # テンプレートなしのとき、同心円成分の std の上限
-    beta_outlier: float = 2.5             # beta が基準（信頼度 x 半径 x コントラストで重み付けした中央値）のこの倍を超える玉ボケは対象外
-    rim_ratio_range: tuple = (0.4, 2.5)   # 縁の比がこの範囲外（輪の形の物体は中心が暗く負や巨大な値になる）の玉ボケは対象外
+class WeakConfig:
+    """弱い玉ボケの追加検出（overlap.detect_weak）と、その補正の弧の門（add_independent）。"""
+    pk_thr: float = 0.04
+    min_sup: float = 0.5
+    min_rel: float = 0.08
+    rad_tol: float = 0.15
+    arc_min: float = 0.25
 
 
 @dataclass(frozen=True)
-class RenderConfig:
-    """段階 F: 描き直し用データ（縁のテーパー）。"""
-    edge_ramp: float = 1.0                # 縁（d = 0）から内側へ、補正を 0 -> 1 に立ち上げる幅 [px]
+class EvidenceGate:
+    """evidence.prep_ball4 の門。既定は弱い玉ボケの門（旧 FP4 の既定）。"""
+    arc_min: float = 0.40
+    cons_min: float = 0.5
+    srough_max: float = 0.22
+    rim_max: float = 1.8
+
+
+@dataclass(frozen=True)
+class VetoConfig:
+    """段階 1 の取り消し（gates.veto_balls）。"""
+    coh_min: float = 0.30
+    rough_min: float = 0.055
+    cons_min: float = 0.5
+    sr_max: float = 0.22
+    revert_scale: float = 1.25        # 取り消した玉ボケの円内（半径 R x これ）を入力に戻す
+    evidence: EvidenceGate = EvidenceGate(arc_min=0.0, cons_min=0.0, srough_max=99.0, rim_max=99.0)     # 証拠の値を取るだけ（門は上の値で判定）
+
+
+@dataclass(frozen=True)
+class Stage1Gate:
+    """段階 1 の門（評議会 3）。0164 の誤りは hp >= 0.031、人物の誤りは z < 5 か hp > 0.015 で、救済 0 個（同じデータで決めた閾値）。"""
+    z_sup: float = 5.0
+    cz_min: int = 8
+    hp_max: float = 0.035
+    iso_z: float = 5.0
+    iso_hp: float = 0.015
+
+
+@dataclass(frozen=True)
+class RingDetect:
+    """輪型玉ボケの検出（ring.ring_detect）。"""
+    pk_min: float = 0.40
+    arc_min: float = 0.60
+    sr_max: float = 0.25
+    rough_max: float = 0.062
+    coh_max: float = 0.45
+    abs_min: float = 0.011
+    rlo: float = 15.0
+    rhi: float = 24.0
+
+
+@dataclass(frozen=True)
+class RingGate:
+    """案 A の門: (z >= z_hi かつ c_med <= c_hi) または (ctx >= ctx_min かつ z >= z_lo かつ c_med <= c_lo)。"""
+    z_hi: float = 5.0
+    c_hi: float = 0.02
+    ctx_min: int = 3
+    z_lo: float = 2.4
+    c_lo: float = 0.3
+
+
+@dataclass(frozen=True)
+class TextureConfig:
+    """輪型玉ボケの偏心した年輪（ring.ball_texture、旧 flat4.FP4 の採用値）。"""
+    hp2d: float = 0.12                # 年輪抽出前の 2D 高域通過（σ = hp2d * R、下限 2.5 px）
+    search_r: float = 0.22
+    wide_r: float = 0.55
+    wide_trust: float = 0.25
+    ring_pen: float = 0.15
+    min_expl: float = 0.12
+    ring_min_R: float = 12.0
+    pip_rad: float = 4.5
+    cen_iter: int = 3
+    cen_clip: float = 1.5
+
+
+@dataclass(frozen=True)
+class RingCorrect:
+    """輪型玉ボケの補正（ring.ring_correct、評議会 2 の hpS）。"""
+    L_floor: float = 0.10             # 年輪の振幅の基準の下限（内部レベルに対する割合）
+    clip_k: float = 0.12              # 年輪の補正の上限（内部レベルに対する割合）
+    trms_max: float = 0.25
+    arc_px: float = 6.0               # 極座標で方位方向に平滑化する弧の長さ [px]
+    iso_r1: float = 1.3               # 等張回帰の範囲 [R]
+    soft_px: float = 2.0              # 目標を動径方向にぼかす幅 [px]
+    hp_sig: float = 4.0               # 入力の同心高域の尺度 [px]
+    sup0: float = 1.0                 # 支えの端 [R]
+    sup_w: float = 0.2
+    gate_k: float = 0.30              # 方位ごとの門: 縁の外側が内部より明るい方位は補正しない
+    gate_w: float = 0.12
+    gate_arc: float = 5.0
+    gate_r0: float = 0.85             # 門を掛ける半径の始まり [R]
+    d_arc_bins: float = 5.0           # 補正を方位方向に平滑化する幅 [ビン]
+    gain_s1: float = 0.75
+    gain_max: float = 1.5
+    ecc_max: float = 0.25
+    pip_sig: float = 2.0
+    pip_rel: float = 0.004
+    pip_rmin: float = 3.0
+    pip_vm_s: float = 1.05
+    pip_apply_s: float = 1.05
+    halo_k: float = 2.2
+    dome_s0: float = 0.55             # 光量補償の配り先（ドーム）
+    dome_r: float = 1.02
+    alphas: tuple = (1.0, 0.75, 0.5, 0.25)
+    val_min: float = 0.98             # 尾根・谷がこの割合まで減らなければ補正しない
+    texture: TextureConfig = TextureConfig()
+
+
+@dataclass(frozen=True)
+class ArcbandConfig:
+    w: float = 7.0
+    sg: float = 3.5
+    hmax: float = 1.5
+
+
+@dataclass(frozen=True)
+class ProtectLines:
+    """筋の保護 opus 案（細い直線）。"""
+    nth: int = 24
+    sv: float = 1.0
+    su: float = 12.0
+    su_loc: float = 2.0
+    t_loc: float = 2.0
+    t_hi: float = 3.0
+    t_lo: float = 2.0
+    r_in: float = 0.95
+    r_out: float = 1.15
+    ext: float = 0.2
+    minlen: float = 1.0
+    rad_cos: float = 0.35
+    tan_r: float = 1.5
+    tan_vote: float = 0.5
+    su_v: float = 6.0
+    nc_sig: float = 2.0
+    dil: int = 1
+
+
+@dataclass(frozen=True)
+class ProtectStrands:
+    """筋の保護 fable 案（弧・小枝・髪に覆われた玉）。"""
+    sgs: tuple = (0.8, 1.2)
+    sg_c: float = 2.5
+    thin: float = 0.7
+    t_lo: float = 0.010
+    nth: int = 24
+    dth: float = 15.0
+    Lk: float = 2.4
+    Lmin: int = 31
+    Lmax: int = 61
+    kap: float = 1 / 3.5
+    wk: int = 3
+    cov: float = 0.60
+    dil: int = 1
+    sg_m: float = 1.0
+    veil_f: float = 0.20
+    veil_sg: float = 0.3
+    sg_fill: tuple = (2.0, 4.0, 8.0, 16.0)
+
+
+@dataclass(frozen=True)
+class ProtectConfig:
+    lines: ProtectLines = ProtectLines()
+    strands: ProtectStrands = ProtectStrands()
 
 
 @dataclass(frozen=True)
 class BokehConfig:
-    detect: DetectConfig = field(default_factory=DetectConfig)
-    geometry: GeometryConfig = field(default_factory=GeometryConfig)
-    model: ModelConfig = field(default_factory=ModelConfig)
-    template: TemplateConfig = field(default_factory=TemplateConfig)
-    confidence: ConfidenceConfig = field(default_factory=ConfidenceConfig)
-    render: RenderConfig = field(default_factory=RenderConfig)
+    detect: DetectConfig = DetectConfig()
+    geometry: GeometryConfig = GeometryConfig()
+    flat: FlatParams = FlatParams()
+    overlap: OverlapConfig = OverlapConfig()
+    weak: WeakConfig = WeakConfig()
+    weak_gate: EvidenceGate = EvidenceGate()
+    veto: VetoConfig = VetoConfig()
+    stage1: Stage1Gate = Stage1Gate()
+    ring_detect: RingDetect = RingDetect()
+    ring_gate: RingGate = RingGate()
+    ring: RingCorrect = RingCorrect()
+    arcband: ArcbandConfig = ArcbandConfig()
+    protect: ProtectConfig = ProtectConfig()
 
 
 DEFAULT_CONFIG = BokehConfig()
