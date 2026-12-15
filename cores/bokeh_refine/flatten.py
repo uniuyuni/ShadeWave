@@ -540,7 +540,7 @@ def stage1(img, discs, P, extra=()):
     alld = list(discs) + list(extra)
     cxy0 = np.array([[d.cx, d.cy] for d in discs]); tree0 = cKDTree(cxy0)
     cxy = np.array([[d.cx, d.cy] for d in alld])
-    ids_v = np.array([i for i, d in enumerate(alld) if i >= len(discs) or not d.reasons])   # 近傍として使う（理由付きで落ちた検出は、合体した円などで当てにならない）
+    ids_v = np.array([i for i, d in enumerate(alld) if i >= len(discs) or not d.reasons], np.intp)   # 近傍として使う（理由付きで落ちた検出は、合体した円などで当てにならない）
     tree_v = cKDTree(cxy[ids_v])
     near = lambda p, r: [int(ids_v[k]) for k in tree_v.query_ball_point(p, r)]
     fld = lambda d: ((d.cx - W / 2) / hn, (d.cy - H / 2) / hn)

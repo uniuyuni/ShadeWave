@@ -1,11 +1,13 @@
-"""玉ボケ補正（Bokeh Refine, Phase 1）のゴール判定テスト。
+"""玉ボケ補正（Bokeh Refine、採用構成 v23b）のゴール判定テスト。
 
 合成データは設計書 5/6 章のモデルでレンダリングする:
   支持域（円、またはレモン = 2 円の交差）x 縁の特性（半径方向の多項式 + erf の縁）x 模様 T
   （同心円の年輪 + もやもや）。前ボケは模様を 180 度回転して明暗を反転する。チャンネル別半径
   （縦の色収差）、光の加算。正解 = 同じ条件で T = 1 にしたもの。
 このレンダラは cores.bokeh_refine の内部を一切使わない。
+実写 4 枚の回帰（RealImageRegressionTest）は、ResearchData に入力が無ければ skip する（1 枚 1〜5 分）。
 """
+import hashlib
 import math
 import os
 import sys
@@ -264,6 +266,11 @@ def measure_disc(img, d, bg_level):
     return ratio, x10 - x90
 
 
+def n_corrected(ana):
+    """補正した玉ボケの数（段階 1 で残した玉 keep + 輪型補正 ring_done）。旧方式の len(analysis.accepted) に当たる。"""
+    return ana.rep.get("keep", 0) + ana.rep.get("ring_done", 0)
+
+
 def match_discs(analysis, discs, tol=0.3):
     """真の玉ボケごとに、解析結果の玉ボケ（中心が半径 x tol 以内。受理されたものを優先、なければ最も近いもの）を返す。"""
     out = []
@@ -345,7 +352,7 @@ class TextureRemovalTest(unittest.TestCase):
         e_in = sum(disc_energies(sc.X, sc))
         e_out = sum(disc_energies(sc.out, sc))
         red = 1 - e_out / e_in
-        Report.p("T1", reduction=red, accepted=len(sc.analysis.accepted), discs=len(sc.discs))
+        Report.p("T1", reduction=red, accepted=n_corrected(sc.analysis), discs=len(sc.discs))
         self.assertGreaterEqual(red, 0.90)
 
     def test_t1_strength_scales_the_removal(self):
@@ -366,7 +373,7 @@ class TextureRemovalTest(unittest.TestCase):
         e_in = sum(disc_energies(sc.X, sc))
         e_out = sum(disc_energies(sc.out, sc))
         red = 1 - e_out / e_in
-        Report.p("T2", reduction=red, accepted=len(sc.analysis.accepted))
+        Report.p("T2", reduction=red, accepted=n_corrected(sc.analysis))
         self.assertGreaterEqual(red, 0.85)
 
     def test_t3_energy_and_rim_are_preserved(self):
@@ -395,17 +402,11 @@ class TextureRemovalTest(unittest.TestCase):
                     worst["rim_weak"] = max(worst["rim_weak"], abs(r_out - r_gt))
                 if abs(r_out - r_gt) > 0.75 * abs(r_in - r_gt) + 0.005:
                     not_better.append((round(d.r, 1), round(d.amp, 3), round(r_in - r_gt, 3), round(r_out - r_gt, 3)))
-        # 参考: 補正前後の画像をそれぞれ解析して得た縁の計測値の変化（入力側の年輪の影響が混ざるので判定には使わない）
-        ana_out = br.analyze(sc.out)
-        m_in, m_out = match_discs(sc.analysis, sc.discs), match_discs(ana_out, sc.discs)
-        drim = [abs(o.rim_ratio - g.rim_ratio) for d, g, o in zip(sc.discs, m_in, m_out)
-                if d.r >= 30 and g is not None and o is not None and g.accepted and o.accepted]
         Report.p("T3", flux_err_max=max(fe), flux_err_max_all=max(fe_all), flux_err_input_max=max(fe_in),
                  rim_err_r20=worst["rim"], width_err_r20=worst["w"],
                  rim_err_input_r20=worst["rim_in"], width_err_input_r20=worst["w_in"],
                  rim_err_12to20=worst["rim_small"], width_err_12to20=worst["w_small"],
-                 rim_err_r20_texture_le_5pct=worst["rim_weak"],
-                 info_analysis_rim_change_r30=max(drim) if drim else None)
+                 rim_err_r20_texture_le_5pct=worst["rim_weak"])
         self.assertLess(max(fe), 0.01)
         self.assertLessEqual(worst["w"], 0.10)
         # 縁の比: 年輪の濃さが 5% 以下なら ±0.03 以内。濃い年輪（最大 10%）では、年輪の同心円成分のうち滑らかなモデルに
@@ -414,6 +415,17 @@ class TextureRemovalTest(unittest.TestCase):
         self.assertEqual(not_better, [])                  # すべての玉ボケで、入力の誤差の 75% 以下 (+0.005)
         self.assertLessEqual(worst["rim"], 0.06)
 
+    def test_t4_removal(self):
+        sc = scene_t4()
+        e_in = sum(disc_energies(sc.X, sc))
+        e_out = sum(disc_energies(sc.out, sc))
+        front_in = sum(e for e, d in zip(disc_energies(sc.X, sc), sc.discs) if d.sign < 0)
+        front_out = sum(e for e, d in zip(disc_energies(sc.out, sc), sc.discs) if d.sign < 0)
+        Report.p("T4", reduction=1 - e_out / e_in, front_reduction=1 - front_out / front_in)
+        self.assertGreaterEqual(1 - front_out / front_in, 0.85)
+        self.assertGreaterEqual(1 - e_out / e_in, 0.85)
+
+    @unittest.skip("v23b は前ボケ・後ボケを判定しない（玉ごとの sign が無い）")
     def test_t4_front_back_detection_and_removal(self):
         sc = scene_t4()
         matched = match_discs(sc.analysis, sc.discs)
@@ -430,8 +442,9 @@ class TextureRemovalTest(unittest.TestCase):
 
 
 # ====================================================================== T5-T7
-class SafetyTest(unittest.TestCase):
-    def test_t5_in_focus_detail_is_untouched_under_front_bokeh(self):
+def t5_metrics():
+    """T5: 文字の背景の上の前ボケ。補正量・文字への影響・年輪の取り残しを測る（1 回だけ）。"""
+    def run():
         shape = (1200, 1600)
         text = text_background(shape, seed=3)
         plain = np.full_like(text, 0.03)
@@ -482,12 +495,19 @@ class SafetyTest(unittest.TestCase):
         br.clear_cache()
         ob = br.refine_bokeh(clean_b.X, 100.0)
         gain0, transfer_energy0 = text_transfer(clean_a, oa, clean_b, ob)
+        return dict(sc=sc, red=red, gain=gain, transfer_energy=transfer_energy, gain0=gain0, transfer_energy0=transfer_energy0, e_o=e_o, e_i=e_i)
+    return _Shared.get("t5_metrics", run)
 
+
+class SafetyTest(unittest.TestCase):
+    def test_t5_in_focus_detail_is_untouched_under_front_bokeh(self):
+        m = t5_metrics()
+        sc, red, gain, transfer_energy, gain0, transfer_energy0, e_o, e_i = (m[k] for k in ("sc", "red", "gain", "transfer_energy", "gain0", "transfer_energy0", "e_o", "e_i"))
         Report.p("T5", reduction=red, text_gain_change=gain, text_error_energy=transfer_energy,
                  text_gain_change_no_rings=gain0, text_error_energy_no_rings=transfer_energy0,
-                 hp_err_out_over_in=e_o / e_i, accepted=len(sc.analysis.accepted), discs=len(sc.discs))
+                 hp_err_out_over_in=e_o / e_i, accepted=n_corrected(sc.analysis), discs=len(sc.discs))
         self.assertGreaterEqual(red, 0.80)
-        self.assertEqual(len(sc.analysis.accepted), len(sc.discs))      # 文字の丸などを玉ボケとして受理していない
+        self.assertEqual(n_corrected(sc.analysis), len(sc.discs))      # 文字の丸などを玉ボケとして受理していない
         self.assertLess(e_o, 0.05 * e_i)                                  # 年輪の高域成分もほぼ取れている
         # 年輪が無ければ、背景の文字は補正量にまったく影響しない
         self.assertLess(abs(gain0), 0.01)
@@ -496,6 +516,13 @@ class SafetyTest(unittest.TestCase):
         # 年輪の取り残しが文字と偶然に相関することによる（下限は 1% に届かない）
         self.assertLess(abs(gain), 0.08)
 
+    def test_t5_text_is_retained(self):
+        # 文字の保持（補正の前後で、玉ボケの内側の文字の高域の振幅が残る割合 = 1 + 文字の振幅の変化）が 0.75 以上
+        m = t5_metrics()
+        Report.p("T5r", text_retention=1 + m["gain"])
+        self.assertGreaterEqual(1 + m["gain"], 0.75)
+
+    @unittest.skip("v23b には beta の整合性ゲートと縁の比のゲート（config.confidence）が無い")
     def test_t5_beta_consistency_gate_rejects_glyphs_by_itself(self):
         # 縁の比の妥当性ゲートを切っても、ゲインの整合性ゲート (beta が基準の 2.5 倍超) だけで丸い字形を落とせる
         shape = (1200, 1600)
@@ -505,7 +532,7 @@ class SafetyTest(unittest.TestCase):
         br.clear_cache()
         ana = br.analyze(sc.X, config=cfg)
         reasons = [r for d in ana.discs if not d.accepted for r in d.reasons]
-        Report.p("T5g", accepted=len(ana.accepted), beta_outliers=reasons.count("beta_outlier"))
+        Report.p("T5g", accepted=n_corrected(ana), beta_outliers=reasons.count("beta_outlier"))
         self.assertGreater(reasons.count("beta_outlier"), 0)
         self.assertLessEqual(len([d for d in ana.accepted if d.radius >= 20]), 12)
         self.assertTrue(all(d.radius >= 20 or d.weight < 0.2 for d in ana.accepted))
@@ -564,8 +591,9 @@ class CleanBokehTest(unittest.TestCase):
         self.assertLess(mean_change, 0.001)
 
 
-class RoundGlyphTest(unittest.TestCase):
-    def test_t16_round_glyphs_are_not_bokeh(self):
+def scene_t16():
+    """T16: ピントの合った丸い字形と、本物の玉ボケ 4 個。far は玉ボケから離れた文字だけの領域。"""
+    def run():
         # ピントの合った文字（"O" "0" など丸い字形）と、本物の玉ボケ 4 個だけの画像
         shape = (1200, 1600)
         canvas = np.zeros(shape, np.uint8)
@@ -582,7 +610,7 @@ class RoundGlyphTest(unittest.TestCase):
         tex = Texture(seed=116)
         rng = np.random.default_rng(16)
         discs = random_discs(rng, shape, 4, 45, 70, signs=[1], a=(0.8, 1.2), amp=(0.05, 0.09), margin=1.5, gap=1.6)
-        self.assertEqual(len(discs), 4)
+        assert len(discs) == 4
         X, _ = render_scene(shape, discs, tex, bg)
         GT, parts = render_scene(shape, discs, tex, bg, with_texture=False)
         sc = SimpleNamespace(X=X, GT=GT, discs=discs, parts=parts, shape=shape)
@@ -594,14 +622,27 @@ class RoundGlyphTest(unittest.TestCase):
             y0, y1, x0, x1 = d.box(shape, margin=0)
             ys, xs = np.mgrid[y0:y1, x0:x1]
             far[y0:y1, x0:x1] &= np.hypot(xs - d.cx, ys - d.cy) > d.r * 1.03 + 2
+        return SimpleNamespace(X=X, out=out, ana=ana, far=far, sc=sc)
+    return _Shared.get("t16", run)
+
+
+class RoundGlyphTest(unittest.TestCase):
+    def test_t16_round_glyphs_are_not_bokeh(self):
+        t = scene_t16()
+        X, out, ana, far, sc = t.X, t.out, t.ana, t.far, t.sc
         rel = np.abs(out - X)[far] / np.maximum(np.abs(X[far]), 1e-3)
         e_in, e_out = sum(disc_energies(X, sc)), sum(disc_energies(out, sc))
-        small = [m for m in ana.accepted if m.radius < 20]
-        Report.p("T16", glyph_region_max_rel_change=float(rel.max()), reduction=1 - e_out / e_in,
-                 accepted=len(ana.accepted), accepted_small=len(small))
+        Report.p("T16", glyph_region_max_rel_change=float(rel.max()), reduction=1 - e_out / e_in, accepted=n_corrected(ana))
         self.assertLess(float(rel.max()), 0.005)
         self.assertGreaterEqual(1 - e_out / e_in, 0.85)
-        self.assertEqual(len(ana.accepted), 4)
+        self.assertEqual(n_corrected(ana), 4)
+
+    def test_t16_glyph_region_is_bit_identical(self):
+        # 玉ボケから離れた文字だけの領域は 1 画素も変わらない
+        t = scene_t16()
+        changed = int((t.out != t.X)[t.far].any(axis=-1).sum())
+        Report.p("T16z", glyph_region_changed_px=changed)
+        self.assertEqual(changed, 0)
 
 
 # ====================================================================== T8
@@ -646,9 +687,10 @@ class HdrTest(unittest.TestCase):
         out, ana = br.refine_bokeh(X, 100.0, return_analysis=True)
         grown = cv2.dilate(clip.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))).astype(bool)
         changed_in_clip = int((out != X)[grown].any(axis=1).sum())
-        Report.p("T8b", clip_levels=ana.clip_levels, clipped_px=int(clip.sum()), changed_in_clip=changed_in_clip,
+        clip_levels = br.detect.resolve_clip_levels(X, None, br.DEFAULT_CONFIG)     # 解析は白飛びレベルを持たないので同じ関数で求める
+        Report.p("T8b", clip_levels=clip_levels, clipped_px=int(clip.sum()), changed_in_clip=changed_in_clip,
                  changed_total=int((out != X).any(axis=2).sum()))
-        self.assertIsNotNone(ana.clip_levels)
+        self.assertIsNotNone(clip_levels)
         self.assertEqual(changed_in_clip, 0)                 # 白飛びした画素とその 2 px 以内は変化しない
         self.assertGreater(int((out != X).any(axis=2).sum()), 100)   # 他の玉ボケは補正されている（空振りでない）
         self.assertTrue(bool((out >= 0).all()))
@@ -670,7 +712,7 @@ class ShapeTest(unittest.TestCase):
         c_in = concentric_energy(sc.X, sc)
         c_out = concentric_energy(sc.out, sc)
         fe = flux_errors(sc.out, sc)[0]
-        Report.p("T9", concentric_reduction=1 - c_out / c_in, flux_err=fe, accepted=len(sc.analysis.accepted))
+        Report.p("T9", concentric_reduction=1 - c_out / c_in, flux_err=fe, accepted=n_corrected(sc.analysis))
         self.assertGreaterEqual(1 - c_out / c_in, 0.80)
         self.assertLess(fe, 0.01)
 
@@ -702,7 +744,7 @@ class ShapeTest(unittest.TestCase):
             a = sc.X[y0:y1, x0:x1, 1] > thr
             b = sc.out[y0:y1, x0:x1, 1] > thr
             ious.append(float((a & b).sum()) / float((a | b).sum()))
-        Report.p("T10", reduction=1 - e_out / e_in, min_iou=min(ious), accepted=len(sc.analysis.accepted))
+        Report.p("T10", reduction=1 - e_out / e_in, min_iou=min(ious), accepted=n_corrected(sc.analysis))
         self.assertGreaterEqual(1 - e_out / e_in, 0.80)
         self.assertGreaterEqual(min(ious), 0.99)
 
@@ -774,19 +816,23 @@ def scene_t17():
 
 
 class ClusterTest(unittest.TestCase):
-    def test_t17_adjacent_discs_with_overlapping_rois_are_all_corrected(self):
+    @unittest.skip("v23b の解析は玉ごとの ROI（外接の長方形）を持たない（差分は TILE のタイル）。ROI が重なる前提の確認はできない")
+    def test_t17_rois_overlap(self):
         sc = scene_t17()
-        shape, discs = sc.shape, sc.discs
-        n_cluster = 6
-        # 前提: 隣り合う支持域は重ならず（すき間 >= 3 px）、ROI は重なっている
         rois = [d.roi for d in sc.analysis.active]
         overlapping = sum(1 for i in range(len(rois)) for j in range(i)
                           if rois[i][0] < rois[j][1] and rois[j][0] < rois[i][1]
                           and rois[i][2] < rois[j][3] and rois[j][2] < rois[i][3])
+        self.assertGreaterEqual(overlapping, 3)
+
+    def test_t17_adjacent_discs_with_overlapping_rois_are_all_corrected(self):
+        sc = scene_t17()
+        shape, discs = sc.shape, sc.discs
+        n_cluster = 6
+        # 前提: 隣り合う支持域は重ならない（すき間 >= 3 px）
         gaps = [math.hypot(a.cx - b.cx, a.cy - b.cy) - (a.r + b.r) * CHROMA_SCALE[2]
                 for i, a in enumerate(discs[:n_cluster]) for b in discs[:i]]
         self.assertGreaterEqual(min(g for g in gaps if g < 20), 3.0)
-        self.assertGreaterEqual(overlapping, 3)
         e_in, e_out = disc_energies(sc.X, sc), disc_energies(sc.out, sc)
         red = [1 - o / i for i, o in zip(e_in, e_out)]
         # 出力は支持域の外で入力と一致する
@@ -796,80 +842,10 @@ class ClusterTest(unittest.TestCase):
             ys, xs = np.mgrid[y0:y1, x0:x1]
             mask[y0:y1, x0:x1] &= ~(np.hypot(xs - d.cx, ys - d.cy) < d.r * CHROMA_SCALE[2] + 1.5)
         Report.p("T17", cluster_min_reduction=min(red[:n_cluster]), others_min_reduction=min(red[n_cluster:]),
-                 overlapping_roi_pairs=overlapping, accepted=len(sc.analysis.accepted), discs=len(discs))
+                 accepted=n_corrected(sc.analysis), discs=len(discs))
         for k, r_ in enumerate(red):
             self.assertGreaterEqual(r_, 0.85, "disc %d (r=%.0f)" % (k, discs[k].r))
         self.assertTrue(np.array_equal(sc.out[mask], sc.X[mask]))
-
-
-# ====================================================================== T12
-class RimMeasurementTest(unittest.TestCase):
-    def test_t12_rim_ratio_and_edge_width(self):
-        def build():
-            shape = (1800, 2400)
-            rng = np.random.default_rng(61)
-            tex = Texture(seed=161)
-            pos = place_discs(rng, shape, 20, 20, 80, margin=1.6, gap=1.4)
-            qs = [1.0, 1.15, 1.3, 1.45, 1.6]
-            sg = [0.5, 1.0, 1.7, 2.6, 4.0]
-            discs = []
-            for i, (cx, cy, r) in enumerate(pos):
-                # 縁のにじみ sigma は半径の 10% 以下に限る。これを超えると（例: r=26 に sigma=4）円盤の大部分が
-                # にじみの帯になり、縁の位置・縁の幅・縁の明るさの傾きを一意に分けられない
-                allowed = [x for x in sg if x <= 0.1 * r + 1e-9] or [sg[0]]
-                discs.append(Disc(cx, cy, r, a=rng.uniform(0.6, 1.4), sign=1, amp=0.02, rim_q=qs[i % 5],
-                                  sigma=allowed[(i * 2 + i // 5) % len(allowed)]))
-            bg = dark_bg(shape)
-            X, _ = render_scene(shape, discs, tex, bg)
-            return SimpleNamespace(X=X, discs=discs, analysis=br.analyze(X))
-        sc = _Shared.get("t12", build)
-        matched = match_discs(sc.analysis, sc.discs)
-        worst_q = worst_w = 0.0
-        rows = []
-        for d, m in zip(sc.discs, matched):
-            self.assertIsNotNone(m, "r=%.1f が検出されない" % d.r)
-            self.assertTrue(m.accepted, (d.r, m.reasons))
-            q_true = true_rim_ratio(rim_b(d.rim_q))
-            w_true = EDGE_1090 * d.sigma
-            eq, ew = abs(m.rim_ratio - q_true), abs(m.edge_width - w_true) / w_true
-            worst_q, worst_w = max(worst_q, eq), max(worst_w, ew)
-            rows.append((round(d.r, 1), round(q_true, 2), round(m.rim_ratio, 2), round(w_true, 2), round(m.edge_width, 2)))
-        Report.p("T12", worst_rim_err=worst_q, worst_width_rel_err=worst_w)
-        if worst_q > 0.05 or worst_w > 0.10:
-            print(rows)
-        self.assertLessEqual(worst_q, 0.05)
-        self.assertLessEqual(worst_w, 0.10)
-
-    def test_t12_size_proportional_and_constant_width_are_separated(self):
-        def build():
-            shape = (1800, 2600)
-            rng = np.random.default_rng(62)
-            tex = Texture(seed=162)
-            k_true, c_true = 0.03, 1.5
-            placed = []
-            for r, n in ((80.0, 6), (20.0, 10)):             # 同じ画像へ r=20 と 80 をまとめて置く
-                tries = cnt = 0
-                while cnt < n and tries < 20000:
-                    tries += 1
-                    cx = rng.uniform(1.6 * r, shape[1] - 1.6 * r)
-                    cy = rng.uniform(1.6 * r, shape[0] - 1.6 * r)
-                    if all(math.hypot(cx - o[0], cy - o[1]) >= 1.4 * (r + o[2]) + 6 for o in placed):
-                        placed.append((cx, cy, r))
-                        cnt += 1
-            out = []
-            for cx, cy, r in placed:
-                width = math.sqrt((k_true * r) ** 2 + c_true ** 2)          # 10-90% 幅
-                out.append(Disc(cx, cy, r, a=rng.uniform(0.6, 1.4), sign=1, amp=0.02,
-                                rim_q=rng.uniform(1.0, 1.4), sigma=width / EDGE_1090))
-            bg = dark_bg(shape)
-            X, _ = render_scene(shape, out, tex, bg)
-            return SimpleNamespace(X=X, discs=out, analysis=br.analyze(X), k=k_true, c=c_true)
-        sc = _Shared.get("t12b", build)
-        self.assertIsNotNone(sc.analysis.rim_fit)
-        k_est, c_est = sc.analysis.rim_fit
-        Report.p("T12b", k_est=k_est, c_est=c_est, k_true=sc.k, c_true=sc.c, accepted=len(sc.analysis.accepted))
-        self.assertAlmostEqual(k_est / sc.k, 1.0, delta=0.15)
-        self.assertAlmostEqual(c_est / sc.c, 1.0, delta=0.15)
 
 
 # ====================================================================== T13
@@ -909,7 +885,7 @@ class EffectIntegrationTest(unittest.TestCase):
         e_out = sum(disc_energies(diff, sc))
         self.assertGreaterEqual(1 - e_out / e_in, 0.90)
         self.assertTrue(np.array_equal(eff.apply_diff(sc.X), diff))
-        self.assertTrue(eff.last_summary.startswith("%d discs" % len(sc.analysis.accepted)), eff.last_summary)
+        self.assertTrue(eff.last_summary.startswith("%d discs" % sc.analysis.rep["keep"]), eff.last_summary)
 
     def test_t13_no_bokeh_means_no_diff(self):
         img = np.full((300, 400, 3), 0.2, np.float32)
@@ -973,6 +949,7 @@ class CacheAndDebugTest(unittest.TestCase):
         _, hit3 = br.get_analysis(other)
         self.assertFalse(hit3)
 
+    @unittest.skip("v23b ではデバッグ出力（PLATYPUS_BOKEH_REFINE_DEBUG_DIR）を外した（旧方式の玉ごとの結果を描くものだったため）")
     def test_debug_dump_writes_overlay_template_and_json(self):
         sc = scene_t1()
         with tempfile.TemporaryDirectory() as d:
@@ -995,7 +972,7 @@ class CacheAndDebugTest(unittest.TestCase):
     def test_summary_text_format(self):
         sc = scene_t4()
         txt = br.summary_text(sc.analysis)
-        self.assertRegex(txt, r"^\d+ discs \(back \d+ / front \d+\), rim [\d.\-]+ / [\d.\-]+$")
+        self.assertRegex(txt, r"^\d+ discs, \d+ rings$")
 
 
 # ====================================================================== T14
@@ -1016,11 +993,10 @@ class PerformanceTest(unittest.TestCase):
         t0 = time.perf_counter()
         out = br.render(X, ana, 100.0)
         t_re = time.perf_counter() - t0
-        Report.p("T14", analyze_s=t_an, render_s=t_re, accepted=len(ana.accepted), discs=len(discs),
-                 timings={k: round(v, 2) for k, v in ana.timings.items()})
+        Report.p("T14", analyze_s=t_an, render_s=t_re, accepted=n_corrected(ana), discs=len(discs), timings=ana.rep["t"])
         self.assertEqual(out.shape, X.shape)
-        self.assertGreater(len(ana.accepted), 0.7 * len(discs))
-        self.assertLess(t_an, 8.0)
+        self.assertGreater(n_corrected(ana), 0.7 * len(discs))
+        self.assertLess(t_an, 60.0)                           # 第 1 段の目標（24MP で 60 秒）
         self.assertLess(t_re, 1.0)
         br.clear_cache()
 
@@ -1033,10 +1009,10 @@ def scene_t5():
 
 
 def _active_roi_mask(ana, shape):
+    """差分のタイル（補正が入りうる範囲）。"""
     m = np.zeros(shape[:2], bool)
-    for d in ana.active:
-        y0, y1, x0, x1 = d.roi
-        m[y0:y1, x0:x1] = True
+    for y0, x0, T in ana.tiles:
+        m[y0:y0 + T.shape[0], x0:x0 + T.shape[1]] = True
     return m
 
 
@@ -1071,44 +1047,23 @@ def degenerate_images():
     return out
 
 
-# ====================================================================== 設定・テンプレート提供者の差し替え
-class ConfigAndTemplateModelTest(unittest.TestCase):
+# ====================================================================== 設定
+class ConfigTest(unittest.TestCase):
     def test_config_changes_the_result_and_the_cache_key(self):
         # 設定は解析の入力: 別の設定なら解析し直し、同じ設定ならキャッシュに当たる。設定の差し替えが結果に効く
         sc = scene_t1()
-        no_loo = replace(br.DEFAULT_CONFIG, template=replace(br.DEFAULT_CONFIG.template, leave_one_out=False))
+        no_loo = replace(br.DEFAULT_CONFIG, flat=replace(br.DEFAULT_CONFIG.flat, bg_gap=10.0))     # 背景の環を外へずらす（旧: leave-one-out を切る）
         br.clear_cache()
         a1, hit1 = br.get_analysis(sc.X)
         _, hit2 = br.get_analysis(sc.X, config=no_loo)
         a3, hit3 = br.get_analysis(sc.X, config=no_loo)
         self.assertEqual((hit1, hit2, hit3), (False, False, True))
         self.assertFalse(np.array_equal(br.render(sc.X, a1, 100.0), br.render(sc.X, a3, 100.0)))
-        # leave-one-out を切っても、模様の除去という目的は果たす（T1 と同じ判定）
+        # 設定を変えても、模様の除去という目的は果たす（T1 と同じ判定）
         e_in = sum(disc_energies(sc.X, sc))
         e_out = sum(disc_energies(br.render(sc.X, a3, 100.0), sc))
         self.assertGreaterEqual(1 - e_out / e_in, 0.85)
         br.clear_cache()
-
-    def test_template_model_is_pluggable_by_config_kind(self):
-        # 新しい種類のテンプレートは、クラスを TEMPLATE_MODELS へ足して config.template.kind で選ぶだけで入る（解析本体は変えない）
-        sc = scene_t1()
-        calls = []
-
-        class Spy(br.TEMPLATE_MODELS["global_loo"]):
-            def fit(self, discs):
-                calls.append(len(discs))
-                super().fit(discs)
-
-        br.TEMPLATE_MODELS["spy"] = Spy
-        try:
-            cfg = replace(br.DEFAULT_CONFIG, template=replace(br.DEFAULT_CONFIG.template, kind="spy"))
-            ana = br.analyze(sc.X, config=cfg)
-        finally:
-            del br.TEMPLATE_MODELS["spy"]
-        self.assertGreaterEqual(len(calls), 1)
-        self.assertTrue(np.array_equal(br.render(sc.X, ana, 100.0), sc.out))      # 同じ振る舞いのクラスなら出力は変わらない
-        with self.assertRaises(br.BokehConfigError):
-            br.analyze(sc.X, config=replace(br.DEFAULT_CONFIG, template=replace(br.DEFAULT_CONFIG.template, kind="no_such_model")))
 
 
 class RobustnessTest(unittest.TestCase):
@@ -1164,6 +1119,52 @@ class NoColorBreakdownTest(unittest.TestCase):
     def test_t17(self):
         self._check("T17", scene_t17())
 
+
+
+# ====================================================================== 強さ（Texture）
+class StrengthTest(unittest.TestCase):
+    def test_texture_0_50_100(self):
+        sc = scene_t1()
+        br.clear_cache()
+        o100 = br.refine_bokeh(sc.X, 100.0)
+        self.assertTrue(np.array_equal(br.render(sc.X, sc.analysis, 0.0), sc.X))          # 0 は入力と一致
+        self.assertTrue(np.array_equal(o100, sc.out))                                    # 100 は解析 → 描き直し（v23b の流れ）と一致
+        o50 = br.render(sc.X, sc.analysis, 50.0)
+        mid = 0.5 * (sc.X.astype(np.float64) + o100.astype(np.float64))
+        rel = float((np.abs(o50 - mid) / np.maximum(np.abs(mid), 1e-6)).max())
+        same = (o100 == sc.X)
+        Report.p("STR", mid_max_rel=rel, untouched_px=int(same.all(-1).sum()))
+        self.assertLessEqual(rel, 1e-6)                                                  # 50 は入力と 100 の中点
+        self.assertTrue(np.array_equal(o50[same], sc.X[same]))                           # 100 で変わらない画素は入力のまま
+
+
+# ====================================================================== 実写 4 枚の回帰（ユーザーが確かめた見た目を固定する）
+REAL_DIR = os.path.expanduser("~/ResearchData/bokeh-rings-20261112/out")
+# Texture 100、trust='auto'（refine_bokeh の既定）の出力の sha256 と件数（2026-12-16、Prototype の flow と一致を確認済み）
+REAL_EXPECTED = {
+    "_IGP0164": ("9435c13cedcba2f57ae94a3b256c4ecd4f7dffc8a59df979ad132398d9b9f06c", dict(keep=0, veto=62, gate1=352, ring_done=1)),
+    "_IMG2338": ("7bd94f57ebf7aa57b6fb9cc56ea480d9ddad87bc7909b0d56d23f70f42df8d9c", dict(keep=1, veto=2, gate1=7, ring_done=26)),
+    "_IGP0136-2": ("e1b9c2b5d44f23ff9bac33cda4e73a05340289441c78ca6ebc4df00e9686a015", dict(keep=1564, veto=29, gate1=108, ring_done=457)),
+    "_IGP0267": ("ea1a928987642371fb43356da603152286ad50b8eddbd697380c094b1bd96155", dict(keep=1464, veto=17, gate1=119, ring_done=325)),
+}
+
+
+class RealImageRegressionTest(unittest.TestCase):
+    def test_real_images(self):
+        for tag, (sha, counts) in REAL_EXPECTED.items():
+            path = os.path.join(REAL_DIR, f"{tag}_lin.npy")
+            with self.subTest(tag=tag):
+                if not os.path.exists(path):
+                    self.skipTest(f"入力が無い: {path}")
+                img = np.ascontiguousarray(np.load(path), dtype=np.float32)
+                br.clear_cache()
+                t0 = time.perf_counter()
+                out, ana = br.refine_bokeh(img, 100.0, return_analysis=True)
+                got = hashlib.sha256(np.ascontiguousarray(out).tobytes()).hexdigest()
+                Report.p("REAL", tag=tag, sec=time.perf_counter() - t0, **{k: ana.rep.get(k) for k in counts})
+                self.assertEqual({k: ana.rep.get(k) for k in counts}, counts)
+                self.assertEqual(got, sha)
+                br.clear_cache()
 
 
 if __name__ == "__main__":

@@ -46,6 +46,7 @@ class _D: pass
 
 def veto_balls(img, balls, c, ev):
     """c: config.VetoConfig、ev: config.EvidenceGate（証拠の値だけ取る緩い門）。戻り: 取り消す玉ボケの添字の集合"""
+    if not balls: return set()
     nm = noise_model(Yf(img).astype(np.float32))
     tr = cKDTree(np.array([[b['cx'], b['cy']] for b in balls]))
     def one(i):                                         # 玉ごとに独立（スレッドで並列）
