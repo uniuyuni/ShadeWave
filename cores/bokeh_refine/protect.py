@@ -173,6 +173,7 @@ def _strand_cov(V, TH, L, kappa0, p):
     return C
 
 
+_Y_MIN = 1e-4      # これ以下（と負）の輝度の画素は利得を 1 にする。検出の log 輝度の下限 l_floor と同じ値。実写 4 枚の輝度の最小は 1.8e-4 以上
 _NEED_PAD = 66      # マスクが要る所: 補正のある画素から gp の最大のぼかし（sg_fill 16 の 4σ = 64px）の外まで
 _SUP_PAD = 64       # マスクの計算の支え: ヘッセ（σ2.5 の 4σ＋Sobel = 11）＋dilate 1＋弧の核（L ≤ 61 で半幅 32）＋dilate 1＋σ1 の 4σ = 49 に余裕
 
@@ -207,7 +208,8 @@ def _strand_mask_Y(Y, Rm, p):
 def protect_strands(img, out, balls, p):
     """筋のマスクの中で、補正の利得を外側からのなめらかな補間に置き換える。"""
     M = _strand_mask(img, balls, p, out)
-    Yi = np.maximum(Yf(img), 1e-6).astype(np.float32); g = (Yf(out)/Yi).astype(np.float32); w = 1 - M
+    Yin, Yo = Yf(img), Yf(out); lit = (Yin > _Y_MIN) & (Yo > _Y_MIN)          # 暗い・負の画素は利得 1（割り算が爆発しないように）
+    Yi = np.maximum(Yin, 1e-6).astype(np.float32); g = np.where(lit, Yo/Yi, np.float32(1)).astype(np.float32); w = 1 - M
     gp = np.ones_like(g); done = np.zeros(g.shape, bool)
     for sg in p.sg_fill:                                      # マスクの外からの利得のなめらかな補間。マスクが太い所ほど粗く
         ws = cv2.GaussianBlur(w, (0, 0), sg); gs = cv2.GaussianBlur(g*w, (0, 0), sg)/np.maximum(ws, 1e-4); ok = (ws > 0.3) & ~done
@@ -231,7 +233,7 @@ def protect_strands(img, out, balls, p):
         if abs(dfl) < 1e-3*float(Yi[sl][m].sum()): continue
         z = np.clip((1.05 - r)/0.15, 0, 1).astype(np.float32); z = z*z*(3-2*z)*w[sl]; g2[sl] += dfl/max(float((z*Yi[sl])[m].sum()), 1e-9)*z; Z[sl] = np.maximum(Z[sl], (z > 0))
     M = np.maximum(M, Z)
-    out2 = out*(g2/np.maximum(g, 1e-6))[..., None]
+    out2 = out*np.where(lit, g2/np.maximum(g, 1e-6), np.float32(1))[..., None]
     return np.where((M > 0)[..., None], out2, out).astype(out.dtype)
 
 
