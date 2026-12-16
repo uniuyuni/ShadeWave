@@ -1180,12 +1180,13 @@ class StrengthTest(unittest.TestCase):
 
 # ====================================================================== 実写 4 枚の回帰（ユーザーが確かめた見た目を固定する）
 REAL_DIR = os.path.expanduser("~/ResearchData/bokeh-rings-20261112/out")
-# Texture 100、trust='auto'（refine_bokeh の既定）の出力の sha256 と件数（2026-12-16、Prototype の flow と一致を確認済み）
+# Texture 100、trust='auto'（refine_bokeh の既定）の出力の sha256 と件数（Prototype の flow と一致を確認済み）。
+# 2026-12-16 更新：筋の保護が玉の中心まわりの円に沿う線（年輪）を筋としなくなった（protect._concentric、ユーザー判断）ため sha256 が変わった。件数は同じ
 REAL_EXPECTED = {
-    "_IGP0164": ("9435c13cedcba2f57ae94a3b256c4ecd4f7dffc8a59df979ad132398d9b9f06c", dict(keep=0, veto=62, gate1=352, ring_done=1)),
-    "_IMG2338": ("7bd94f57ebf7aa57b6fb9cc56ea480d9ddad87bc7909b0d56d23f70f42df8d9c", dict(keep=1, veto=2, gate1=7, ring_done=26)),
-    "_IGP0136-2": ("e1b9c2b5d44f23ff9bac33cda4e73a05340289441c78ca6ebc4df00e9686a015", dict(keep=1564, veto=29, gate1=108, ring_done=457)),
-    "_IGP0267": ("ea1a928987642371fb43356da603152286ad50b8eddbd697380c094b1bd96155", dict(keep=1464, veto=17, gate1=119, ring_done=325)),
+    "_IGP0164": ("1eb9413352bfd8dbc345aa39c227ef3b3727b25557c7a91d2e97b8ad3b1fc921", dict(keep=0, veto=62, gate1=352, ring_done=1)),
+    "_IMG2338": ("5fcd66bbf765c465ab2f3e21454ca26b9459f887899f3747fa68d55ab900f32b", dict(keep=1, veto=2, gate1=7, ring_done=26)),
+    "_IGP0136-2": ("0dfdfe5855f526388d3debdc92292739c63d20bfedc72e7e6e207543c6c805b3", dict(keep=1564, veto=29, gate1=108, ring_done=457)),
+    "_IGP0267": ("96f7f77c47ac10b02921ec27b33a87214f506afe5f7d1825f923a0853a6c9c37", dict(keep=1464, veto=17, gate1=119, ring_done=325)),
 }
 
 

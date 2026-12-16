@@ -178,12 +178,41 @@ _NEED_PAD = 66      # マスクが要る所: 補正のある画素から gp の�
 _SUP_PAD = 64       # マスクの計算の支え: ヘッセ（σ2.5 の 4σ＋Sobel = 11）＋dilate 1＋弧の核（L ≤ 61 で半幅 32）＋dilate 1＋σ1 の 4σ = 49 に余裕
 
 
-def _strand_mask(img, balls, p, out=None):
-    """out を渡すと、補正のある画素（と各玉の 1.3R の箱）から _NEED_PAD 以内だけを、_SUP_PAD の余白を付けた箱ごとに計算する（ほかは 0）。
+def _concentric(V, TH, cs, p, pc):
+    """年輪の線: 線（V > t_lo）のうち、玉の中心まわりの円に沿うもの。cs は箱の座標の玉 (x, y, R)、pc は config.ProtectLines。
+    protect_lines の _ball_mask と同じ判定：向き TH が動径とほぼ直交（|cos| < rad_cos、r < tan_r R）な画素を、線に沿って投票（核 su_v）し、
+    その割合が tan_vote 以上で、かつ線の成分がどれかの玉の r_out R の円の中に収まるなら年輪（輪は全長で接線で玉の中に閉じる。
+    まっすぐな筋は中心に最も近い 1 点の近くだけ接線、曲がった筋も玉の縁の外へ続く）。戻り bool"""
+    H, W = V.shape; lw = (V > p.t_lo).astype(np.float32); tan = np.zeros((H, W), bool); c, s_ = np.cos(TH), np.sin(TH)
+    yy, xx = np.mgrid[:H, :W]
+    for bx, by, bR in cs:                               # 円（r < tan_r R）の外接矩形の中だけ
+        e = pc.tan_r * bR
+        ya, yb, xa, xb = max(int(math.floor(by - e)), 0), min(int(math.ceil(by + e)) + 1, H), max(int(math.floor(bx - e)), 0), min(int(math.ceil(bx + e)) + 1, W)
+        if ya >= yb or xa >= xb: continue
+        b_ = (slice(ya, yb), slice(xa, xb)); qx, qy = xx[b_] - bx, yy[b_] - by; qn = np.maximum(np.hypot(qx, qy), 1e-6)
+        tan[b_] |= (qn < e) & (np.abs(c[b_] * qx + s_[b_] * qy) / qn < pc.rad_cos)
+    if not tan.any(): return tan
+    tf = tan.astype(np.float32) * lw; ang = np.round((TH % np.pi) / (np.pi / pc.nth)).astype(int) % pc.nth; tv = np.zeros((H, W), np.float32)
+    for i in range(pc.nth):
+        sel = (ang == i) & (lw > 0)
+        if sel.any(): k = _line_k(np.pi * i / pc.nth, pc.su_v); tv[sel] = (cv2.filter2D(tf, -1, k, borderType=cv2.BORDER_REPLICATE) / np.maximum(cv2.filter2D(lw, -1, k, borderType=cv2.BORDER_REPLICATE), 1e-3))[sel]
+    cand = (lw > 0) & (tv >= pc.tan_vote)
+    if not cand.any(): return cand
+    # 輪は玉の中に収まる。線の成分が玉の縁の外（r > r_out R、protect_lines と同じ）まで続くなら、玉を横切る筋（曲がった髪など）として残す
+    n, lab, stt, _ = cv2.connectedComponentsWithStats(lw.astype(np.uint8), connectivity=8); ring = np.zeros((H, W), bool)
+    for k in np.unique(lab[cand]):
+        bx_, by_, bw_, bh_ = stt[k, :4]; b_ = (slice(by_, by_ + bh_), slice(bx_, bx_ + bw_)); cm = lab[b_] == k; py, px = np.nonzero(cm); px = px + bx_; py = py + by_
+        if any(np.hypot(px - bx, py - by).max() <= pc.r_out * bR for bx, by, bR in cs): ring[b_] |= cm
+    return cand & ring
+
+
+def _strand_mask(img, balls, p, out=None, pc=None):
+    """pc（config.ProtectLines）を渡すと、玉の中心まわりの円に沿う線（年輪）は筋としない（_concentric）。
+    out を渡すと、補正のある画素（と各玉の 1.3R の箱）から _NEED_PAD 以内だけを、_SUP_PAD の余白を付けた箱ごとに計算する（ほかは 0）。
     数式としては全画像と同じ値。ただし filter2D は大きな核を DFT で畳み込むため、箱の大きさで丸めが変わる（相対 1e-6 程度を許す、設計で承認）。"""
     Y = Yf(img).astype(np.float32); Rm = float(np.median([b['R'] for b in balls])) if balls else 18.0
     if out is None:
-        return _strand_mask_Y(Y, Rm, p)
+        return _strand_mask_Y(Y, Rm, p, [(b['cx'], b['cy'], b['R']) for b in balls], pc)
     H, W = Y.shape; need = (np.abs(np.asarray(out) - np.asarray(img)).max(-1) > 0)
     for b in balls:
         h = int(1.3*b['R']) + 3; cx, cy = int(round(b['cx'])), int(round(b['cy']))
@@ -192,22 +221,24 @@ def _strand_mask(img, balls, p, out=None):
     n, lab, stt, _ = cv2.connectedComponentsWithStats(need, connectivity=8); M = np.zeros((H, W), np.float32)
     for k in range(1, n):
         x, y, w, h = stt[k, :4]; y0, y1, x0, x1 = max(y-_SUP_PAD, 0), min(y+h+_SUP_PAD, H), max(x-_SUP_PAD, 0), min(x+w+_SUP_PAD, W)
-        Mk = _strand_mask_Y(Y[y0:y1, x0:x1], Rm, p); inn = lab[y0:y1, x0:x1] == k
+        cs = [(b['cx'] - x0, b['cy'] - y0, b['R']) for b in balls if x0 - 2 * b['R'] < b['cx'] < x1 + 2 * b['R'] and y0 - 2 * b['R'] < b['cy'] < y1 + 2 * b['R']]
+        Mk = _strand_mask_Y(Y[y0:y1, x0:x1], Rm, p, cs, pc); inn = lab[y0:y1, x0:x1] == k
         M[y0:y1, x0:x1][inn] = Mk[inn]
     return M
 
 
-def _strand_mask_Y(Y, Rm, p):
+def _strand_mask_Y(Y, Rm, p, cs=(), pc=None):
     L = int(np.clip(p.Lk*Rm, p.Lmin, p.Lmax)) | 1; kappa0 = p.kap/Rm; M = np.zeros(Y.shape, np.float32)
     for V, TH in _line_fields(Y, p):
+        if pc is not None and len(cs): V = np.where(_concentric(V, TH, cs, p, pc), np.float32(0), V)
         C = _strand_cov(V, TH, L, kappa0, p); M = np.maximum(M, (C >= p.cov).astype(np.float32))
     k = 2*p.dil+1; M = cv2.dilate(M, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     return np.clip(cv2.GaussianBlur(M, (0, 0), p.sg_m)*1.6, 0, 1)
 
 
-def protect_strands(img, out, balls, p):
-    """筋のマスクの中で、補正の利得を外側からのなめらかな補間に置き換える。"""
-    M = _strand_mask(img, balls, p, out)
+def protect_strands(img, out, balls, p, pc=None):
+    """筋のマスクの中で、補正の利得を外側からのなめらかな補間に置き換える。pc は _strand_mask へ（年輪の線を筋としない）。"""
+    M = _strand_mask(img, balls, p, out, pc)
     Yin, Yo = Yf(img), Yf(out); lit = (Yin > _Y_MIN) & (Yo > _Y_MIN)          # 暗い・負の画素は利得 1（割り算が爆発しないように）
     Yi = np.maximum(Yin, 1e-6).astype(np.float32); g = np.where(lit, Yo/Yi, np.float32(1)).astype(np.float32); w = 1 - M
     gp = np.ones_like(g); done = np.zeros(g.shape, bool)
@@ -239,5 +270,5 @@ def protect_strands(img, out, balls, p):
 
 def protect(img, out, balls, cfg):
     """cfg: config.ProtectConfig。opus 案 → fable 案 → 変えていない画素は戻す。"""
-    o1 = protect_lines(img, out, balls, cfg.lines); o2 = protect_strands(img, o1, balls, cfg.strands)
+    o1 = protect_lines(img, out, balls, cfg.lines); o2 = protect_strands(img, o1, balls, cfg.strands, cfg.lines)
     return np.where((np.abs(np.asarray(out) - np.asarray(img)).max(-1) > 0)[..., None], o2, out).astype(np.float32)
