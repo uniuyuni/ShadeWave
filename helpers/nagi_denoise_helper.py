@@ -53,8 +53,10 @@ CHECKPOINT_DIR = Path(
 # CoreML の書き出しグラフは 768 固定。torch バックエンドでも同じ幾何を使う。
 DEFAULT_TILE = 768
 DEFAULT_OVERLAP = 64
-# ANE は fp16 グラフを壊すため cpu_and_gpu 以外にしないこと（nagi_denoise/coreml.py 参照）。
-DEFAULT_COMPUTE_UNITS = "cpu_and_gpu"
+# 本番の重みは C0 の ANE 版 (checkpoints/nagi_denoise/README_C0.md)。ANE を使うため "all"。
+# 旧 ft2 の書き出しは ANE で壊れるので、ft2 に戻すときは必ず "cpu_and_gpu" に戻すこと
+# (環境変数 NAGI_DENOISE_COMPUTE_UNITS でも上書きできる)。
+DEFAULT_COMPUTE_UNITS = os.environ.get("NAGI_DENOISE_COMPUTE_UNITS", "all")
 DEFAULT_BACKEND = os.environ.get("NAGI_DENOISE_BACKEND", "coreml")
 
 _progress_callback = None
