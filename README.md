@@ -188,7 +188,6 @@ The high-level flow is:
 | Component | Purpose |
 | --- | --- |
 | `libraw_enhanced` | RAW decoding and Metal shader resources |
-| `SAM3` | AI segmentation masks |
 | `depth_pro` | Depth estimation for depth masks |
 | `nagi_denoise` | HDR-safe AI noise reduction (NagiV2, PyTorch and Core ML backends) |
 | `radiance_codec` | Float32 image serialization codec |

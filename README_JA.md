@@ -188,7 +188,6 @@ tests/                          パイプライン、UIフロー、ヘルパー�
 | コンポーネント | 用途 |
 | --- | --- |
 | `libraw_enhanced` | RAWデコードとMetalシェーダーリソース |
-| `SAM3` | AIセグメンテーションマスク |
 | `depth_pro` | 深度マスク用の深度推定 |
 | `nagi_denoise` | HDR対応AIノイズ除去（NagiV2、PyTorch / Core ML 両バックエンド） |
 | `radiance_codec` | float32画像シリアライズ用コーデック |
