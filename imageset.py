@@ -4,6 +4,7 @@ import time
 import numpy as np
 import logging
 import io
+from copy import deepcopy
 import re
 from functools import partial
 import importlib.metadata
@@ -24,7 +25,7 @@ import params
 from cores.dcp_profile import DCPReader, DCPProcessor
 import cores.bit_depth_expansion as bit_depth_expansion
 import cores.core as core
-from cores import decode_profile
+from cores import decode_profile, sensor_evidence
 import cores.icc_profile as icc_profile
 from effect_backends import colour_functions_adapter as colour_functions
 import cores.color as color
@@ -90,7 +91,8 @@ def imageset_to_shared_memory(imgset):
     # 共有メモリのサイズを返す
     fid = getattr(imgset, "fidelity", ImageFidelity.FULL)
     fid_val = fid.value if isinstance(fid, ImageFidelity) else str(fid)
-    return (imgset.file_path, shm.name, imgset.img.shape, imgset.img.dtype, fid_val)
+    return (imgset.file_path, shm.name, imgset.img.shape, imgset.img.dtype, fid_val,
+            getattr(imgset, "sensor_evidence", None))
 
 def shared_memory_to_imageset(file_path, shm_name, shape, dtype, *rest):
     """
@@ -140,6 +142,7 @@ def shared_memory_to_imageset(file_path, shm_name, shape, dtype, *rest):
     else:
         imgset.fidelity = ImageFidelity.FULL
 
+    imgset.sensor_evidence = next((field for field in rest if isinstance(field, dict)), None)
     return imgset
 
 class ImageSet:
@@ -161,6 +164,7 @@ class ImageSet:
         self.img = None
         self.fidelity = ImageFidelity.FULL
         self.color_space = 'ProPhoto RGB'
+        self.sensor_evidence = None
 
     def _black(self, in_img, black_level):
         in_img[in_img < black_level] = black_level
@@ -352,9 +356,18 @@ class ImageSet:
         return (file_path, imageset_to_shared_memory(imgset), exif_data, param, LoadStage.FULL_DECODE)
                              
     def _load_raw_process(self, raw, file_path, exif_data, param):
+        self.sensor_evidence = {"state": "unavailable", "reason": "RAW unpack did not complete"}
         raw = None
         try:
             raw = lre.imread(file_path)
+            # Snapshot unpacked sensor coordinates before postprocessing changes state.
+            try:
+                self.sensor_evidence = sensor_evidence.collect(raw, file_path)
+            except Exception as exc:
+                self.sensor_evidence = {
+                    "state": "unavailable",
+                    "reason": f"sensor metadata collection failed: {type(exc).__name__}",
+                }
             self._override_exif_size_from_raw_geometry(raw, exif_data, half_size=False)
 
             # AI demosaicフラグ
@@ -371,6 +384,13 @@ class ImageSet:
             profile = decode_profile.profile_from_config()
             logging.info(f"decode process: {profile.id}")
             img_array = decode_profile.decode(raw, profile, preprocess=ai_demosaic)
+            try:
+                self.sensor_evidence["signal_metadata"] = deepcopy(raw.signal_metadata)
+            except Exception as exc:
+                self.sensor_evidence["signal_metadata"] = {
+                    "state": "unavailable",
+                    "reason": f"signal metadata unavailable: {type(exc).__name__}",
+                }
             print(f"[DEBUG] postprocess min={img_array.min()} max={img_array.max()}")
             
             if ai_demosaic:
