@@ -1,0 +1,35 @@
+# ShadeWave 共通ステータス
+
+更新：2026-11-14。RAWハイライト復元の引継ぎ時に、既知情報とREADME・バージョン定義だけから作成。全体スキャンはしていない。他作業の進捗を代表するものではない。
+
+## 概要・環境
+
+- macOS／Apple Silicon向けのRAW・RGB写真編集アプリ。Python 3.11、Kivy、LibRaw系C++拡張、CPU／Metal。
+- コマンドは `pixi run ...`。HDRの線形信号、階調、色空間を保持する。試験表示のSDRクリップを元データへ戻さない。
+- 共通規約：[~/AGENTS.md](~/AGENTS.md)。再開プロンプト：Codex は [~/.codex/prompts/next.md](~/.codex/prompts/next.md)（`/prompts:next <名前>`）、Claude は [~/.claude/commands/next.md](~/.claude/commands/next.md)（`/next <名前>`）。
+
+## バージョンの確認先
+
+| 対象 | 確認値 | 正本 |
+|---|---|---|
+| ShadeWaveアプリ | 3.22.5 | `define.py` の `VERSION` |
+| libraw_enhanced | 0.14.5 | `external/libraw_enhanced/libraw_enhanced/_version.py` |
+| pixi workspace | 0.1.0 | `pixi.toml`。アプリ版とは別 |
+
+RAW読込時のセンサー情報取得・保持を追加。ハイライト復元の画像処理候補は引き続き試作段階。詳細は個別statusへ記載。
+
+## 個別作業
+
+- [RAWハイライト復元](status/RAWハイライト復元.md)：試作・検証中、本番未統合。具体的な次の1タスクは個別statusへ記載。
+- [玉ボケの年輪とレモン型補正](~/Prototype/bokeh-rings-20261112/STATUS.md)（2026-12-03 に試作・元データとともに Prototype へ移動）：年輪除去は試作（flat15）をユーザーが採用、本番未統合。レモン型は未着手。具体的な次の1タスクは個別statusへ記載。
+- [nagi_NR改善](~/Projects/nagi_denoise/STATUS.md)（nagi_denoise リポジトリへ移動済み。本体から切り離して開発）：最終画質の仕様書 v2 (軽量版、spec/QUALITY_SPEC.md) を作成。AI グループでの検証体制は 11/20 までに決める。本番の重みは未変更。
+
+## 共通の引継ぎ方針
+
+- 個別作業は共通statusと該当statusを読み、「次にやること」の先頭未完了1項目だけ実行する。関連する詳細資料は必要になってから開く。
+- 原本写真は変更しない。実写作業データは `~/Documents/Codex/2026-11-14/raw/`。コードとデータの場所を混同しない。
+- 2026-12-07、iCloud 同期の負荷を減らすため 11-12・11-13 の旧データを `~/ResearchData/libraw_enhanced/highlight-recovery/codex-2026-11-12/`・`codex-2026-11-13/` へ移し、scripts・docs・tests/results と ~/Prototype の参照を書き換えた。11-14/raw は稼働中の検証が読むため据え置き（後で同じ場所の `codex-2026-11-14/` へ移す予定）。
+- 並行作業の変更が混在する。対象外の変更を巻き戻さず、タスク対象の差分だけを扱う。
+- 計画・レビューは Opus／Sol、実装・計測は Sonnet／Terra、高度な再計画は Fable／Astra。委譲後も Opus／Sol が結果をレビューする。
+
+- 2026-11-14、履歴を渡さない別エージェントによる個別statusの読取り確認を実施。次タスク・制約・入力・基準を正しく把握でき、着手を妨げる欠落はなかった。再開の通常文と確認範囲は個別status末尾に記載。
