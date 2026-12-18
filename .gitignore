@@ -20,9 +20,6 @@ external/demosaicnet_torch/
 external/nagi_denoise/
 external/nagi_inpaint2/
 external/depth_pro/
-# 旧 SCUNet 版 AI-NR の残骸。setup.sh はもう取得しないので削除して構わない。
-external/SCUNet/
-external/SCUNet_CoreML/
 external/depth_pro.local-backup/
 splitimage/**build/**
 splitimage/*.egg*/**
