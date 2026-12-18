@@ -23,6 +23,7 @@ import pyvips
 from PIL import Image, ImageOps
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 import config
 from cores import core
@@ -163,7 +164,10 @@ class RgbLoadOrientationTest(unittest.TestCase):
         self.assertNotIn("Orientation", exif_t)
 
 
-REAL_DIR = "~/Pictures/Photos/X-T5/2026/2026-10-29"
+from _decode_baseline_helper import photo_root  # noqa: E402
+
+# 写真の根は環境変数 SHADEWAVE_PHOTO_ROOT (既定 ~/Pictures/Photos)
+REAL_DIR = str(photo_root() / "X-T5/2026/2026-10-29 Ichinokurasawa")
 
 
 class RgbLoadOrientationRealFileTest(unittest.TestCase):

@@ -15,12 +15,16 @@ import numpy as np
 from PIL import Image as PILImage, ImageOps as PILImageOps
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
+for _p in (PROJECT_ROOT, PROJECT_ROOT / "tests"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 from utils import embedded_preview  # noqa: E402
+from _decode_baseline_helper import photo_root  # noqa: E402
 
-PEF_PORTRAIT = pathlib.Path("~/Pictures/Photos/K-70/2026/2026-10-22 Kannai/IMGP1715.PEF")
-RAF_PORTRAIT = pathlib.Path("~/Pictures/Photos/X-T5/2026/2026-10-29/_DSF6809.RAF")
+# 写真の根は環境変数 SHADEWAVE_PHOTO_ROOT (既定 ~/Pictures/Photos)
+PEF_PORTRAIT = photo_root() / "K-70/2026/2026-10-22 Kannai/IMGP1715.PEF"
+RAF_PORTRAIT = photo_root() / "X-T5/2026/2026-10-29 Ichinokurasawa/_DSF6809.RAF"
 
 
 def _landscape_image():
