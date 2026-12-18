@@ -1,6 +1,6 @@
 """色収差の安全性の指標 (scripts/chroma_safety_metrics.py) が、正しく判定することのテスト。
 
-仕様: ShadeWave_proto/chroma_safety_spec.md §3。合成画像で「こうなっていれば OK / NG」を確かめる。
+仕様: ~/Prototype/ShadeWave/chroma_safety/chroma_safety_spec.md §3。合成画像で「こうなっていれば OK / NG」を確かめる。
 実写の確認はテストにせず、scripts/chroma_safety_check.py で出す。
 
   - 変化なし → すべて 0 で OK

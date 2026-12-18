@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """色収差の3つの補正 (倍率・軸上・デフリンジ) が、補正なしより画像を悪くしていないかを実写で確かめる。
 
-仕様: ShadeWave_proto/chroma_safety_spec.md §2。補正のコードは変えない (確認だけ)。指標と判定は
+仕様: ~/Prototype/ShadeWave/chroma_safety/chroma_safety_spec.md §2。補正のコードは変えない (確認だけ)。指標と判定は
 scripts/chroma_safety_metrics.py、判定そのもののテストは tests/test_chroma_safety_metrics.py。
 
     pixi run python scripts/chroma_safety_check.py --set both          # 全部 (時間がかかる)

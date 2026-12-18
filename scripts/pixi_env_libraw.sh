@@ -16,7 +16,7 @@ else
 fi
 # 試験用の写真 (tests/fixtures/local/*.json の相対パスの根)。外部ドライブへ移した元の写真の代わりに、
 # 作業場所へ写したものを使う。環境変数が既に設定されていればそれを優先する。
-_PROTO_PHOTOS="$HOME/ProjectData/shadewave_test_photos"
+_PROTO_PHOTOS="$HOME/Prototype/ShadeWave/photos"
 if [[ -z "${SHADEWAVE_PHOTO_ROOT:-}" && -d "${_PROTO_PHOTOS}" ]]; then
   export SHADEWAVE_PHOTO_ROOT="${_PROTO_PHOTOS}"
 fi

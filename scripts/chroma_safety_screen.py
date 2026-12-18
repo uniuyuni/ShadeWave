@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """色収差の補正が危ない画像を、ライブラリ全体から選ぶ。
 
-仕様: ShadeWave_proto/chroma_safety_spec.md §1。RAW はデコードせず、埋め込みのプレビュー
+仕様: ~/Prototype/ShadeWave/chroma_safety/chroma_safety_spec.md §1。RAW はデコードせず、埋め込みのプレビュー
 (RAF は exiftool の PreviewImage (無ければ JpgFromRaw)、PEF は横の .JPG (無ければ JpgFromRaw)) を
 長辺 PREVIEW_SIZE px に縮めて採点する。
 
@@ -42,7 +42,7 @@ OUT_DIR = ROOT / "tests" / "results" / "chroma_safety"
 SCREEN_CSV = OUT_DIR / "screen.csv"
 CONTACT_JPG = OUT_DIR / "screen_contact.jpg"
 SET_JSON = ROOT / "tests" / "fixtures" / "local" / "chroma_safety_set.json"
-THUMB_DIR = ROOT.parent / "ShadeWave_proto" / "chroma_safety" / "thumbs"
+THUMB_DIR = pathlib.Path.home() / "Prototype" / "ShadeWave" / "chroma_safety" / "thumbs"
 
 PREVIEW_SIZE = 1024         # 採点するプレビューの長辺 (px)
 THUMB_SIZE = 360            # 一覧画像の1枚の長辺 (px)

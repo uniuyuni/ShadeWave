@@ -1,7 +1,7 @@
 """デフリンジの寄せ先 (設計書 §10.3、v2: 明るさで決める混ざりの色) の実写の確認。テストにはしない (個人の写真が要る)。
 
 変更前のライブラリで作った出力 (OLD_DIR) と、変更後 (NEW_DIR) を比べる。どちらも
-`ShadeWave_proto/defringe_target/save_stage.py` が、PV2 のデコード → ハイライト段 → 軸上色収差 (ax) →
+`~/Prototype/ShadeWave/defringe_target/save_stage.py` が、PV2 のデコード → ハイライト段 → 軸上色収差 (ax) →
 デフリンジ (df) の 2 段を npy に保存したもの。数え方は試作 (`proto_mixture_v2_keep.py` の stats / left) と同じ。
 
   点:     まわりから離れて 1 画素だけ色が抜けた画素の数 (旧の作りの点と同じ数え方)
@@ -29,7 +29,7 @@ import chroma_safety_check as C
 import chroma_safety_metrics as M
 from cores import decode_profile as dp
 
-PROTO_DIR = ROOT.parent / "ShadeWave_proto" / "defringe_target"
+PROTO_DIR = pathlib.Path.home() / "Prototype" / "ShadeWave" / "defringe_target"
 OUT_DIR = ROOT / "tests" / "results" / "defringe_target" / "v2"
 
 # 試作 (設定 FINAL_CAP=0 PERCH=1、紫の分岐 + 緑の分岐) の値: 名前 -> (点, 色足し, 紫の残り)

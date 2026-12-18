@@ -1,6 +1,6 @@
 """色収差の補正 (倍率・軸上・デフリンジ) の安全性を測る指標と判定。
 
-仕様: ShadeWave_proto/chroma_safety_spec.md §2.2 / §2.3。
+仕様: ~/Prototype/ShadeWave/chroma_safety/chroma_safety_spec.md §2.2 / §2.3。
 scripts/chroma_safety_check.py (実写の確認)、scripts/chroma_safety_screen.py (画像の選別)、
 tests/test_chroma_safety_metrics.py (判定そのもののテスト) から使う共通部分。
 
