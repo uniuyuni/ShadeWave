@@ -99,13 +99,13 @@ def _coords(h, w):
     return (0.0, 0.0, 1.0, float(max(h, w)))
 
 
-def _render(rgb, shapes=50, detail=67, amount=100, coords=None, scene_referred=False, depth=None, stable=None, **kw):
+def _render(rgb, shapes=35, detail=67, amount=100, coords=None, scene_referred=False, depth=None, stable=None, **kw):
     h, w = rgb.shape[:2]
     return wc.render_watercolor(rgb, shapes, detail, amount, coords or _coords(h, w), scene_referred=scene_referred,
                                 depth=depth, stable=stable, **kw)
 
 
-def _stable_of(rgb, coords=None, shapes=50, depth=None, scene_referred=False):
+def _stable_of(rgb, coords=None, shapes=35, depth=None, scene_referred=False):
     """S0 (全体表示の安定段)。"""
     h, w = rgb.shape[:2]
     grid = wc.grid_from_coords(h, w, coords or _coords(h, w))
@@ -470,11 +470,11 @@ class PreviewExportMatchTest(unittest.TestCase):
         cls.hi_coords = (0.0, 0.0, 1.0, cls.orig_long)
         cls.grid_pre = wc.grid_from_coords(ph, pw, cls.pre_coords)
         cls.grid_hi = wc.grid_from_coords(hh, hw, cls.hi_coords)
-        cls.stable_pre = wc.build_stable(wc._display_value(cls.pre, False), cls.grid_pre, 50, None)
+        cls.stable_pre = wc.build_stable(wc._display_value(cls.pre, False), cls.grid_pre, 35, None)
         cls.d_hi = wc._display_value(cls.hi, False)
 
     def test_nothing_that_the_preview_lacks_appears_in_the_export(self):
-        stable_hi = wc.build_stable(self.d_hi, self.grid_hi, 50, None)
+        stable_hi = wc.build_stable(self.d_hi, self.grid_hi, 35, None)
         info = {}
         view = wc.make_view(stable_hi, self.d_hi, self.grid_hi)
         wc.compose(view, wc.detail_amount(100), info=info)
@@ -720,7 +720,7 @@ class PrototypeMatchTest(unittest.TestCase):
             img = cv2.resize(img, (int(round(w * sc)), int(round(h * sc))), interpolation=cv2.INTER_CUBIC if sc > 1 else cv2.INTER_AREA)
             disp = img.astype(np.float32) / 255.0
             ref = prototype.watercolor(disp, None, None, 1.0)
-            mine = _srgb(_render(_lin(disp), shapes=50, detail=100.0 * 1.0 / 1.5))
+            mine = _srgb(_render(_lin(disp), shapes=35, detail=100.0 * 1.0 / 1.5))
             sigma = 3.0 * 1000 / UNIT
             a = _blur(mine, sigma)
             b = _blur(ref.astype(np.float32), sigma)
@@ -767,7 +767,7 @@ class WatercolorEffectTest(unittest.TestCase):
     def test_works_and_matches_the_core_render(self):
         img = self._img()
         diff = effects.WatercolorEffect().make_diff(img, self._param(), self._efconfig())
-        expected = wc.render_watercolor(img, 50, 67, 100, (0.0, 0.0, 1.0, float(self.W)))
+        expected = wc.render_watercolor(img, 35, 67, 100, (0.0, 0.0, 1.0, float(self.W)))
         self.assertEqual(diff.shape, img.shape)
         np.testing.assert_allclose(diff, expected, rtol=1e-5, atol=1e-6)
 
@@ -814,7 +814,7 @@ class WatercolorEffectTest(unittest.TestCase):
     def test_default_params(self):
         d = effects.WatercolorEffect().get_param_dict({})
         self.assertEqual((d['switch_watercolor'], d['watercolor_amount'], d['watercolor_shapes'], d['watercolor_detail']),
-                         (True, 0, 50, 67))
+                         (True, 0, 35, 67))
 
     def test_kv_has_the_controls(self):
         from kivy.lang.parser import Parser
@@ -832,11 +832,11 @@ class WatercolorSpeedTest(unittest.TestCase):
         h, w = img.shape[:2]
         grid = wc.grid_from_coords(h, w, _coords(h, w))
         d = wc._display_value(img, False)
-        wc.render_watercolor(img, 50, 67, 100, _coords(h, w))     # numba のコンパイルを済ませる
+        wc.render_watercolor(img, 35, 67, 100, _coords(h, w))     # numba のコンパイルを済ませる
         best = {}
         for _ in range(2):
             t = time.perf_counter()
-            stable = wc.build_stable(d, grid, 50, None)
+            stable = wc.build_stable(d, grid, 35, None)
             best['S0'] = min(best.get('S0', 1e9), time.perf_counter() - t)
             t = time.perf_counter()
             view = wc.make_view(stable, d, grid)
@@ -849,7 +849,7 @@ class WatercolorSpeedTest(unittest.TestCase):
               f"S2 {best['S2']:.2f} s (target 0.15)")
         big = _natural(6000, 'coffee')
         t = time.perf_counter()
-        wc.render_watercolor(big, 50, 67, 100, _coords(*big.shape[:2]))
+        wc.render_watercolor(big, 35, 67, 100, _coords(*big.shape[:2]))
         print(f"  export {big.shape[1]}x{big.shape[0]}: {time.perf_counter() - t:.1f} s (target 10)")
 
 

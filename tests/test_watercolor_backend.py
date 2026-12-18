@@ -141,9 +141,9 @@ class MemoTest(unittest.TestCase):
         other = cv2.resize(other, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_AREA)
         zoom = np.ascontiguousarray(img[100:500, 150:650])
         steps = [
-            dict(img=img, shapes=50, detail=67, amount=100, coords=_coords(img)),
-            dict(img=img, shapes=50, detail=30, amount=100, coords=_coords(img)),            # Detail
-            dict(img=img, shapes=50, detail=30, amount=60, coords=_coords(img)),             # Amount
+            dict(img=img, shapes=35, detail=67, amount=100, coords=_coords(img)),
+            dict(img=img, shapes=35, detail=30, amount=100, coords=_coords(img)),            # Detail
+            dict(img=img, shapes=35, detail=30, amount=60, coords=_coords(img)),             # Amount
             dict(img=img, shapes=70, detail=30, amount=60, coords=_coords(img)),             # Shapes
             dict(img=zoom, shapes=70, detail=30, amount=60, coords=(150.0, 100.0, 1.0, float(max(img.shape[:2])))),   # ズーム
             dict(img=other, shapes=70, detail=30, amount=60, coords=_coords(img)),           # 入力画像の差し替え (同じ格子)
@@ -243,7 +243,7 @@ def _depth_for(img):
     return depth
 
 
-def _s1s2_both(rgb, coords=None, shapes=50, detail=67, depth=None, scene_referred=False, stable=None, crop=None):
+def _s1s2_both(rgb, coords=None, shapes=35, detail=67, depth=None, scene_referred=False, stable=None, crop=None):
     """同じ S0 で、Metal の S1 + S2 と CPU の S1 + S2 を作る。返り値は (Metal, CPU, 1 単位の画素数)。"""
     coords = coords or _coords(rgb)
     h, w = rgb.shape[:2]

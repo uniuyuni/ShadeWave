@@ -52,6 +52,7 @@ SEED = 60
 # 色の面 (Shapes 0 / 50 / 100 の mean shift の (色, 空間))、遠景用は固定
 SHAPES_COLOR = (16.0, 28.0, 40.0)
 SHAPES_SPACE = (8.0, 14.0, 20.0)
+SHAPES_SCALE = 0.7                   # UI の 70 が以前の 100 (色 40・空間 20)。70〜100 はさらに大きな面
 FAR_COLOR, FAR_SPACE = 12.0, 10.0
 FAR_ABSTRACTION = 45
 PAPER_WHITE_L = 88.0        # 紙の白にする L* のしきい値 (88 を超えると紙の白に向かい、PAPER_WHITE_RAMP 上の L* で完全に紙の白)
@@ -1066,8 +1067,10 @@ class Stable:
 
 
 def shapes_to_meanshift(shapes):
-    """Shapes (0..100) -> mean shift の (色, 空間)。0 -> (16, 8)、50 -> (28, 14)、100 -> (40, 20) の線形補間。"""
-    t = min(max(float(shapes), 0.0), 100.0) / 50.0
+    """Shapes (0..100) -> mean shift の (色, 空間)。0 -> (16, 8)、35 -> (28, 14)、70 -> (40, 20) の線形補間。
+    70 を超えた分は 35→70 の傾きのまま延長する (100 -> 約 (50.29, 25.14))。目盛りを 0.7 倍にして、
+    以前の 100 を 70 に置き換えた (70 以下は以前の s/0.7 と同じ結果)。"""
+    t = min(max(float(shapes), 0.0), 100.0) / SHAPES_SCALE / 50.0
     i = min(int(t), 1)
     f = t - i
     return (SHAPES_COLOR[i] + (SHAPES_COLOR[i + 1] - SHAPES_COLOR[i]) * f,

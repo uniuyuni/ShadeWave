@@ -3992,7 +3992,7 @@ class WatercolorEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_watercolor', True, "switch_watercolor"),
         SliderBinding('watercolor_amount', 0, "slider_watercolor_amount"),
-        SliderBinding('watercolor_shapes', 50, "slider_watercolor_shapes"),
+        SliderBinding('watercolor_shapes', 35, "slider_watercolor_shapes"),
         SliderBinding('watercolor_detail', 67, "slider_watercolor_detail"),
     )
 

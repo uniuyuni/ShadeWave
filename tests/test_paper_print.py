@@ -231,28 +231,28 @@ class LightAndPatternTest(unittest.TestCase):
             flat = _flat(name)
             flat['slope'] = pp.PAPERS[name]['slope']
             std = {}
-            for light in (0, 100):
+            for light in (0, 70):
                 patch = calibrate.printed_patch(flat, light)
                 std[light] = patch.std()
-            self.assertGreaterEqual(std[100], 3.0 * std[0], name)
-            self.assertGreater(std[100] / patch.mean(), 2e-4, name)
+            self.assertGreaterEqual(std[70], 3.0 * std[0], name)
+            self.assertGreater(std[70] / patch.mean(), 2e-4, name)
 
     def test_relief_stays_visible_on_white_paper_under_raking_light(self):
         # 紙の白を超えないクリップで、白い所の凹凸が平らに潰れない
-        out = _render(_uniform(1.0, 300), 'Canvas', light=100, print_cm=4.0, coords=(0.0, 0.0, 1.0, 300.0))
+        out = _render(_uniform(1.0, 300), 'Canvas', light=70, print_cm=4.0, coords=(0.0, 0.0, 1.0, 300.0))
         y = out.astype(np.float64) @ LUMA
         self.assertGreater(y.std() / y.mean(), 1e-3)
 
     def test_pattern_visibility_matches_the_targets(self):
         for name in pp.PAPERS:
             target_front, target_raking = calibrate.TARGET[name]
-            for light, target in ((0, target_front), (100, target_raking)):
+            for light, target in ((0, target_front), (70, target_raking)):
                 v = calibrate.measure_visibility(pp.PAPERS[name], light)
                 self.assertLessEqual(abs(v - target) / target, 0.15, f"{name} Light {light}: {v:.2f} (target {target})")
 
     def test_pattern_disappears_at_two_meters(self):
         for name in ('Matte', 'Canvas'):
-            for light in (0, 100):
+            for light in (0, 70):
                 v = calibrate.measure_visibility(pp.PAPERS[name], light, view_mm=2000.0)
                 self.assertLessEqual(v, 0.3, f"{name} Light {light}: {v:.2f}")
 

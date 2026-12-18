@@ -2,7 +2,7 @@
 
 製品の cores/paper_print.render_paper_print で、中間灰色 (反射率 18%) を 0.05mm/画素・800x800 (40mm 四方) で刷り、
 照明ムラ (画面全体の傾き) を除いて、試作 docs/paper-print-prototype.py の visibility (40cm) を測る。
-Light 0 の目標で tooth と mottle を (比を保って)、Light 100 の目標で slope を二分法で合わせる。
+Light 0 の目標で tooth と mottle を (比を保って)、Light 70 (旧 Light 100) の目標で slope を二分法で合わせる。
 紙の凹凸のタイルや式を変えたら、これを実行して cores/paper_print.py の PAPERS と設計書 C-4 の表を書き換える。
 
 使い方 (pixi 環境):
@@ -49,7 +49,7 @@ def printed_patch(spec, light):
 
 
 def measure_visibility(spec, light, view_mm=400.0):
-    """模様の見えやすさ (見え方の境目の何倍か)。light は UI の値 (0 / 100)。"""
+    """模様の見えやすさ (見え方の境目の何倍か)。light は UI の値 (0 / 70)。"""
     return prototype.visibility(printed_patch(spec, light), MM_PER_PX, view_mm=view_mm)
 
 
@@ -78,7 +78,7 @@ def calibrate(name):
     base.update(tooth=tooth0 * f, mottle=mottle0 * f)
 
     def at_light100(slope):
-        return measure_visibility(dict(base, slope=slope), 100)
+        return measure_visibility(dict(base, slope=slope), 70)
 
     if at_light100(0.0) >= t100:
         base['slope'] = 0.0                  # tooth・mottle だけで目標を超える
@@ -93,5 +93,5 @@ if __name__ == '__main__':
         cal = calibrate(name)
         t0, t100 = TARGET[name]
         print(f"{name:11s} slope={cal['slope']:.5f} tooth={cal['tooth']:.5f} mottle={cal['mottle']:.5f}"
-              f"  Light0 {measure_visibility(cal, 0):.2f} (目標 {t0})  Light100 {measure_visibility(cal, 100):.2f} (目標 {t100})",
+              f"  Light0 {measure_visibility(cal, 0):.2f} (目標 {t0})  Light70 {measure_visibility(cal, 70):.2f} (目標 {t100})",
               flush=True)

@@ -25,13 +25,15 @@ UNDERBASE_CHOKE_MM = 0.05
 UNDERBASE_BLUR_MM = 0.035
 UNDERBASE_SURFACE = 0.008   # 表面反射。インクを重ねても黒い紙より暗くなりきらない
 
-# 光源: 仰角 = 90° - 80°·Light、方位は左上 135° 固定
+# 光源: u = Light/70。u <= 1 (Light 0..70) は仰角 = 90° - 80°·u。70 を超えたら 10° より低くし、
+# 陰影の強さ (cot 仰角) が u に比例するようにする (Light 100 で約 7°)。方位は左上 135° 固定
 LIGHT_ELEVATION_RANGE_DEG = 80.0
+LIGHT_SCALE = 0.7              # UI の Light 70 が以前の 100 (仰角 10°)。70〜100 はさらに強い斜光
 SHADE_RANGE = (0.3, 1.7)
 
 # 取り込み
-UNEVEN_LIGHT_MAX = 0.06        # 照明ムラ (Light 100 で光源と反対側が 6% 暗い)
-FLARE_BASE = 0.01              # フレア = (FLARE_BASE + FLARE_LIGHT·Light) × blur(p)
+UNEVEN_LIGHT_MAX = 0.06        # 照明ムラ (u = 1 (Light 70) で光源と反対側が 6% 暗い。u に比例)
+FLARE_BASE = 0.01              # フレア = (FLARE_BASE + FLARE_LIGHT·u) × blur(p)
 FLARE_LIGHT = 0.03
 FLARE_SIGMA_MM = 15.0
 
@@ -326,7 +328,8 @@ def render_paper_print(rgb, paper, print_cm, light, tone, dust, coords, crop_rec
     coords = (ox, oy, k, orig_long)
     mm_orig = float(print_cm) * 10.0 / orig_long          # 元画像 1 画素の紙の上の大きさ (mm)
     px_mm = k * mm_orig                                   # 現在の画素の大きさ (mm)
-    lt = min(max(float(light), 0.0), 100.0) / 100.0
+    # u = Light/70。70 以下は以前の Light = u と同じ。70 を超えた分は u > 1
+    lt = min(max(float(light), 0.0), 100.0) / 100.0 / LIGHT_SCALE
     t = min(max(float(tone), 0.0), 100.0) / 100.0
 
     # ① 表示値 d
@@ -374,9 +377,15 @@ def render_paper_print(rgb, paper, print_cm, light, tone, dust, coords, crop_rec
     p = np.asarray(p, np.float32)
 
     # ⑤ 照明
-    el = math.radians(90.0 - LIGHT_ELEVATION_RANGE_DEG * lt)
-    lx_lz = -math.cos(el) * math.cos(math.pi / 4) / math.sin(el)
-    ly_lz = -math.cos(el) * math.sin(math.pi / 4) / math.sin(el)
+    if lt <= 1.0:
+        el = math.radians(90.0 - LIGHT_ELEVATION_RANGE_DEG * lt)
+        lx_lz = -math.cos(el) * math.cos(math.pi / 4) / math.sin(el)
+        ly_lz = -math.cos(el) * math.sin(math.pi / 4) / math.sin(el)
+    else:
+        # 陰影の強さ (cot 仰角) を u に比例させる (u = 1 の仰角 10° の cot × u)
+        el1 = math.radians(90.0 - LIGHT_ELEVATION_RANGE_DEG)
+        lx_lz = -math.cos(el1) * math.cos(math.pi / 4) / math.sin(el1) * lt
+        ly_lz = -math.cos(el1) * math.sin(math.pi / 4) / math.sin(el1) * lt
     amp = spec['slope'] * 0.7
     sx, sy = gx * amp, gy * amp
     shade = (1.0 - sx * lx_lz - sy * ly_lz) / np.sqrt(1.0 + sx * sx + sy * sy)
