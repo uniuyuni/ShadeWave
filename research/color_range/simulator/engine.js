@@ -90,7 +90,8 @@
   }
 
   // Raw (unsmoothed) range for one eyedropper point with the shade slider t (0 = R73b spot_full L.25).
-  function rawRange(img, px, t, brightFree) {
+  function rawRange(img, px, t, brightFree, hi) {
+    hi = hi || 0;
     const s0 = seedOf(img, px), n = img.n, q = img.q, m = new Float32Array(n);
     const steps = t > 0 ? SHADE.n : 1, seeds = [];
     for (let j = 0; j < steps; j++) {
@@ -105,7 +106,13 @@
       for (const s of seeds) {
         let z2;
         if (s0.neutral) { const za = Math.hypot(q[3 * i + 1] - s.a, q[3 * i + 2] - s.b) / s0.sab, zl = (L - s.L) / s.sL; z2 = za * za + (brightFree && L > s0.L ? 0 : LW) * zl * zl; }
-        else { const zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, zh = cdist(H, s.h) / s.hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + (brightFree && L > s0.L ? 0 : LW) * zl * zl; }
+        else {
+          // 12/8 highlight side (hi 0..1): above the seed lightness, the hue tolerance widens (bright leaves drift in OKLab hue),
+          // the lightness penalty fades, and lower chroma toward white is not penalised down to s.C x (1-L)/(1-s.L).
+          let zc = Math.log(Math.max(C, 1e-6) / s.C) / lnk, hw = s.hw, lw = brightFree && L > s0.L ? 0 : LW;
+          if (hi > 0 && L > s.L) { const u = smooth((L - s.L) / .2); lw *= 1 - hi; hw = s.hw * (1 + 2 * hi * u);
+            if (C < s.C) { const g = Math.max(.05, Math.min(1, (1 - L) / Math.max(1 - s.L, 1e-3))), Ce = s.C * (1 + hi * (g - 1)); zc = C > Ce ? 0 : Math.log(Math.max(C, 1e-6) / Ce) / lnk; } }
+          const zh = cdist(H, s.h) / hw, zl = (L - s.L) / s.sL; z2 = zc * zc + zh * zh + lw * zl * zl; }
         const v = Math.exp(-.5 * z2); if (v > best) best = v;
       }
       if (!s0.neutral) best *= smooth((C - .5 * NEUTRAL_C) / (.5 * NEUTRAL_C));
@@ -130,7 +137,35 @@
     return out;
   }
 
-  function range(img, px, t) { const r = rawRange(img, px, t); return { m: guided(img, r.m), seed: r.seed }; }
+  // 12/8 edge width W (px): the mask itself carries the edge. max(m, min(1, 1.5 x gauss(m, W))) fills the partly-selected
+  // interior (darker centre, veins) to full strength and gives a smooth outward ramp of about W px (it spills outward, like Lightroom).
+  function soften(img, m, W) { if (!W) return m; const t = gblur(Float64Array.from(m), img.w, img.h, W), o = new Float32Array(img.n);
+    for (let i = 0; i < img.n; i++) { const v = 1.5 * t[i]; o[i] = Math.max(m[i], v > 1 ? 1 : v); } return o; }
+  // 12/8 v25: fill = 0..1 lets moderately matching pixels (slightly darker centre, veins) reach full strength: raw / th, th = 1 - .65 fill.
+  // hi = highlight side (see rawRange), accepted only near the confident range (gauss(core>.5, 16px) x 3), so bright ground far away is not picked.
+  function range(img, px, t, o) { o = o || {};
+    const r = rawRange(img, px, t, false, 0), raw = Float32Array.from(r.m), n = img.n;
+    if (o.hi) { const core = guided(img, r.m), bin = Float64Array.from(core, v => v > .5 ? 1 : 0), near = gblur(bin, img.w, img.h, 16), rr = rawRange(img, px, t, false, o.hi).m;
+      for (let i = 0; i < n; i++) { const v = rr[i] * Math.min(1, 3 * near[i]); if (v > raw[i]) raw[i] = v; } }
+    if (o.fill) { const th = 1 - .65 * o.fill, Ls = r.seed.L, q = img.q; // fill only up to the seed lightness (darker centre, veins); brighter pixels keep raw
+      for (let i = 0; i < n; i++) { const f = 1 - smooth((q[3 * i] - Ls) / .08), d = 1 + f * (th - 1); raw[i] = Math.min(1, raw[i] / d); } }
+    let m = guided(img, raw), HW = null;
+    // 12/8 v30: near the range, also take the colour tool's weight (hue window x chroma gate, guided-smoothed), so highlights and
+    // mixed edges that keep the picked hue follow like in the colour tool, while far-away same-hue areas stay untouched.
+    if (o.hue) { const s0 = r.seed; if (!s0.neutral) { const W = o.W || 30, Wf = o.Wf || 0, cgw = o.cgw || .25, wm = new Float32Array(n), rs = s0.C / Math.max(s0.L, .02), cg = o.cg ?? .55;
+        for (let i = 0; i < n; i++) { const C = img.C[i]; if (C < .005) continue; const d = cdist(img.H[i], s0.h); if (d >= W) continue; wm[i] = smooth((C - .005) / .025) * (d <= Wf ? 1 : .5 * (1 + Math.cos(Math.PI * (d - Wf) / (W - Wf)))); if (cg) wm[i] *= smooth(((C / Math.max(img.q[3 * i], .02)) / rs - cg) / cgw); if (o.hiOnly) wm[i] *= smooth((img.q[3 * i] - s0.L + o.hiOnly) / .05); }
+        // v41: hiOnly = growth only to pixels no darker than seed L - hiOnly (the dark side is fill's job); sharp = light blur instead of guided (keeps tree leaves crisp)
+        // v42 (o.edge): the gate is per pixel (no blur) and every smoothed result is capped by it again, so growth/fill cannot
+        // spill across a colour edge into a different colour (pink ribbon inside a navy skirt); no step limit (runs until converged).
+        const hw = o.edge ? wm : o.sharp ? Float32Array.from(gblur(Float64Array.from(wm), img.w, img.h, o.sharp)) : guided(img, wm); HW = hw;
+        // v32: the window also needs C/L near the seed's (ratio gate from cg, default .55) so warm haze / ground is not grown into.
+        // geodesic growth from the confident range through same-hue pixels (reconstruction by dilation, up to o.R steps of 2 px):
+        // highlights and blurred edges attached to the leaf are reached; separate same-hue objects are not.
+        let g = Float64Array.from(m, (v, i) => Math.min(v > .5 ? 1 : 0, hw[i]));
+        for (let it = 0; it < (o.R || (o.edge ? 400 : 30)); it++) { const d = runExt(g, img.w, img.h, 5, true); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.min(d[i], hw[i]); if (v > g[i] + 1e-4) { g[i] = v; ch = 1; } } if (!ch) break; }
+        const gs = guided(img, Float32Array.from(g));
+        for (let i = 0; i < n; i++) { const v = o.hue * (o.edge ? Math.min(gs[i], hw[i]) : gs[i]); if (v > m[i]) m[i] = v; } } }
+    return { m, seed: r.seed, hw: HW }; }
 
   // Monotone cubic (Fritsch-Carlson) through control points [[x,y],...] on [0,1] -> LUT of n+1 samples.
   function curveLUT(pts, n) {
@@ -202,6 +237,7 @@
   // lLUT: lightness curve on OKLab L (L' = f(L)), applied as a linear-RGB gain (L'/L)^3 = exposure type.
   const hasL = op => !!op.lLUT || (op.eg !== undefined && op.eg !== 1), hasC = op => !!(op.dh || op.cLUT || op.hLUT || (op.ck !== undefined && op.ck !== 1));
   const lOnly = op => ({ dh: 0, cLUT: null, lLUT: op.lLUT, eg: op.eg }), cOnly = op => ({ dh: op.dh, cLUT: op.cLUT, hLUT: op.hLUT, ck: op.ck, lLUT: null });
+  let KNEE = .6; function setKnee(k) { KNEE = k; }
   function editor(op) {
     const t = op.dh * Math.PI / 180, ct = Math.cos(t), st = Math.sin(t), cL = op.cLUT, lL = op.lLUT, hL = op.hLUT, ck = op.ck === undefined ? 1 : op.ck, eg = op.eg === undefined ? 1 : op.eg, doLab = op.dh !== 0 || cL || hL || ck !== 1;
     // ck: uniform chroma multiplier, eg: uniform exposure gain (linear) — the 'mask + basic correction' method
@@ -225,10 +261,25 @@
         const L = q[0], L2 = L <= 1 ? lookup(lL, L) : L * lookup(lL, 1);
         const qq = Math.max(L2, 0) / L, g = qq * qq * qq; t0 *= g; t1 *= g; t2 *= g;
       }
-      o[0] = t0 * eg; o[1] = t1 * eg; o[2] = t2 * eg;
+      let g = eg;
+      if (eg > 1 && KNEE < 1) { // 12/8: highlight shoulder, Lightroom-like: brighten without slamming near-white pixels into clip
+        const Yi = Math.max(YP[0] * t0 + YP[1] * t1 + YP[2] * t2, 1e-6), Ye = Yi * eg;
+        if (Ye > KNEE) { const Yc = KNEE + (1 - KNEE) * Math.tanh((Ye - KNEE) / (1 - KNEE)); g = Math.max(1, Yc / Yi); } }
+      o[0] = t0 * g; o[1] = t1 * g; o[2] = t2 * g;
     };
   }
   // mix (optional, from mixing()): mixed boundary pixels get a*(T(F)-F) instead of m*(T(x)-x), blended by the gate.
+  // 12/8 v30: base cap. A mixed edge pixel in front of a bright background is mostly background; multiplying the whole pixel
+  // lifts the background part and makes a glowing ribbon. The edit is applied to the pixel scaled down to the local in-range
+  // luminance (normalised average over m>.8 within ~sigma px), i.e. only up to what the leaf itself contributes.
+  function baseCap(img, m, sigma) { const { w, h, n, x } = img, a = new Float64Array(n), c = new Float64Array(n), cap = new Float32Array(n).fill(1);
+    for (let i = 0; i < n; i++) if (m[i] > .8) { c[i] = 1; a[i] = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2]; }
+    const sa = gblur(a, w, h, sigma), sc = gblur(c, w, h, sigma);
+    for (let i = 0; i < n; i++) { if (m[i] <= 0 || sc[i] < 1e-3) continue; const Yl = sa[i] / sc[i], Y = YP[0] * x[3 * i] + YP[1] * x[3 * i + 1] + YP[2] * x[3 * i + 2]; if (Y > Yl) cap[i] = Math.max(Yl / Y, 0); }
+    return cap; }
+  function applyCapped(y, m, op, cap) { const n = m.length, ed = editor(op), o = [0, 0, 0];
+    for (let i = 0; i < n; i++) { const w = m[i]; if (w <= 0) continue; const c = cap[i], x0 = y[3 * i] * c, x1 = y[3 * i + 1] * c, x2 = y[3 * i + 2] * c; ed(x0, x1, x2, o);
+      y[3 * i] += w * (o[0] - x0); y[3 * i + 1] += w * (o[1] - x1); y[3 * i + 2] += w * (o[2] - x2); } }
   function applyPoint(y, m, op, mix) {
     const n = m.length, ed = editor(op), o = [0, 0, 0], f = [0, 0, 0];
     for (let i = 0; i < n; i++) {
@@ -240,8 +291,37 @@
         const F = mix.F, a = mix.a[i], F0 = F[3 * i], F1 = F[3 * i + 1], F2 = F[3 * i + 2]; ed(F0, F1, F2, f);
         d0 += g * (a * (f[0] - F0) - d0); d1 += g * (a * (f[1] - F1) - d1); d2 += g * (a * (f[2] - F2) - d2);
       }
-      y[3 * i] = x0 + d0; y[3 * i + 1] = x1 + d1; y[3 * i + 2] = x2 + d2;
+      let y0 = x0 + d0, y1 = x1 + d1, y2 = x2 + d2;
+      if (BLEND && g <= 0 && w < 1) { // v35: luminance is blended in stops (x * G^w), colour stays a linear mix, so a strong lift
+        // does not pile up in the mask's outer tail (linear: half the visible change already at m = 1/(sqrt(G)+1))
+        const Yx = YP[0] * x0 + YP[1] * x1 + YP[2] * x2, Yo = YP[0] * o[0] + YP[1] * o[1] + YP[2] * o[2], Yl = YP[0] * y0 + YP[1] * y1 + YP[2] * y2;
+        if (Yx > 1e-6 && Yo > 1e-6 && Yl > 1e-6) { const k = Yx * Math.pow(Yo / Yx, w) / Yl; y0 *= k; y1 *= k; y2 *= k; } }
+      y[3 * i] = y0; y[3 * i + 1] = y1; y[3 * i + 2] = y2;
     }
+  }
+  let BLEND = 0; function setBlend(v) { BLEND = v; }
+  // v38: an edit-independent mask (usable as a real mask): valleys of m filled by reconstruction-by-erosion up to the hue gate hw,
+  // then guided. No dependence on the edit; the stop-domain blend then makes its strength scale with the edit.
+  function fillMask(img, m, hw, k, maxIt, cap) {
+    const n = img.n, w = img.w, h = img.h; k = k || 9; maxIt = maxIt || 300; let r = new Float64Array(n).fill(1);
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (!yy || !xx || yy === h - 1 || xx === w - 1) r[yy * w + xx] = m[yy * w + xx];
+    for (let it = 0; it < maxIt; it++) { const e = runExt(r, w, h, k, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(m[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
+    const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.max(m[i], Math.min(r[i], hw ? hw[i] : 0));
+    const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, cap ? Math.min(g[i], Math.max(m[i], hw[i])) : g[i])); return g;
+  }
+  // v37: the edge refinement turned into a mask. meff = stops applied by the refinement / stops of this edit at m = 1;
+  // inner valleys (pixels darker in meff than the ring around them, where the refinement stopped and the plain mask took over)
+  // are filled by reconstruction-by-erosion, but only as far as the hue gate hw (same colour as the pick) allows;
+  // the result is guided-smoothed and applied once with the stop-domain blend.
+  function edgeMask(img, x, yE, op, m, hw) {
+    const n = img.n, w = img.w, h = img.h, full = Float32Array.from(x); applyPoint(full, new Float32Array(n).fill(1), op);
+    const Y = (a, i) => Math.max(YP[0] * a[3 * i] + YP[1] * a[3 * i + 1] + YP[2] * a[3 * i + 2], 1e-6), me = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const yi = Y(x, i), sf = Math.log2(Y(full, i) / yi); me[i] = Math.abs(sf) < .05 ? m[i] : Math.min(1, Math.max(0, Math.log2(Y(yE, i) / yi) / sf)); }
+    let r = new Float64Array(n).fill(1); for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (!yy || !xx || yy === h - 1 || xx === w - 1) r[yy * w + xx] = me[yy * w + xx];
+    for (let it = 0; it < 400; it++) { const e = runExt(r, w, h, 5, false); let ch = 0; for (let i = 0; i < n; i++) { const v = Math.max(me[i], e[i]); if (v < r[i] - 1e-4) { r[i] = v; ch = 1; } } if (!ch) break; }
+    const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = Math.max(me[i], Math.min(r[i], hw ? hw[i] : 0));
+    const g = guided(img, out); for (let i = 0; i < n; i++) g[i] = Math.min(1, Math.max(0, g[i]));
+    return { m: g, me };
   }
   // Mixed-boundary layer (R67 'endpoints' idea): local foreground F and background B colours from the confident
   // inside (m>.72) and outside (m<.18) of the range, a = position of x on the B->F segment, gate = trust in that model.
@@ -389,10 +469,14 @@
   // R89d 'isos': inside the range = current edit; the edge gets only the tone-order deficit (edited edge darker than
   // edited in-range pixels whose input was >= .4 stop darker), as a smooth stops field capped by a 49px closing of the
   // edited luminance and by the strong+keep-inside lift. Port of research/color_range/history/r89/edge_order.py isos().
+  // v33: gate (optional per-pixel 0..1) limits the lift; ISOG > 0 gates by smooth(m / ISOG) (v34: .02 keeps the blurred tail m .02-.1 lifted as before) so pixels wholly outside the range
+  // (ground beside the leaf) are not pushed up to stay brighter than the lifted edge.
+  let ISOG = .02; function setIsoGate(v) { ISOG = v; }
   function applyIsos(y, m, op, img, delta, cap) {
     const x = Float32Array.from(y), yc = Float32Array.from(x); applyPoint(yc, m, op);
     const yn = cap ? Float32Array.from(x) : null; if (cap) applyPointEdge(yn, m, op, img, 'strongn');
-    isosCore(y, x, yc, m, img, delta, yn);
+    const gate = ISOG > 0 ? Float32Array.from(gblur(Float64Array.from(m, v => smooth(v / ISOG)), img.w, img.h, 2 * SC)) : null;
+    isosCore(y, x, yc, m, img, delta, yn, gate);
   }
   // Tone-order deficit lift (R89d). x = input, yc = edited, m = range; yn (optional) = cap from wgf32n. Writes y.
   function isosCore(y, x, yc, m, img, delta, yn, gate) {
@@ -558,21 +642,30 @@
   // pts: [{h0, dh, cLUT, W}] (W = half width of the hue window in degrees); pairHL: hue-shift table (3601) from pairLUT or null;
   // gate on chroma smooth((C-.005)/.025); optional mask narrows it. Window = raised cosine, widened to 1.6|dh| so hue order is kept.
   function colorTool(y, img, cfg) {
-    const pts = cfg.pts.filter(p => p.dh || p.cLUT), PH = cfg.pairHL; if (!pts.length && !PH) return;
+    const pts = cfg.pts.filter(p => p.dh || p.cLUT || p.lLUT), PH = cfg.pairHL; if (!pts.length && !PH) return;
     const N = 3600, wt = pts.map(p => { const W = Math.max(p.W, 1.6 * Math.abs(p.dh), 1), t = new Float32Array(N + 1);
       for (let i = 0; i <= N; i++) { const d = Math.abs(((i / 10 - p.h0 + 540) % 360) - 180); t[i] = d < W ? .5 * (1 + Math.cos(Math.PI * d / W)) : 0; } return t; });
     const sh = new Float32Array(N + 1), K = pts.length;
     for (let i = 0; i <= N; i++) { let s = 0; for (let k = 0; k < K; k++) s += wt[k][i]; const nz = Math.max(1, s); let d = PH ? PH[i] : 0;
       for (let k = 0; k < K; k++) { wt[k][i] /= nz; d += wt[k][i] * pts[k].dh; } sh[i] = d; }
     const n = img.n, q = [0, 0, 0], r = [0, 0, 0], M = cfg.mask;
+    // 12/8 v28: the lightness part uses a spatially smoothed weight (colour-guided filter of hue window x chroma gate x mask).
+    // Per-pixel weights made grey/brown speckles and their coloured neighbours get very different lifts, flipping their order.
+    const LW = pts.map(p => { if (!p.lLUT) return null; const c = pts.indexOf(p), wm = new Float32Array(n), xi = img.x;
+      for (let i = 0; i < n; i++) { const mm = M ? M[i] : 1; if (mm <= 0) continue; const C = img.C[i]; if (C < .005) continue;
+        const f = img.H[i] * 10, j = Math.min(Math.floor(f), N - 1), tt = f - j; wm[i] = mm * smooth((C - .005) / .025) * (wt[c][j] + tt * (wt[c][j + 1] - wt[c][j])); }
+      return guided(img, wm); });
     for (let i = 0; i < n; i++) {
       const mm = M ? M[i] : 1; if (mm <= 0) continue;
-      toLab(y[3 * i], y[3 * i + 1], y[3 * i + 2], q); const C = Math.hypot(q[1], q[2]); if (C < .005) continue;
+      toLab(y[3 * i], y[3 * i + 1], y[3 * i + 2], q); const C = Math.hypot(q[1], q[2]); if (C < .005 && !LW.some(a => a && a[i] > 0)) continue;
       const g = mm * smooth((C - .005) / .025), h = ((Math.atan2(q[2], q[1]) * 180 / Math.PI) + 360) % 360, f = h * 10, j = Math.min(Math.floor(f), N - 1), tt = f - j;
-      let k = 1; if (K) { const u = C / cmaxAt(h, q[0]); for (let c = 0; c < K; c++) { const L = pts[c].cLUT; if (!L) continue; const w = wt[c][j] + tt * (wt[c][j + 1] - wt[c][j]); if (w <= 0) continue;
-        let kc = u <= 1 ? lookup(L, u) / u : lookup(L, 1); if (!(kc >= 0)) kc = 0; k += w * (kc - 1); } }
+      let k = 1, gl = 1; if (K) { const u = C / cmaxAt(h, q[0]); for (let c = 0; c < K; c++) { const L = pts[c].cLUT, LL = pts[c].lLUT; if (!L && !LL) continue; const w = wt[c][j] + tt * (wt[c][j + 1] - wt[c][j]); if (w <= 0) continue;
+        if (L) { let kc = u <= 1 ? lookup(L, u) / u : lookup(L, 1); if (!(kc >= 0)) kc = 0; k += w * (kc - 1); }
+        } }
+      for (let c = 0; c < K; c++) { const LL = pts[c].lLUT; if (!LL || q[0] <= 1e-4) continue; const ws = LW[c][i]; if (ws <= 0) continue;
+        const L0 = q[0], L2 = L0 <= 1 ? lookup(LL, L0) : L0 * lookup(LL, 1), qq = Math.max(L2, 0) / L0; gl += ws * (qq * qq * qq - 1); }
       const hn = (h + g * (sh[j] + tt * (sh[j + 1] - sh[j]))) * Math.PI / 180, Cn = C * (1 + g * (k - 1));
-      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); y[3 * i] = r[0]; y[3 * i + 1] = r[1]; y[3 * i + 2] = r[2];
+      fromLab(q[0], Cn * Math.cos(hn), Cn * Math.sin(hn), r); const gg = gl; y[3 * i] = r[0] * gg; y[3 * i + 1] = r[1] * gg; y[3 * i + 2] = r[2] * gg;
     }
   }
   let PGS = 32, PGT = .003; function setPG(a, b) { PGS = a; PGT = b; }
@@ -595,6 +688,9 @@
     return w;
   }
   const lowersChroma = lut => { if (!lut) return false; let s = 0; const N = lut.length - 1; for (let i = 0; i <= N; i++) s += lut[i] - i / N; return s / (N + 1) < -.005; };
-  const API = { setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
+    // 12/8 v27: edge keeps up with strong exposure. With a plain linear blend the half-selected edge (m≈.5) lags the inside by
+  // .43 stop at +1 and .87 at +3; m' = 1-(1-m)^(1+.5|stops|) keeps the lag near .3 stop at any strength (yellow leaf).
+  function follow(m, stops) { const k = 1 + .5 * Math.abs(stops); if (k === 1) return m; const o = new Float32Array(m.length); for (let i = 0; i < m.length; i++) o[i] = 1 - Math.pow(1 - m[i], k); return o; }
+  const API = { fillMask, edgeMask, setBlend, setIsoGate, baseCap, applyCapped, follow, setKnee, soften, runExt, gblur, setAxis, colorTool, hasL, hasC, setFast, setScale: v => { SC = v; }, box, lowRange, lowersChroma, setPG, pairGate, blendPair, wgfDelta, editor, applyPointEdge, decode, prepare, rawRange, guided, range, applyPoint, mixing, applyPointACM, curveLUT, display, seedOf, labOf, srgbOfLab, SHADE, CMAX, cmaxAt, setGamut, pairLUT };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.SWEngine = API;
 })(this);
