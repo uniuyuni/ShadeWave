@@ -236,35 +236,33 @@ ensure_depth_pro() {
 }
 
 # AI ノイズ除去（nagi_denoise / NagiV2-L）の重みを Hugging Face から
-# checkpoints/nagi_denoise/ に取得する。CoreML fp16 パッケージは .mlpackage
-# ディレクトリなので snapshot_download でフォルダごと落とす。ファイル名は
-# external/nagi_denoise 側の定義を読むのでハードコードとずれない。
+# checkpoints/nagi_denoise/ に取得する。アプリが使うのは Core ML fp16 パッケージ
+# （helpers/nagi_denoise_helper.py の既定 backend は coreml、coremltools は
+# requirements.txt で入る）だけなので、それだけを落とす。.mlpackage はディレクトリ
+# なので中のファイルをパターンで選ぶ。PyTorch の .pt は coremltools が無いときの
+# 予備で、その場合は nagi_denoise 自身が初回に Hugging Face のキャッシュへ取得する。
+# パッケージ名は external/nagi_denoise 側の定義を読むのでハードコードとずれない。
 ensure_nagi_denoise_weights() {
   local dest="checkpoints/nagi_denoise"
-  local names
-  names="$(pixi run python - <<'PY'
+  local coreml_name
+  coreml_name="$(pixi run python - <<'PY'
 import sys
 
 sys.path.insert(0, "external/nagi_denoise")
 
 from nagi_denoise import assets
 
-print(assets.WEIGHTS_FILENAME)
 print(assets.COREML_FP16_PACKAGE)
 PY
 )"
-  local weights_name coreml_name
-  weights_name="$(echo "$names" | sed -n '1p')"
-  coreml_name="$(echo "$names" | sed -n '2p')"
-  if [ -z "$weights_name" ] || [ -z "$coreml_name" ]; then
+  if [ -z "$coreml_name" ]; then
     echo "エラー: nagi_denoise の資産名を取得できませんでした。" >&2
     return 1
   fi
 
-  hf_download_repo uniuyuni/nagi_denoise "$dest" \
-    "$weights_name" "$coreml_name/*" "$coreml_name/**"
+  hf_download_repo uniuyuni/nagi_denoise "$dest" "$coreml_name/*" "$coreml_name/**"
 
-  if [ ! -f "$dest/$weights_name" ] || [ ! -f "$dest/$coreml_name/Manifest.json" ]; then
+  if [ ! -f "$dest/$coreml_name/Manifest.json" ]; then
     echo "エラー: ダウンロード後も nagi_denoise の重みが揃っていません: $dest" >&2
     return 1
   fi
