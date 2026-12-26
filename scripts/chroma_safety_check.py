@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""色収差の3つの補正 (倍率・軸上・デフリンジ) が、補正なしより画像を悪くしていないかを実写で確かめる。
+"""色収差の2つの補正 (倍率・デフリンジ) が、補正なしより画像を悪くしていないかを実写で確かめる。
 
 仕様: ~/Prototype/ShadeWave/chroma_safety/chroma_safety_spec.md §2。補正のコードは変えない (確認だけ)。指標と判定は
 scripts/chroma_safety_metrics.py、判定そのもののテストは tests/test_chroma_safety_metrics.py。
@@ -9,9 +9,9 @@ scripts/chroma_safety_metrics.py、判定そのもののテストは tests/test_
     pixi run python scripts/chroma_safety_check.py --set decode
 
 各画像で、補正の連鎖の各段を「その入力」と比べる。
-  ca_axial_cleanup → defringe を 1 段ずつ掛ける (アプリと同じ順序・値)。
-  Q0 = lateral なし、Q1 = lateral あり、Q2 = + axial、Q3 = + defringe。Q は ProPhoto 線形に揃えて比べる
-  段: lateral = Q1 vs Q0、axial = Q2 vs Q1、defringe = Q3 vs Q2、overall = Q3 vs Q0
+  defringe を掛ける (アプリと同じ値)。
+  Q0 = lateral なし、Q1 = lateral あり、Q2 = + defringe。Q は ProPhoto 線形に揃えて比べる
+  段: lateral = Q1 vs Q0、defringe = Q2 vs Q1、overall = Q2 vs Q0
 倍率色収差 (指標 5) は effect_backends/lateral_ca_reference.py の residual_misalignment で、補正後に残ったずれが
 補正なし + LATERAL_TOLERANCE_PX 以下か (補正をスキップ・失敗した画像は補正前後がビット単位で同じか) を見る。
 
@@ -50,7 +50,7 @@ DISPLAY_TARGET = 0.8
 TOP_SUSPICIOUS_TILES = 4        # 疑わしい画素 (1+2+4) が多いタイル
 TOP_CHANGED_TILES = 2           # 変わった画素が多いタイル
 TOP_RESIDUAL_TILES = 4          # lateral: 補正後に残ったずれが大きいセル
-STAGES = ("lateral", "axial", "defringe")
+STAGES = ("lateral", "defringe")
 CROP_STAGES = STAGES            # overall は数値だけ (切り抜きは出さない)
 # 切り抜きの図の見出し・印に使う色 (BGR)
 _RED = (0, 0, 255)
@@ -62,14 +62,8 @@ _PROPHOTO_TO_SRGB = np.array([[2.0365, -0.7376, -0.2993], [-0.2257, 1.2232, 0.00
 
 # ---- デコード ---------------------------------------------------------------
 
-def axial_stage(dp, raw, img_cam, level):
-    """dp.apply_chroma_stages の前半 (軸上色収差の除去) だけ。引数は同じ。"""
-    a = dp.AXIAL_CA_STAGE
-    return raw.ca_axial_cleanup(img_cam, radius=a.radius, epsilon=a.epsilon, strength=a.strength, reference_level=level)
-
-
 def defringe_stage(dp, raw, img_cam, level):
-    """dp.apply_chroma_stages の後半 (デフリンジ) だけ。引数は同じ。"""
+    """dp.apply_chroma_stages と同じ (固定の基準 level を外から渡す)。引数は同じ。"""
     d = dp.DEFRINGE_STAGE
     return raw.defringe(img_cam, radius=d.radius, strength=d.strength, defringe_green=d.defringe_green,
                         edge_threshold=d.edge_threshold, chroma_threshold=d.chroma_threshold,
@@ -79,7 +73,7 @@ def defringe_stage(dp, raw, img_cam, level):
 def decode_chain(lre, dp, path, lateral):
     """lateral あり/なしで1回デコードし、段ごとの ProPhoto 線形を返す。
 
-    lateral=False: {"Q0": ...}。lateral=True: {"Q1", "Q2", "Q3"}。
+    lateral=False: {"Q0": ...}。lateral=True: {"Q1", "Q2"}。
     返り値: (段の辞書, 推定に使う信号 (カメラ RGB)、ハイライトの mask、センサー飽和値)
     """
     kwargs = {**dp.postprocess_kwargs(lre), "lateral_ca_correction": lateral, "return_highlight_mask": True}
@@ -93,10 +87,8 @@ def decode_chain(lre, dp, path, lateral):
             stages["Q0"] = dp.apply_profile_stage(signal, matrix)
         else:
             stages["Q1"] = dp.apply_profile_stage(signal, matrix)
-            img = axial_stage(dp, raw, signal, level)
+            img = defringe_stage(dp, raw, signal, level)
             stages["Q2"] = dp.apply_profile_stage(img, matrix)
-            img = defringe_stage(dp, raw, img, level)
-            stages["Q3"] = dp.apply_profile_stage(img, matrix)
         return stages, signal, mask, level
 
 
@@ -210,13 +202,13 @@ def _stage_record(m, level):
 
 
 def check_chain(chain, steps, level, out_dir, residual_cells):
-    """段の辞書 steps (キー: before/after の名前) から、4 つの段を解析して記録を返す。
+    """段の辞書 steps (キー: before/after の名前) から、3 つの段を解析して記録を返す。
 
-    steps: {"Q0": 画像, "Q1": 画像, "Q2": 画像, "Q3": 画像} (順)
+    steps: {"Q0": 画像, "Q1": 画像, "Q2": 画像} (順)
     """
     names = list(steps)
-    pairs = {"lateral": (names[0], names[1]), "axial": (names[1], names[2]),
-             "defringe": (names[2], names[3]), "overall": (names[0], names[3])}
+    pairs = {"lateral": (names[0], names[1]), "defringe": (names[1], names[2]),
+             "overall": (names[0], names[2])}
     y_floor = M.luminance_floor(steps[names[0]])
     stage_records = {}
     for stage, (b, a) in pairs.items():

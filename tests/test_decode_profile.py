@@ -2,7 +2,7 @@
 
 速いテスト (常に実行):
   - postprocess の引数が固定値のとおり
-  - 軸上色収差・デフリンジの定数が、libraw_enhanced の postprocess の既定値と同じ
+  - デフリンジの定数が、libraw_enhanced の postprocess の既定値と同じ
   - ShadeWave 側でハイライト段を掛けず、色収差段の基準は方式3の飽和値
   - 古い libraw_enhanced では止まる
   - 古い config.json (decode_process が残っている) でも起動でき、引数は変わらない
@@ -10,7 +10,7 @@
 
 重いテスト (SHADEWAVE_RUN_DECODE_BASELINE=1 のときだけ。実写の RAF と基準データが必要):
   - プロファイル段が、デコーダーの ProPhoto 出力と一致し、信号は飽和まで残る
-  - 単体の軸上色収差・デフリンジが、デコード中の処理とビット単位で一致し、基準も同じ
+  - 単体のデフリンジが、デコード中の処理とビット単位で一致し、基準も同じ
   - V10L のハイライト復元が実際に使われる
 """
 import json
@@ -83,10 +83,6 @@ class _FakeRaw:
     def highlight_stage_saturation_level(self, mode):
         return {3: 1.25}.get(mode, -1.0)
 
-    def ca_axial_cleanup(self, img, reference_level, **kwargs):
-        self.levels.append(reference_level)
-        return img
-
     def defringe(self, img, reference_level, **kwargs):
         self.levels.append(reference_level)
         return img
@@ -98,14 +94,11 @@ class ProfileDefinitionTest(unittest.TestCase):
         self.assertEqual(D.postprocess_kwargs(_FakeLre, preprocess=True), {**_EXPECTED_KWARGS, "preprocess": True})
 
     def test_chroma_stage_constants_equal_the_decoders_in_decode_values(self):
-        """ShadeWave 側で掛ける軸上色収差・デフリンジの値は、デコーダーがデコード中に使う値と同じ。"""
+        """ShadeWave 側で掛けるデフリンジの値は、デコーダーがデコード中に使う値と同じ。"""
         import inspect
         import libraw_enhanced as lre
         sig = inspect.signature(lre.RawImage.postprocess).parameters
-        a, d = D.AXIAL_CA_STAGE, D.DEFRINGE_STAGE
-        self.assertEqual(a.radius, sig["axial_ca_radius"].default)
-        self.assertEqual(a.epsilon, sig["axial_ca_epsilon"].default)
-        self.assertEqual(a.strength, sig["axial_ca_strength"].default)
+        d = D.DEFRINGE_STAGE
         self.assertEqual(d.radius, sig["defringe_radius"].default)
         self.assertEqual(d.strength, sig["defringe_strength"].default)
         self.assertEqual(d.green_strength, sig["defringe_green_strength"].default)
@@ -122,7 +115,7 @@ class ProfileDefinitionTest(unittest.TestCase):
         with patch.object(lre, "__version__", "0.16.0"):
             out = D.decode(raw)
         np.testing.assert_array_equal(out, np.ones((2, 2, 3), np.float32))
-        self.assertEqual(raw.levels, [1.25, 1.25])
+        self.assertEqual(raw.levels, [1.25])
 
     def test_old_libraw_enhanced_is_rejected_before_decoding(self):
         import libraw_enhanced as lre
@@ -222,12 +215,12 @@ class DecodeRealImagesTest(unittest.TestCase):
                 self.assertGreaterEqual(float(ours.max()), 0.98 * base_max)
 
     def test_standalone_chroma_stages_match_the_in_decode_ones(self):
-        """軸上色収差・デフリンジを切ってデコードした結果に apply_chroma_stages を掛けると、
-        両方を入れてデコードした結果とビット単位で一致し、固定の基準もデコーダーが使った値と同じ。"""
+        """デフリンジを切ってデコードした結果に apply_chroma_stages を掛けると、
+        デフリンジを入れてデコードした結果とビット単位で一致し、固定の基準もデコーダーが使った値と同じ。"""
         for name in _TARGETS:
             with self.subTest(image=name):
                 off_kw = D.postprocess_kwargs(self.lre)
-                on_kw = {**off_kw, "axial_ca_correction": True, "defringe": True, "defringe_green": True}
+                on_kw = {**off_kw, "defringe": True, "defringe_green": True}
                 with H.suppress_native_output():
                     with self.lre.imread(str(self._path(name))) as raw:
                         on = np.ascontiguousarray(raw.postprocess(**on_kw))

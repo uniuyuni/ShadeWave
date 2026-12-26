@@ -369,8 +369,8 @@ class ImageSet:
             # AI demosaicフラグ
             ai_demosaic = config.get_config('ai_demosaic')
             if ai_demosaic:
-                # preprocess=True はモザイクまでで返るので、軸上色収差・デフリンジは掛からない
-                logging.warning("AI Demosaic is ENABLED: axial CA cleanup / defringe are not applied.")
+                # preprocess=True はモザイクまでで返るので、デフリンジは掛からない
+                logging.warning("AI Demosaic is ENABLED: defringe is not applied.")
 
             # デモザイク、AI demosaicするときは preprocessだけ
             img_array = decode_profile.decode(raw, preprocess=ai_demosaic)
