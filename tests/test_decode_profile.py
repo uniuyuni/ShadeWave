@@ -206,7 +206,7 @@ class DecodeRealImagesTest(unittest.TestCase):
                 scale = np.abs(ref).max()
                 np.testing.assert_allclose(ours, ref, rtol=1e-5, atol=1e-5 * scale)
                 # 信号は圧縮・クリップされていない (センサー飽和まで残る)
-                base_max = max(self.entries[name]["variants"]["rebuild_prophoto"]["stats"]["max"])
+                base_max = max(self.entries[name]["variants"]["app"]["stats"]["max"])
                 self.assertGreaterEqual(float(ours.max()), 0.98 * base_max)
 
     def test_standalone_chroma_stages_match_the_in_decode_ones(self):
