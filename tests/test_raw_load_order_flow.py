@@ -152,7 +152,7 @@ class RawLoadOrderFlowTest(unittest.TestCase):
 
         self.assertIn("freeze_support()", (Path(__file__).resolve().parents[1] / "main.py").read_text())
         self.assertIn("PLATYPUS_FORCE_THREAD_LOAD_POOL", source)
-        self.assertIn("self.ppe = ProcessPoolExecutor(max_workers=2, **ppe_kwargs)", source)
+        self.assertIn("self.ppe = ProcessPoolExecutor(max_workers=1, **ppe_kwargs)", source)
         self.assertIn('start_method = "fork"', source)
         self.assertIn("PLATYPUS_LOAD_POOL_START_METHOD", source)
         self.assertNotIn('if getattr(sys, "frozen", False):\n            self.ppe = ThreadPoolExecutor', source)

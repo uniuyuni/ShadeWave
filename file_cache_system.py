@@ -276,13 +276,13 @@ class FileCacheSystem:
             "1", "true", "yes", "on"
         }
         if force_thread_pool:
-            self.ppe = ThreadPoolExecutor(max_workers=2)
+            self.ppe = ThreadPoolExecutor(max_workers=1)
             self._use_process_pool = False
             logging.info("FCS load executor: ThreadPoolExecutor forced by PLATYPUS_FORCE_THREAD_LOAD_POOL")
         else:
             mp_context = _load_pool_context()
             ppe_kwargs = {"mp_context": mp_context} if mp_context is not None else {}
-            self.ppe = ProcessPoolExecutor(max_workers=2, **ppe_kwargs)
+            self.ppe = ProcessPoolExecutor(max_workers=1, **ppe_kwargs)
             self._use_process_pool = True
             if mp_context is not None:
                 start_method = mp_context.get_start_method()
