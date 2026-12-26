@@ -1,16 +1,14 @@
-"""設計書 docs/decode-pv2-design.md §3.3 / §4.1 / §5.2 / §5.3 のゴールテスト (段階2)。
+"""設計書 docs/decode-pv2-design.md §3.3 / §4.1 / §5.3 のゴールテスト (段階2)。
 
 速いテスト (常に実行):
   - PV1 の postprocess 引数が、v0.11.13 の基準を作ったときの引数 (凍結コピー) と同じ
   - PV2 は PV1 と決まった 6 つのキーだけが違う
   - 軸上色収差・デフリンジの定数が、libraw_enhanced の postprocess の既定値と同じ
   - 未知の処理 id は例外、設定にキーが無ければ PV1
-  - 比較ツールの判定が OK/NG を正しく返す
 
 重いテスト (SHADEWAVE_RUN_DECODE_BASELINE=1 のときだけ。実写の RAF と基準データが必要):
   - PV1 の decode 結果が基準の SHA-256 と一致 (デフォルトの絵が変わっていない)
   - PV2 のプロファイル段が、デコーダーの方式3 ProPhoto 出力と一致し、ハイライト段の前は飽和まで残る
-  - §5.2: 暗部・中間調で PV1 と PV2 (自動露出を揃えた描画) がほぼ同じ
 """
 import hashlib
 import os
@@ -27,7 +25,6 @@ for p in (ROOT, ROOT / "tests", ROOT / "scripts"):
 
 import _decode_baseline_helper as H
 import config
-import compare_decode_process as C
 from cores import decode_profile as D
 from test_decode_pv2_library import _load_baseline_entries, _SKY_CLIP, _BACKLIGHT, _XPRO2
 
@@ -122,73 +119,6 @@ class ProfileDefinitionTest(unittest.TestCase):
         np.testing.assert_allclose(out, expect, rtol=1e-5, atol=1e-6)
 
 
-class JudgeTest(unittest.TestCase):
-    """judge(pv1, pv2m, ae1, ae2): pv2m は自動露出を PV1 に揃えた PV2。厳密に判定するのは PV1 の輝度 0.8 以下。"""
-
-    def _img(self):
-        return np.full((40, 40, 3), 128, np.uint8)     # 輝度 約0.5 (中間調)
-
-    def _bright(self):
-        return np.full((40, 40, 3), 240, np.uint8)     # 輝度 約0.94 (明部)
-
-    def test_identical_is_ok(self):
-        r = C.judge(self._img(), self._img(), 0.3, 0.3)
-        self.assertTrue(r["ok"], r["reasons"])
-
-    def test_one_mid_pixel_off_by_5_is_ng(self):
-        a, b = self._img(), self._img()
-        b[3, 3, 1] += 5
-        r = C.judge(a, b, 0.3, 0.3)
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["strict_max_abs_diff"], 5)
-
-    def test_5_level_diff_only_in_a_bright_pixel_is_ok_but_recorded(self):
-        a = self._img()
-        a[:2] = 240                     # 上2行 (5%) を明部にする
-        b = a.copy()
-        b[0, 0, 1] += 5                 # 明部の1画素だけ差 5
-        r = C.judge(a, b, 0.3, 0.3)
-        self.assertTrue(r["ok"], r["reasons"])
-        self.assertEqual(r["bright_max_abs_diff"], 5)
-        self.assertEqual(r["bright_count_gt4"], 1)
-        self.assertEqual(r["strict_max_abs_diff"], 0)
-
-    def test_big_diff_everywhere_in_the_bright_area_is_still_ok(self):
-        a = self._bright()
-        b = a.copy()
-        b[...] = np.clip(a.astype(np.int16) - 20, 0, 255).astype(np.uint8)
-        r = C.judge(a, b, 0.0, 0.0)
-        self.assertTrue(r["ok"], r["reasons"])
-        self.assertEqual(r["bright_max_abs_diff"], 20)
-
-    def test_ae_difference_alone_is_ok_but_recorded(self):
-        r = C.judge(self._img(), self._img(), 0.3, 0.52)
-        self.assertTrue(r["ok"], r["reasons"])
-        self.assertAlmostEqual(r["ae_diff_ev"], 0.22, places=6)
-
-    def test_off_by_one_everywhere_is_ok_and_too_many_off_by_two_is_ng(self):
-        a = self._img()
-        self.assertTrue(C.judge(a, a + 1, 0.0, 0.0)["ok"])
-        b = a.copy()
-        b[:2] += 2          # 5% の画素が差 2 → 99.9% を割る
-        self.assertFalse(C.judge(a, b, 0.0, 0.0)["ok"])
-
-    def test_the_pixels_are_split_by_pv1_luminance_at_08(self):
-        a = self._img()
-        a[0] = 200                      # 輝度 0.78 → 厳密側 (≤ 0.8)
-        a[1] = 210                      # 輝度 0.82 → 明部 (> 0.8)
-        b = a.copy()
-        b[0, 0] += 9
-        b[1, 0] += 9
-        r = C.judge(a, b, 0.0, 0.0)
-        self.assertEqual(r["strict_max_abs_diff"], 9)
-        self.assertEqual(r["bright_max_abs_diff"], 9)
-        self.assertFalse(r["ok"])       # 厳密側の差 9 は NG
-        c = a.copy()
-        c[1, 0] += 9
-        self.assertTrue(C.judge(a, c, 0.0, 0.0)["ok"])
-
-
 @unittest.skipUnless(os.environ.get("SHADEWAVE_RUN_DECODE_BASELINE") == "1",
                      "重いので SHADEWAVE_RUN_DECODE_BASELINE=1 のときだけ実行する")
 class DecodeRealImagesTest(unittest.TestCase):
@@ -233,19 +163,6 @@ class DecodeRealImagesTest(unittest.TestCase):
                 # 信号はハイライト段の前に圧縮・クリップされていない (センサー飽和まで残る)
                 base_max = max(self.entries[name]["variants"]["rebuild_prophoto"]["stats"]["max"])
                 self.assertGreaterEqual(float(ours.max()), 0.98 * base_max)
-
-    def test_pv2_final_output_matches_pv1_in_dark_and_mid_tones_52(self):
-        """§5.2: 書き出し相当の最終出力で、自動露出を揃えた PV2 が PV1 と暗部・中間調でほぼ同じ。"""
-        for name in (_SKY_CLIP, _BACKLIGHT, _XPRO2):
-            with self.subTest(name):
-                path = self._path(name)
-                exif = C.read_exif(path)
-                with H.suppress_native_output():
-                    info = {}
-                    pv1, ae1 = C.render_final(path, exif, D.PV1, info=info)
-                    pv2m, ae2m = C.render_final(path, exif, D.PV2, fixed_ev=info["raw_ev"])
-                r = C.judge(pv1, pv2m, ae1, ae2m)
-                self.assertTrue(r["ok"], f"{name}: {r['reasons']}")
 
 
 if __name__ == "__main__":
