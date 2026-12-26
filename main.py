@@ -3836,6 +3836,7 @@ if __name__ == '__main__':
                     self.primary_param['auto_exposure'] = param['auto_exposure']
                     # プレビュー段 (表示基準) から RAW フルデコード (シーン基準) へ切り替わるので、肩の対象フラグも更新する。
                     self.primary_param['scene_referred'] = param.get('scene_referred', True)
+                    self.primary_param['lateral_ca_applied'] = param.get('lateral_ca_applied', False)
                     # プレビュー段階で入った original_img_size / img_size のままだと
                     # フル解像バッファとずれて crop_image が空領域になり黒画面になる。
                     # FULL_DECODEは履歴外で来るため、ユーザー編集値 crop_rect 自体は上書きしない。

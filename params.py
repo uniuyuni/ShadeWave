@@ -50,6 +50,8 @@ def _param2_has_substantive_heavy_payload(param2: dict) -> bool:
 
 # レンズ3: lensfun 実効（color/subpixel/geometry）の書き戻しは SPECIAL、.pmck の primary には出さない。
 # lensfun_user は「ユーザー3つ」だけ。RAW の TCA は LibRaw 側を優先するため、Subpixel はデフォルト OFF。
+# Subpixel が ON でも、デコーダーが倍率色収差を推定して補正した画像 (lateral_ca_applied) には lensfun の TCA を
+# 掛けない (二重補正になる)。推定が skipped / failed の画像と、RAW 以外には掛ける。ユーザーの指定値は変えない。
 # .pmck に積むのは「ユーザー指定がデフォルトと異なる」場合。
 LENSFUN_USER_KEY = "lensfun_user"
 DEFAULT_LENSFUN_USER = (True, False, True)
@@ -260,6 +262,8 @@ SPECIAL_PARAM = [
     'auto_exposure',
     # 出力段のハイライト肩の対象 (シーン基準) かどうか。読み込み時に imageset が決める (保存しない)。
     'scene_referred',
+    # RAW のデコーダーが倍率色収差を補正したか。読み込み時に imageset が決める (保存しない)。
+    'lateral_ca_applied',
 ]
 
 DO_NOT_COPY_SPECIAL_PARAM = {

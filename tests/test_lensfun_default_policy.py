@@ -86,6 +86,34 @@ class LensfunDefaultPolicyTest(unittest.TestCase):
 
         self.assertIs(actual, expected)
 
+    def test_subpixel_is_not_applied_twice_when_the_decoder_corrected_lateral_ca(self):
+        """デコーダーが倍率色収差を補正した画像には lensfun の TCA を掛けず、チェックはそのまま。"""
+        for decoder_corrected in (True, False):
+            with self.subTest(decoder_corrected=decoder_corrected):
+                effect = LensModifierEffect()
+                image = np.ones((2, 2, 3), dtype=np.float32)
+                param = {
+                    "switch_lens_modifier": True,
+                    "lens_modifier": True,
+                    "original_img_size": (2, 2),
+                    "exif_data": {},
+                    "lateral_ca_applied": decoder_corrected,
+                    params.LENSFUN_USER_KEY: (True, True, True),
+                }
+                efconfig = SimpleNamespace(loading_flag=-1, processor=None, upstream_hash="u",
+                                           image_fidelity=ImageFidelity.FULL.value)
+                applied = not decoder_corrected
+                with (
+                    patch("effects.core.setup_lensfun", return_value=object()),
+                    patch("effects.core.get_lensfun_capability", return_value=(True, True, True)),
+                    patch("effects.core.modify_lensfun", return_value=(image, True, applied, True)) as modify,
+                ):
+                    effect.make_diff(image, param, efconfig)
+
+                self.assertEqual(applied, modify.call_args.args[3])
+                self.assertEqual((True, True, True), params.get_lensfun_effective_tuple(param))
+        self.assertNotIn("lateral_ca_applied", params.delete_special_param(param))
+
     def test_lens_modifier_skips_embedded_preview_fidelity(self):
         effect = LensModifierEffect()
         image = np.ones((2, 2, 3), dtype=np.float32)

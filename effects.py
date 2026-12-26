@@ -849,6 +849,8 @@ class LensModifierEffect(Effect):
         switch_lm = self._get_param(param, 'switch_lens_modifier')        
         lm = self._get_param(param, 'lens_modifier')
         cd, sd, gd = params.get_lensfun_user_tuple(param)
+        # デコーダーが倍率色収差を補正した画像には lensfun の TCA を重ねない
+        apply_sd = sd and not param.get('lateral_ca_applied', False)
         if (
             switch_lm == False
             or lm == False
@@ -864,7 +866,7 @@ class LensModifierEffect(Effect):
             if self.callback and param.get(params.LENSFUN_STATE_KEY, {}) != lensfun_state_before:
                 self.callback()
         else:
-            param_hash = hash((cd, sd, gd))
+            param_hash = hash((cd, sd, gd, apply_sd))
             upstream_key = getattr(efconfig, "stable_upstream_hash", None)
             if upstream_key is None:
                 upstream_key = getattr(efconfig, "upstream_hash", None)
@@ -877,7 +879,9 @@ class LensModifierEffect(Effect):
                     self.mod = core.setup_lensfun(param['original_img_size'], param['exif_data'])
                 params.set_lensfun_capability(param, core.get_lensfun_capability(self.mod, img))
 
-                self.diff, is_cm, is_sd, is_gd = core.modify_lensfun(self.mod, img, cd, sd, gd)
+                self.diff, is_cm, is_sd, is_gd = core.modify_lensfun(self.mod, img, cd, apply_sd, gd)
+                if apply_sd != sd:
+                    is_sd = sd      # チェックボックスはユーザーの指定のまま (外すと指定が保存されてしまう)
 
                 # 適用されなかったパラメータをUIに反映
                 params.set_lensfun_effective_tuple(param, (is_cm, is_sd, is_gd))

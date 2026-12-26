@@ -445,6 +445,10 @@ class ImageSet:
             param['auto_exposure'] = -Ev # 補正は逆方向
             # RAW のフルデコードはシーン基準 (1.0 を超える HDR を持つ) なので出力段のハイライト肩の対象。
             param['scene_referred'] = True
+            # デコーダーが倍率色収差を推定して補正したか (推定が skipped / failed、または走らない経路は False)。
+            # True の画像には lensfun の TCA を重ねて掛けない
+            lca_field = getattr(raw, 'lateral_ca_field', None)
+            param['lateral_ca_applied'] = bool(lca_field) and lca_field.get('status') == 'ok'
             
             # 情報の設定
             params.set_image_param(param, img_array)
