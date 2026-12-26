@@ -117,8 +117,10 @@ class ProfileDefinitionTest(unittest.TestCase):
         self.assertEqual(d.chroma_threshold, sa["chroma_threshold"].default)
 
     def test_decode_applies_no_highlight_stage_and_uses_the_mode3_reference(self):
+        import libraw_enhanced as lre
         raw = _FakeRaw()
-        out = D.decode(raw)
+        with patch.object(lre, "__version__", "0.16.0"):
+            out = D.decode(raw)
         np.testing.assert_array_equal(out, np.ones((2, 2, 3), np.float32))
         self.assertEqual(raw.levels, [1.25, 1.25])
 
@@ -239,7 +241,8 @@ class DecodeRealImagesTest(unittest.TestCase):
                            capture_output=True, text=True, env=env, cwd=ROOT, timeout=600)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("[v10l] V10L highlight recovery enabled", r.stdout)
-        self.assertNotIn("falling back", r.stdout)
+        # GPU→CPU の切り替えも "falling back" を出すので、V10L のものだけを見る
+        self.assertNotIn("[v10l] falling back", r.stdout)
 
 
 if __name__ == "__main__":

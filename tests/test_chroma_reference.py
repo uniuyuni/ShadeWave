@@ -98,8 +98,8 @@ def scene(n=384, level=0.9, seed=0):
 
 
 def _changed(a, b, tol=0.0):
-    """a と b が tol を超えて違う画素の数。"""
-    return int((np.abs(a - b).max(axis=-1) > tol).sum())
+    """a と b が tol を超えて違う画素の数。tol はスカラーか、a と同じ形の値ごとの許容。"""
+    return int((np.abs(a - b) > tol).any(axis=-1).sum())
 
 
 @unittest.skipIf(LibRawWrapper is None, "libraw_enhanced が無い")
@@ -281,12 +281,15 @@ class ReferenceRealImageTest(unittest.TestCase):
         far = (slice(300, None), slice(300, None))      # 左上の隅から 300px 以上離れた範囲
         edge = D.DEFRINGE_STAGE.edge_reference
         for label, gpu in (("cpu", False), ("gpu", True)):
-            # 4000 万画素の積分画像 (SAT) は 1 画素の変化で全体の丸めが動くので、軸上色収差は両方で丸め (1e-5) まで許す
-            tol_axial = _GPU_ROUNDING
             with self.subTest(backend=label):
                 w = _wrapper(gpu)
                 a0 = _quiet(w.ca_axial_cleanup, img, reference_level=level, **_AXIAL)
                 a1 = _quiet(w.ca_axial_cleanup, bright, reference_level=level, **_AXIAL)
+                # 4000 万画素の積分画像 (SAT) は 1 画素の変化で全体の丸めが動くので、軸上色収差は両方で丸めまで許す。
+                # PV3 はトーンマップが無く値が 1 を超える。丸め (float32) は値の大きさに比例するので許容を
+                # 1e-5 * max(1, |値|) にする。値が 1 を超える所では固定の 1e-5 より実際に緩い
+                # (固定の 1e-5 では CPU の差は 2.4e-7 で通り、GPU だけ float の丸めで 4 画素が超える)。
+                tol_axial = _GPU_ROUNDING * np.maximum(1, np.abs(a0[far]))
                 self.assertEqual(_changed(a0[far], a1[far], tol_axial), 0)
                 d0 = _quiet(w.defringe, img, reference_level=level, edge_reference=edge, **_DEFRINGE)
                 d1 = _quiet(w.defringe, bright, reference_level=level, edge_reference=edge, **_DEFRINGE)
@@ -298,7 +301,7 @@ class ReferenceRealImageTest(unittest.TestCase):
 
     def test_夜景で基準を渡すと光源のまわりの紫の縁が減る(self):
         """_DSF5550 (花火)。光源のまわりの輪で、紫の縁の量が入力より 25% 以上減る。
-        さらに、同じ画像を暗くした版 (画面全体の最大の G が 0.5 で scene_highlight_gate が 0 になる) でも、
+        さらに、同じ画像を暗くした版 (画面全体の最大の G が 0.5 になる倍率を画像から決める。scene_highlight_gate は 0) でも、
         基準ありは基準なしと同じかそれ以上に紫の縁を減らす。切り抜きと数値を tests/results/chroma_reference/ に残す。"""
         img, level = self._signal("_DSF5550.RAF")
         edge = D.DEFRINGE_STAGE.edge_reference
@@ -321,9 +324,11 @@ class ReferenceRealImageTest(unittest.TestCase):
         self.assertGreater(_changed(d_ref, a_ref), 10000, "デフリンジが光源のまわりに効いていない")
         self.assertLessEqual(after_ref[0], 0.75 * before[0], f"紫の縁の減りが足りない: {before} -> {after_ref}")
 
-        dim = (img * np.float32(0.5)).astype(np.float32)
+        # PV3 の信号は 1 を超える (この画像の最大の G は約 3) ので、固定の倍率では gate が 0 にならない
+        k = 0.5 / float(img[..., 1].max())
+        dim = (img * np.float32(k)).astype(np.float32)
         self.assertLess(float(dim[..., 1].max()), 0.55)     # 旧方式では scene_highlight_gate = 0
-        ring_dim = _ring_around_lights(dim, 0.25)
+        ring_dim = _ring_around_lights(dim, 0.5 * k)       # 明るい版の輪と同じ画素になる光源のしきい値
         dim_before = purple_excess(dim, ring_dim)
         da_ref, dd_ref = stages(dim, True)
         da_def, dd_def = stages(dim, False)
@@ -340,7 +345,7 @@ class ReferenceRealImageTest(unittest.TestCase):
             f.write(f"purple excess (sum, count>0.02) input:           {before}\n")
             f.write(f"purple excess after defringe, default:           {after_def}\n")
             f.write(f"purple excess after defringe, with references:   {after_ref}\n")
-            f.write(f"dim x0.5 (max G {float(dim[..., 1].max()):.3f}): input {dim_before}  default {dim_def}  refs {dim_ref}\n")
+            f.write(f"dim x{k:.4f} (max G {float(dim[..., 1].max()):.3f}): input {dim_before}  default {dim_def}  refs {dim_ref}\n")
             f.write(f"dim changed px: default {_changed(dd_def, da_def)}  refs {_changed(dd_ref, da_ref)}\n")
 
     @staticmethod

@@ -36,9 +36,9 @@ class HighlightProxyCurveTest(unittest.TestCase):
     def test_chunked_ev_equals_the_ev_of_a_full_copy(self):
         img = np.random.default_rng(0).random((600, 9, 3), dtype=np.float32) * 2.0   # 256 行を超える
         full = core.highlight_proxy_curve(img)
-        lo, hi = float(full.min()), float(full.max())
-        expect = np.log2(0.5 / ((full.sum(dtype=np.float64) / full.size - lo) / (hi - lo)))
-        self.assertAlmostEqual(core.calc_raw_auto_ev(img), float(expect), places=10)
+        expect = core.calc_ev_from_image(core.normalize_image(full))[0]
+        # 本体は float32 の平均、分割版は float64 の和なので丸めの分だけ違う
+        self.assertAlmostEqual(core.calc_raw_auto_ev(img), expect, places=5)
 
 
 if __name__ == "__main__":
