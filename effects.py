@@ -66,6 +66,14 @@ def _liquify_debug(message, *args):
         logging.warning("[LIQUIFY] " + message, *args)
 
 
+def _param_key(*values):
+    """段のパラメータを「前回と同じか」判定するキー。
+
+    hash() を値に直接使わない: CPython は hash(-1.0) == hash(-2.0) なので、露出などを -1 から -2 へ
+    動かしても「変わっていない」と判定して前の結果を返してしまう。
+    """
+    return hash(repr(values))
+
 def _ai_noise_content_key(nr, upstream_hash):
     """NR 入力に効く upstream（loading_wait までのハッシュ）と nr オンオフ。強度は含めない。"""
     return hash(("nagi_denoise_v1", hash(nr), upstream_hash))
@@ -782,7 +790,7 @@ class RemoveChromaticAberrationEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((rca_enabled, rca_purple_amount, rca_green_amount, rca_fringe_width, rca_edge_threshold))
+            param_hash = _param_key((rca_enabled, rca_purple_amount, rca_green_amount, rca_fringe_width, rca_edge_threshold))
 
             # Async Processing Logic
             handled, result = self.try_async_execution(img, param, efconfig, param_hash)
@@ -866,7 +874,7 @@ class LensModifierEffect(Effect):
             if self.callback and param.get(params.LENSFUN_STATE_KEY, {}) != lensfun_state_before:
                 self.callback()
         else:
-            param_hash = hash((cd, sd, gd, apply_sd))
+            param_hash = _param_key((cd, sd, gd, apply_sd))
             upstream_key = getattr(efconfig, "stable_upstream_hash", None)
             if upstream_key is None:
                 upstream_key = getattr(efconfig, "upstream_hash", None)
@@ -939,7 +947,7 @@ class BokehRefineEffect(Effect):
             self.hash = None
             return self.diff
 
-        param_hash = hash(float(strength))
+        param_hash = _param_key(float(strength))
 
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
@@ -1017,7 +1025,7 @@ class PSFRestorationEffect(Effect):
         except Exception:
             ai_demosaic = False
         N, pitch = info['N'], info['pitch_um']
-        param_hash = hash((strength, round(N, 3), round(pitch, 4), ai_demosaic))
+        param_hash = _param_key((strength, round(N, 3), round(pitch, 4), ai_demosaic))
 
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
@@ -1060,7 +1068,7 @@ class CaptureSharpeningEffect(Effect):
             self.hash = None
             return self.diff
 
-        param_hash = hash(('capture_sharpening', amount))
+        param_hash = _param_key(('capture_sharpening', amount))
 
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
@@ -1100,7 +1108,7 @@ class LensCharacterEffect(Effect):
             self.hash = None
             return self.diff
 
-        param_hash = hash((glare, rendering, density))
+        param_hash = _param_key((glare, rendering, density))
 
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
@@ -1137,7 +1145,7 @@ class SubpixelShiftEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((ss))
+            param_hash = _param_key((ss))
 
             needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
             if not needed and self.diff is not None:
@@ -1182,7 +1190,7 @@ class ExposureFusionDebevecEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((hdr))
+            param_hash = _param_key((hdr))
 
             needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
             if not needed and self.diff is not None:
@@ -1670,7 +1678,7 @@ class PatchmatchInpaintEffect(Effect):
                     self._predict_attempts = 0
                     param['patchmatch_inpaint_predict'] = False
 
-        param_hash = hash((len(self.inpaint_diff_list)))
+        param_hash = _param_key((len(self.inpaint_diff_list)))
         if self.hash != param_hash:
             self.hash = param_hash
 
@@ -1760,7 +1768,7 @@ class CrossFilterEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((num_points, length, angle, threshold, intensity, spectral, thickness, distance, random))
+            param_hash = _param_key((num_points, length, angle, threshold, intensity, spectral, thickness, distance, random))
 
            # Async Processing Logic
             handled, result = self.try_async_execution(rgb, param, efconfig, param_hash)
@@ -1842,7 +1850,7 @@ class ColorMatchEffect(Effect):
                 self.hash = None
                 return self.diff
 
-        final_hash = hash((predict_key, intensity))
+        final_hash = _param_key((predict_key, intensity))
         if self.hash == final_hash and self.diff is not None:
             return self.diff
 
@@ -2053,7 +2061,7 @@ class DistortionEffect(Effect):
                 self.diff = None
                 self.hash = None
             else:
-                param_hash = hash((len(dr)))
+                param_hash = _param_key((len(dr)))
                 if self.hash != param_hash:
                     from widgets.distortion_painter import DistortionCanvas
 
@@ -2492,7 +2500,7 @@ class GeometryEffect(Effect):
         mesh_hash = tuple(mesh_size)
         preview_interpolation = _geometry_preview_interpolation(crop_editing)
         
-        param_hash = hash((switch_distortion_correction, ang, ang2, flp, crop_editing, full_preview, preview_interpolation, lens_distortion_strength, lens_distortion_scale, correct_horizontal, correct_vertical, focal_length, fps_hash, lines_hash, mesh_hash, cp_hash))
+        param_hash = _param_key((switch_distortion_correction, ang, ang2, flp, crop_editing, full_preview, preview_interpolation, lens_distortion_strength, lens_distortion_scale, correct_horizontal, correct_vertical, focal_length, fps_hash, lines_hash, mesh_hash, cp_hash))
         lens_active = switch_distortion_correction and (lens_distortion_strength != 0 or lens_distortion_scale != 0)
         deferred_geometry_supported = (
             efconfig.mode != EffectMode.EXPORT
@@ -2997,7 +3005,7 @@ class CropEffect(Effect):
                     params.set_disp_info(param, self._full_preview_disp_info(param))
                     disp_info = params.get_disp_info(param)
 
-            param_hash = hash((crop_editing, disp_info))
+            param_hash = _param_key((crop_editing, disp_info))
             if self.hash != param_hash:
                 self.diff = disp_info
                 self.hash = param_hash
@@ -3170,7 +3178,7 @@ class AINoiseReductonEffect(Effect):
                 return None
 
             # 強度は render のみ。非同期キャッシュの param_hash には含めない（raw 再利用してブレンドのみ）
-            param_hash_async = hash((nr,))
+            param_hash_async = _param_key((nr,))
             ai_job_manager = self.ai_job_manager
             file_path = getattr(efconfig, "file_path", None)
             if file_path and param.get("image_fidelity") == ImageFidelity.PREVIEW.value:
@@ -3201,7 +3209,7 @@ class AINoiseReductonEffect(Effect):
             else:
                 content_key = _ai_noise_content_key(nr, efconfig.upstream_hash)
                 valid_content_keys = {content_key}
-            render_hash = hash((content_key, nr_intensity))
+            render_hash = _param_key((content_key, nr_intensity))
 
             logging.debug(
                 "AINoiseReducton make_diff nr=%s upstream=%s content_key=%s render_hash=%s self.hash=%s",
@@ -3379,7 +3387,7 @@ class LightNoiseReductionEffect(Effect):
             self.hash = None
         else:
             s = float(efconfig.disp_info[4]) ** LIGHT_NR_PREVIEW_STRENGTH_EXP
-            param_hash = hash((its, col, round(s, 4)))
+            param_hash = _param_key((its, col, round(s, 4)))
             if self.hash != param_hash:
                 self.hash = param_hash
                 from radiance_denoise.native import denoise_native
@@ -3415,7 +3423,7 @@ class LensblurFilterEffect(Effect):
             self.hash = None
 
         else:
-            param_hash = hash((lpfr, focus_d, use_depthmap))
+            param_hash = _param_key((lpfr, focus_d, use_depthmap))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3454,7 +3462,7 @@ class ScratchEffect(Effect):
             self.hash = None
 
         else:
-            param_hash = hash((fr))
+            param_hash = _param_key((fr))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3478,7 +3486,7 @@ class FrostedGlassEffect(Effect):
             self.hash = None
 
         else:
-            param_hash = hash((fr))
+            param_hash = _param_key((fr))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3501,7 +3509,7 @@ class MosaicEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((fr))
+            param_hash = _param_key((fr))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3526,7 +3534,7 @@ class OrtonEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((oradius, oopacity, ointensity))
+            param_hash = _param_key((oradius, oopacity, ointensity))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3585,7 +3593,7 @@ class GlowEffect(Effect):
         else:
             rgb = core.type_convert(rgb, np.ndarray)
             white = self._resolve_white(rgb, param, efconfig)
-            param_hash = hash((gb, gg, go, round(white, 6)))
+            param_hash = _param_key((gb, gg, go, round(white, 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3627,7 +3635,7 @@ class CleanHighlightEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((amount, threshold))
+            param_hash = _param_key((amount, threshold))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3734,7 +3742,7 @@ class ColorHarmonyEffect(Effect):
                 cluster_chroma = self._resolve_cluster_chroma(rgb, anchors, param, efconfig)
             chroma_key = None if cluster_chroma is None else tuple(
                 None if t != t else round(t, 5) for t in cluster_chroma)
-            param_hash = hash((tuple(round(a, 4) for a in anchors), round(glaze_anchor, 4),
+            param_hash = _param_key((tuple(round(a, 4) for a in anchors), round(glaze_anchor, 4),
                                chroma_key, unify, glaze))
             if self.hash != param_hash:
                 self.hash = param_hash
@@ -3853,7 +3861,7 @@ class ChiaroscuroEffect(Effect):
         depth_key = None if depth is None else (id(depth), tuple(depth.shape))
         light_key = (h, w, round(cx_px, 2), round(cy_px, 2), round(radius_px, 2), depth_key,
                      None if d_s != d_s else round(d_s, 5), round(spread, 5))
-        param_hash = hash((falloff, light_key, round(cx, 4), round(cy, 4), radius,
+        param_hash = _param_key((falloff, light_key, round(cx, 4), round(cy, 4), radius,
                            disp_info, crop_rect, offset, getattr(efconfig, 'upstream_hash', None)))
         if self.hash != param_hash:
             self.hash = param_hash
@@ -3967,7 +3975,7 @@ class PainterlyEffect(Effect):
                 rgb, abstraction, coords=coords, focus_px=focus_px, depth=depth, d_s=d_s, spread=spread))
 
         depth_key = None if depth is None else (id(depth), tuple(depth.shape))
-        param_hash = hash((abstraction, brush, roughness, refs, round(cx, 4), round(cy, 4),
+        param_hash = _param_key((abstraction, brush, roughness, refs, round(cx, 4), round(cy, 4),
                            tuple(round(v, 4) for v in coords), (h, w), round(cx_px, 2), round(cy_px, 2), round(radius_px, 2),
                            depth_key, None if d_s != d_s else round(d_s, 5), round(spread, 5),
                            getattr(efconfig, 'upstream_hash', None)))
@@ -4052,7 +4060,7 @@ class WatercolorEffect(Effect):
         upstream = getattr(efconfig, 'upstream_hash', None)
         coords_key = tuple(round(v, 4) for v in coords)
         view_key = hash((id(stable), upstream, fingerprint, coords_key, (h, w), scene_referred, shoulder_key))
-        param_hash = hash((view_key, round(detail, 3), round(amount, 3), export))
+        param_hash = _param_key((view_key, round(detail, 3), round(amount, 3), export))
         if export or self.hash != param_hash:
             self.hash = param_hash
             # S1: 表示 (ズーム・移動) か上流が変わったとき。S2: Detail が変わったとき。S3: Amount が変わったとき
@@ -4111,7 +4119,7 @@ class AiryGlowEffect(Effect):
         else:
             rgb = core.type_convert(rgb, np.ndarray)
             white = self._resolve_white(rgb, param, efconfig)
-            param_hash = hash((amount, radius, threshold, round(white, 6)))
+            param_hash = _param_key((amount, radius, threshold, round(white, 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4152,7 +4160,7 @@ class FaceEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((jls, js, ls, rs, lipss))
+            param_hash = _param_key((jls, js, ls, rs, lipss))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4295,7 +4303,7 @@ class ColorTemperatureEffect(Effect):
         else:
             # Y(色温度変換の輝度基準)と基準白色点(reset)も出力に効くのでハッシュに含める。
             # 含めないと temp/tint を変えずに Y・基準白色点だけ変えたとき結果が更新されない。
-            param_hash = hash((temp, tint, Y,
+            param_hash = _param_key((temp, tint, Y,
                                param.get('color_temperature_reset'),
                                param.get('color_tint_reset')))
             if self.hash != param_hash:
@@ -4383,7 +4391,7 @@ class FlareRemovalEffect(Effect):
             offset, white = self._resolve_estimate(rgb, efconfig, flare_range)
             # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
             # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
-            param_hash = hash((
+            param_hash = _param_key((
                 amount,
                 neutral,
                 flare_range,
@@ -4435,7 +4443,7 @@ class DehazeEffect(Effect):
                 A = np.asarray(self._resolve_atmospheric_light(rgb, param, efconfig), dtype=np.float32)
             # 推定した A もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に再計算させる。
             a_key = None if A is None else tuple(round(float(v), 6) for v in A)
-            param_hash = hash((de, a_key))
+            param_hash = _param_key((de, a_key))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4654,7 +4662,7 @@ class HLSEffect(Effect):
             self.diff = None
             self.hash = None        
         else:
-            param_hash = hash(tuple(params_map.items()))
+            param_hash = _param_key(tuple(params_map.items()))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4693,7 +4701,7 @@ class ExposureEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((ev))
+            param_hash = _param_key((ev))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4815,7 +4823,7 @@ class ContrastEffect(Effect):
             pivot = self._resolve_pivot(rgb, param, efconfig)
             # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
             # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
-            param_hash = hash((con, round(float(pivot), 6)))
+            param_hash = _param_key((con, round(float(pivot), 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
                 self.diff = core.adjust_luminance_contrast(rgb, con, c=pivot)
@@ -4852,7 +4860,7 @@ class ClarityEffect(Effect):
             self.hash = None
         else:
             ref_long = _local_contrast_reference_long_side(param, efconfig)
-            param_hash = hash((con, round(ref_long, 3)))
+            param_hash = _param_key((con, round(ref_long, 3)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4876,7 +4884,7 @@ class TextureEffect(Effect):
             self.hash = None
         else:
             ref_long = _local_contrast_reference_long_side(param, efconfig)
-            param_hash = hash((con, round(ref_long, 3)))
+            param_hash = _param_key((con, round(ref_long, 3)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4900,7 +4908,7 @@ class MicroContrastEffect(Effect):
             self.hash = None
         else:
             ref_long = _local_contrast_reference_long_side(param, efconfig)
-            param_hash = hash((con, round(ref_long, 3)))
+            param_hash = _param_key((con, round(ref_long, 3)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4975,7 +4983,7 @@ class ToneEffect(Effect):
                 white_point = self._resolve_white_point(rgb, param, efconfig)
             # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
             # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
-            param_hash = hash((shadow, highlight, mt, white, black,
+            param_hash = _param_key((shadow, highlight, mt, white, black,
                                None if white_point is None else round(float(white_point), 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
@@ -5018,7 +5026,7 @@ class ColorSeparationEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((
+            param_hash = _param_key((
                 shadow_clean,
                 threshold,
                 separation,
@@ -5078,7 +5086,7 @@ class LevelEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((bl, ml, wl))
+            param_hash = _param_key((bl, ml, wl))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5146,7 +5154,7 @@ class CLAHEEffect(Effect):
                 key, _is_stable_frame(efconfig),
                 lambda: _clahe_luma_stats(img),
                 source=_estimate_source_key(efconfig))
-            param_hash = hash((ci, tuple(round(float(v), 4) for v in stats)))
+            param_hash = _param_key((ci, tuple(round(float(v), 4) for v in stats)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5218,7 +5226,7 @@ class CurvesEffect(Effect):
         grading2 = self.effects['grading2']
         # 表示軸(肩の有無・設定)が変わるとトーンカーブ表・選択重み表が変わる
         axis = curve_axis.axis_key(curve_axis.axis_from_param(param, efconfig))
-        return hash((
+        return _param_key((
             axis,
             self._get_param(param, 'switch_tone_curves'),
             self._point_hash(tonecurve._get_param(param, 'tonecurve')),
@@ -5290,7 +5298,7 @@ class TonecurveEffect(Effect):
         else:
             preserve_color = bool(self._get_param(param, 'tonecurve_preserve_color'))
             axis = curve_axis.axis_from_param(param, efconfig)
-            param_hash = hash((_curve_points_hash(pl), preserve_color, curve_axis.axis_key(axis)))
+            param_hash = _param_key((_curve_points_hash(pl), preserve_color, curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5345,7 +5353,7 @@ class TonecurveRedEffect(Effect):
             self.hash = None
         else:
             axis = curve_axis.axis_from_param(param, efconfig)
-            param_hash = hash((_curve_points_hash(pl), curve_axis.axis_key(axis)))
+            param_hash = _param_key((_curve_points_hash(pl), curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5371,7 +5379,7 @@ class TonecurveGreenEffect(Effect):
             self.hash = None
         else:
             axis = curve_axis.axis_from_param(param, efconfig)
-            param_hash = hash((_curve_points_hash(pl), curve_axis.axis_key(axis)))
+            param_hash = _param_key((_curve_points_hash(pl), curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5398,7 +5406,7 @@ class TonecurveBlueEffect(Effect):
 
         else:
             axis = curve_axis.axis_from_param(param, efconfig)
-            param_hash = hash((_curve_points_hash(pl), curve_axis.axis_key(axis)))
+            param_hash = _param_key((_curve_points_hash(pl), curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5457,7 +5465,7 @@ class GradingEffect(Effect):
             self.hash = None
         else:
             axis = curve_axis.axis_from_param(param, efconfig)
-            param_hash = hash((_curve_points_hash(pl), gh, gl, gs, curve_axis.axis_key(axis)))
+            param_hash = _param_key((_curve_points_hash(pl), gh, gl, gs, curve_axis.axis_key(axis)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5654,7 +5662,7 @@ class HuevsHueEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((_curve_points_hash(hh), _hue_curve_feather_kernel_size(efconfig)))
+            param_hash = _param_key((_curve_points_hash(hh), _hue_curve_feather_kernel_size(efconfig)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5679,7 +5687,7 @@ class HuevsLumEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((_curve_points_hash(hl), _hue_curve_feather_kernel_size(efconfig)))
+            param_hash = _param_key((_curve_points_hash(hl), _hue_curve_feather_kernel_size(efconfig)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5704,7 +5712,7 @@ class HuevsSatEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((_curve_points_hash(hs), _hue_curve_feather_kernel_size(efconfig)))
+            param_hash = _param_key((_curve_points_hash(hs), _hue_curve_feather_kernel_size(efconfig)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5825,7 +5833,7 @@ class SaturationEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((sat, vib))
+            param_hash = _param_key((sat, vib))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -5892,7 +5900,7 @@ class LUTEffect(Effect):
             rgb_or_raw = self._get_param(param, 'rgb_or_raw')
             auto_exposure = self._get_param(param, 'auto_exposure')
             extra = (rgb_or_raw, auto_exposure) if self.stage == "input" else ()
-            param_hash = hash((self.stage, lut_name, lut_path, lut_to_log, lut_output, lut_intensity, extra))
+            param_hash = _param_key((self.stage, lut_name, lut_path, lut_to_log, lut_output, lut_intensity, extra))
             if self.hash != param_hash:
                 path = os.path.join(lut_path, lut_name)
                 lut_key = (path, lut_name)
@@ -6047,7 +6055,7 @@ class OpticalPresetFilterEffect(Effect):
             scale = _opf_display_scale(efconfig)
             # 像高マップはクロップとズームで変わるので geometry と scale をハッシュに含める。
             # これを入れないとズーム後に古い放射マップの結果が再利用される。
-            param_hash = hash((
+            param_hash = _param_key((
                 preset_key,
                 strength,
                 diffusion,
@@ -6168,7 +6176,7 @@ class LensSimulatorEffect(Effect):
             disp_snapshot = tuple(params.get_disp_info(param)) if (swirl_on or shaped_on or sunstar_on) else None
         except Exception:
             disp_snapshot = None
-        param_hash = hash((
+        param_hash = _param_key((
             coat_label, coat_strength, round(coat_light, 4),
             round(lateral, 4), round(longitudinal, 4), round(spherical, 4),
             round(focus_d, 4), round(aperture, 4), round(swirl, 4), round(fringe, 4),
@@ -6346,7 +6354,7 @@ class FilmSimulationEffect(Effect):
             self.diff = None
             self.hash = None
         else:
-            param_hash = hash((
+            param_hash = _param_key((
                 mode,
                 latitude,
                 contrast,
@@ -6438,7 +6446,7 @@ class SolidColorEffect(Effect):
             self.diff = None
             self.hash = None
         else:        
-            param_hash = hash((coh, cos, col, coao))
+            param_hash = _param_key((coh, cos, col, coao))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -6915,7 +6923,7 @@ class LightRaysEffect(Effect):
             round(float(self._get_param(param, 'light_ray_color_lum')), 4),
             round(float(self._get_param(param, 'light_ray_color_sat')), 4),
         )
-        param_hash = hash((
+        param_hash = _param_key((
             self._guide_hash(guides),
             values,
             color_values,
@@ -6986,7 +6994,7 @@ class UnsharpMaskEffect(Effect):
             # sigma は画像ピクセル単位。表示スケール(export=1.0, fit プレビュー<1)を掛けて
             # プレビューと書き出しで見た目の半径を揃える。
             disp_scale = float(efconfig.disp_info[4])
-            param_hash = hash((amount, sigma, round(disp_scale, 6)))
+            param_hash = _param_key((amount, sigma, round(disp_scale, 6)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -7345,7 +7353,7 @@ class Mask2Effect(Effect):
             self.diff = None
             self.hash = None
         else:        
-            param_hash = hash((invert, dmin, dmax, hdis, hmin, hmax, ldis, lmin, lmax, sdis, smin, smax, blur))
+            param_hash = _param_key((invert, dmin, dmax, hdis, hmin, hmax, ldis, lmin, lmax, sdis, smin, smax, blur))
             if self.hash != param_hash:
                 self.hash = param_hash
                 
@@ -7444,7 +7452,7 @@ class GrainEffect(Effect):
             self.hash = None
         else:
             rgb = core.type_convert(rgb, np.ndarray)
-            param_hash = hash((amount, gs, roughness, shadow, highlight, color, seed, rgb.shape, efconfig.resolution_scale))
+            param_hash = _param_key((amount, gs, roughness, shadow, highlight, color, seed, rgb.shape, efconfig.resolution_scale))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -7556,7 +7564,7 @@ class PaperPrintEffect(Effect):
         scene_referred = bool(getattr(efconfig, 'scene_referred', False))
         # 肩の設定が変わると、肩を通した値 d も紙の白の逆変換も変わる
         shoulder_key = (highlight_shoulder.highlight_shoulder_enabled(), highlight_shoulder.shoulder_params_from_config())
-        param_hash = hash((paper, print_size, light, tone, dust, tuple(round(v, 4) for v in coords), crop_rect, (h, w),
+        param_hash = _param_key((paper, print_size, light, tone, dust, tuple(round(v, 4) for v in coords), crop_rect, (h, w),
                            getattr(efconfig, 'upstream_hash', None), scene_referred, shoulder_key))
         if self.hash != param_hash:
             self.hash = param_hash
@@ -7731,7 +7739,7 @@ class LensGhostEffect(Effect):
             return None
 
         res = float(getattr(efconfig, 'resolution_scale', 1.0))
-        param_hash = hash((
+        param_hash = _param_key((
             'lens_ghost', target,
             tuple((
                 round(float(L['pos'][0]), 6), round(float(L['pos'][1]), 6),
