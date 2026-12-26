@@ -428,9 +428,8 @@ class ImageSet:
             if cwidth > cheight:
                 img_array = img_array[:cheight, :cwidth]
             else:
-                # 回転させる
-                img_array = np.rot90(img_array)
-                img_array = img_array[-cheight:, :cwidth]
+                # 回転させる。rot90 の view のまま後段に渡すと並びに沿わない走査になって遅いので、ここで連続配列にする
+                img_array = np.ascontiguousarray(np.rot90(img_array)[-cheight:, :cwidth])
             
             # ホワイトバランス定義
             img_array = self._apply_whitebalance(img_array, raw, exif_data, param)
@@ -442,10 +441,8 @@ class ImageSet:
                 Ev = 0.75 * core.calc_raw_auto_ev(img_array)
                 
                 # ここで補正
-                print(f"img_array range: [{img_array.min():.4f}, {img_array.max():.4f}]")
                 img_array = core.adjust_exposure(img_array, Ev)
                 #img_array = core.apply_level_adjustment(img_array, 10)
-                print(f"img_array range: [{img_array.min():.4f}, {img_array.max():.4f}]")
 
             param['rgb_or_raw'] = 'raw'
             param['auto_exposure'] = -Ev # 補正は逆方向

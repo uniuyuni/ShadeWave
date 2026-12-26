@@ -85,7 +85,7 @@ def calc_raw_auto_ev(img):
     """highlight_proxy_curve を掛けた写しを normalize_image して calc_ev_from_image した EV と同じ値を、
     写しを作らずに求める。
     """
-    # 縦位置の写真は np.rot90 の view なので、メモリの並びに沿って走査する (集計は順番によらない)
+    # np.rot90 などの view はメモリの並びに沿って走査する (集計は順番によらない)
     scan = img.swapaxes(0, 1) if abs(img.strides[0]) < abs(img.strides[1]) else img
     lo, hi, total = _kernel_highlight_proxy_stats(scan)
     return float(np.log2(0.5 / ((total / img.size - lo) / (hi - lo))))
