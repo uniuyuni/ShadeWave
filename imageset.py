@@ -4,8 +4,8 @@ import time
 import numpy as np
 import logging
 import io
-import os
 import tempfile
+from multiprocessing import reduction
 from copy import deepcopy
 import re
 from functools import partial
@@ -85,23 +85,30 @@ def _is_libraw_enhanced_unsupported_or_io_error(exc):
 # 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
 MEMMAP_MIN_BYTES = 32 * 1024 * 1024
 
-def imageset_to_file(imgset):
+def new_transfer_array(shape, dtype):
+    """名前の無い一時ファイルと、それを写した配列を返す (別プロセスへの受け渡し用)。
+    作った時点で名前が無いので、どちらのプロセスが強制終了されても残らない。
     """
-    ImageSetの画素を一時ファイルに書く (別プロセスへの受け渡し)。受け取り側が memmap で開いてすぐ消す。
+    file = tempfile.TemporaryFile(prefix="shadewave-img-")
+    return file, np.asarray(np.memmap(file, dtype=dtype, mode="w+", shape=shape))
+
+def imageset_to_file(imgset, file=None):
     """
-    fd, path = tempfile.mkstemp(prefix="shadewave-img-", suffix=".raw")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            imgset.img.tofile(f)
-    except BaseException:
-        os.unlink(path)
-        raise
+    ImageSetを別プロセスへ渡す形にする。file は imgset.img を写している new_transfer_array のファイル
+    (省略時は一時ファイルに画素を書く)。ファイルはここで閉じ、受け取り側へはファイル記述子を渡す。
+    """
+    if file is None:
+        file = tempfile.TemporaryFile(prefix="shadewave-img-")
+        imgset.img.tofile(file)
+        file.flush()
+    with file:
+        fd = reduction.DupFd(file.fileno())
     fid = getattr(imgset, "fidelity", ImageFidelity.FULL)
     fid_val = fid.value if isinstance(fid, ImageFidelity) else str(fid)
-    return (imgset.file_path, path, imgset.img.shape, imgset.img.dtype, fid_val,
+    return (imgset.file_path, fd, imgset.img.shape, imgset.img.dtype, fid_val,
             getattr(imgset, "sensor_evidence", None))
 
-def file_to_imageset(file_path, path, shape, dtype, *rest):
+def file_to_imageset(file_path, fd, shape, dtype, *rest):
     """
     imageset_to_file の戻り値からImageSetを作成する。img は memmap (画素は写さない)。
     MEMMAP_MIN_BYTES 以下の画像は通常の配列にする。
@@ -109,11 +116,9 @@ def file_to_imageset(file_path, path, shape, dtype, *rest):
     旧6タプル (…, fidelity, raw_half_bool) の末尾 bool は無視する。
     旧 (raw_half_bool, fidelity) 順も rest の型で判別して吸収する。
     """
-    # 名前は開いたらすぐ消す。中身は memmap が解放されるまで残り、解放と一緒に消える。
-    try:
-        img = np.memmap(path, dtype=dtype, mode="r+", shape=shape)
-    finally:
-        os.unlink(path)
+    # ファイルに名前は無い。中身は memmap が解放されるまで残り、解放と一緒に消える。
+    with open(fd.detach(), "r+b") as file:
+        img = np.memmap(file, dtype=dtype, mode="r+", shape=shape)
     if img.nbytes <= MEMMAP_MIN_BYTES:
         img = np.array(img)
     field_a = rest[0] if len(rest) > 0 else None
@@ -356,10 +361,24 @@ class ImageSet:
         return (file_path, self, exif_data, param, LoadStage.FIRST_PAINTABLE)
 
     def _load_raw_full(self, raw, file_path, exif_data, param):
-        file_path, imgset, exif_data, param = self._load_raw_process(raw, file_path, exif_data, param)
-        return (file_path, imageset_to_file(imgset), exif_data, param, LoadStage.FULL_DECODE)
+        # 現像結果は受け渡しの一時ファイルの上に直接作る (後から書き写さない)
+        transfer = []
+
+        def allocate(shape, dtype):
+            transfer.extend(new_transfer_array(shape, dtype))
+            return transfer[1]
+
+        file_path, imgset, exif_data, param = self._load_raw_process(
+            raw, file_path, exif_data, param, allocate=allocate)
+        file = None
+        if transfer:
+            if imgset.img is transfer[1]:
+                file = transfer[0]
+            else:       # 現像が途中で失敗した
+                transfer[0].close()
+        return (file_path, imageset_to_file(imgset, file), exif_data, param, LoadStage.FULL_DECODE)
                              
-    def _load_raw_process(self, raw, file_path, exif_data, param):
+    def _load_raw_process(self, raw, file_path, exif_data, param, allocate=np.empty):
         self.sensor_evidence = {"state": "unavailable", "reason": "RAW unpack did not complete"}
         raw = None
         try:
@@ -429,12 +448,18 @@ class ImageSet:
             # サイズを整える（フル解像）
             cheight = height
             cwidth = width
+            # 切り出し・回転の結果は allocate した配列に入れ、以降はその上で書き換える (写しはこの 1 回)
             if cwidth > cheight:
-                img_array = img_array[:cheight, :cwidth]
+                cropped = img_array[:cheight, :cwidth]
+                img_array = allocate(cropped.shape, cropped.dtype)
+                img_array[...] = cropped
             else:
                 # 回転させる。np.rot90 の view のまま後段に渡すと並びに沿わない走査になって遅いので、ここで連続配列にする。
                 # np.rot90(img)[-cheight:, :cwidth] と同じ画素を、切り出してから cv2 で回して 1 回の写しで作る
-                img_array = cv2.rotate(img_array[:cwidth, :cheight], cv2.ROTATE_90_COUNTERCLOCKWISE)
+                cropped = img_array[:cwidth, :cheight]
+                img_array = allocate((cropped.shape[1], cropped.shape[0]) + cropped.shape[2:], cropped.dtype)
+                cv2.rotate(cropped, cv2.ROTATE_90_COUNTERCLOCKWISE, dst=img_array)
+            del cropped     # デコーダーの出力を放す
             
             # ホワイトバランス定義
             img_array = self._apply_whitebalance(img_array, raw, exif_data, param)
