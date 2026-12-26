@@ -158,6 +158,18 @@ class ProfileDefinitionTest(unittest.TestCase):
         expect = img.astype(np.float64) @ m[:, :3].astype(np.float64).T + m[:, 3]
         np.testing.assert_allclose(out, expect, rtol=1e-5, atol=1e-6)
 
+    def test_profile_stage_inplace_is_bit_identical_across_chunks(self):
+        rng = np.random.default_rng(1)
+        img = rng.random((600, 41, 3), dtype=np.float32) * 3.0 - 0.5   # 256 行の区切りを超える
+        m = rng.random((3, 4)).astype(np.float32)
+        expect = np.matmul(img, m[:, :3].T)
+        expect += m[:, 3]
+        np.testing.assert_array_equal(D.apply_profile_stage(img, m), expect)
+        buf = img.copy()
+        out = D.apply_profile_stage(buf, m, inplace=True)
+        self.assertIs(out, buf)
+        np.testing.assert_array_equal(out, expect)
+
 
 def _load_baseline_entries():
     """基準データから対象3枚の (パス, 基準記録) を返す。足りなければ None。"""
