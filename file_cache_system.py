@@ -27,6 +27,37 @@ def _load_stall_warn_seconds():
         return 15.0
 
 
+# これより大きい画素だけ memmap にする。ディスク I/O コストとメモリ常駐コストのトレードオフから 32MB。
+# 24MP データを多数キャッシュする実運用を想定（max_cache_size=100、float32 換算で
+# 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
+_MEMMAP_MIN_BYTES = 32 * 1024 * 1024
+
+
+def _persist_cached_image(shared_resources, file_path, imgset, img):
+    """別プロセスから共有メモリで受け取った画素を、UI に渡した後で memmap に置き換える。
+    中身は同じなので、置き換えの前後どちらを掴んだ処理も同じ画素を読む。失敗したら共有メモリのまま使う。
+    """
+    with shared_resources['cache_lock']:
+        entry = shared_resources['cache'].get(file_path)
+    # キャッシュから外れた画像は、参照が無くなれば解放されるので書かない
+    if entry is None or entry[0] is not imgset or imgset.img is not img:
+        return
+    try:
+        perf_trace.event("fcs.memmap_begin", nbytes=int(img.nbytes))
+        imgset.img = imageset.persist_to_memmap(img)
+        perf_trace.event("fcs.memmap_done")
+    except Exception:
+        logging.exception("FCS: failed to move %s to memmap", file_path)
+
+
+def exit_with_parent():
+    """読み込みワーカーの initializer。UI のプロセスが強制終了されたら、ワーカーも終わる。
+    残ったままだと、受け取られなかった共有メモリを resource tracker が消せない。
+    """
+    parent = multiprocessing.parent_process()
+    threading.Thread(target=lambda: (parent.join(), os._exit(0)), daemon=True).start()
+
+
 # warm-up用のダミー関数（pickle化可能なトップレベル関数）
 def _warmup_worker():
     """ProcessPoolExecutor warm-up用の空関数"""
@@ -51,35 +82,38 @@ def _load_pool_context():
 def _task_callback(file_callbacks, shared_resources, future):
     try:
         # タスクの結果を取得
+        pending = None      # 共有メモリを指したままで、後で memmap にする画素
         if isinstance(future, Future):
-            # サブプロセス実行なら受け渡しの一時ファイルを開く
+            # サブプロセス実行なら受け渡しの共有メモリを開く
             file_path, payload, exif_data, param, stage = future.result()
-            imgset = imageset.file_to_imageset(*payload)
+            imgset = imageset.shm_to_imageset(*payload)
+            if imgset.img.nbytes > _MEMMAP_MIN_BYTES:
+                pending = imgset.img
+            else:
+                imgset.img = np.array(imgset.img)
         else:
             # メインプロセス実行ならメモリから取得
             file_path, imgset, exif_data, param, stage = future
-            # 一部ワーカーは受け渡しのタプルを返す (file_path, path, shape, dtype, fidelity)
+            # 一部ワーカーは受け渡しのタプルを返す (file_path, shm_name, shape, dtype, fidelity)
             # その場合は ImageSet に復元する
             try:
                 if isinstance(imgset, tuple) and len(imgset) >= 4:
-                    # imageset.file_to_imageset は (file_path, path, shape, dtype, ...)
-                    imgset = imageset.file_to_imageset(*imgset)
+                    # imageset.shm_to_imageset は (file_path, shm_name, shape, dtype, ...)
+                    imgset = imageset.shm_to_imageset(*imgset)
             except Exception:
                 # 復元失敗しても進めてエラーを記録する
-                logging.exception("FCS: failed to restore ImageSet from transfer tuple")
+                logging.exception("FCS: failed to restore ImageSet from shared-memory tuple")
 
         # Memmap化 (キャッシュ投入前)
         # RAW プレビュー段階は短命（直後にフルデコードで置換される）なので
         # memmap 化に伴う temp ファイル書き出しコストを払う価値がなくスキップする。
-        # しきい値はディスク I/O コストとメモリ常駐コストのトレードオフから 32MB。
-        # 24MP データを多数キャッシュする実運用を想定（max_cache_size=100、float32 換算で
-        # 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
+        # 別プロセスから受け取った画像は、ここでは書かずに UI に渡した後で書く (pending)。
         if (
             imgset is not None
             and imgset.img is not None
-            and not isinstance(imgset.img, np.memmap)    # 別プロセスから受け取った画像は memmap 済み
+            and pending is None
             and getattr(imgset, "fidelity", None) != ImageFidelity.PREVIEW
-            and imgset.img.nbytes > 32 * 1024 * 1024
+            and imgset.img.nbytes > _MEMMAP_MIN_BYTES
         ):
             perf_trace.event("fcs.memmap_begin", nbytes=int(imgset.img.nbytes))
             mm, backing = utils.array_to_memmap(imgset.img)
@@ -112,9 +146,14 @@ def _task_callback(file_callbacks, shared_resources, future):
         # メインスレッドへマーシャリングする責任を持つ（file_cache_system は Kivy 非依存）。
         # ロックは保持しない: コールバックは重い処理を行いうるため critical section の外で実行する。
         callback = file_callbacks.get(file_path, None)
-        if callback:
-            callback(file_path, imgset, exif_data, param, current_history, stage)
-            logging.info(f"FCS Callback executed for {file_path}, stage={stage}")
+        try:
+            if callback:
+                callback(file_path, imgset, exif_data, param, current_history, stage)
+                logging.info(f"FCS Callback executed for {file_path}, stage={stage}")
+        finally:
+            if pending is not None:
+                shared_resources['writer'].submit(
+                    _persist_cached_image, shared_resources, file_path, imgset, pending)
 
     except Exception as e:
         logging.error(f"FCS: {str(e)}")
@@ -285,7 +324,7 @@ class FileCacheSystem:
         else:
             mp_context = _load_pool_context()
             ppe_kwargs = {"mp_context": mp_context} if mp_context is not None else {}
-            self.ppe = ProcessPoolExecutor(max_workers=1, **ppe_kwargs)
+            self.ppe = ProcessPoolExecutor(max_workers=1, initializer=exit_with_parent, **ppe_kwargs)
             self._use_process_pool = True
             if mp_context is not None:
                 start_method = mp_context.get_start_method()
@@ -303,6 +342,8 @@ class FileCacheSystem:
             'active_processes': {},
             'process_queue_flag': False,
             'executor': self.ppe,
+            # 受け取った画素を後から memmap に書くスレッド (1 本。ディスクへの書き込みを重ねない)
+            'writer': ThreadPoolExecutor(max_workers=1, thread_name_prefix="fcs-writer"),
             # 'cache' 辞書はThreadPoolExecutorの完了コールバックスレッドと
             # メインスレッドの双方からread-modify-writeされるため専用ロックで保護する
             'cache_lock': threading.Lock()
@@ -730,5 +771,7 @@ class FileCacheSystem:
         
         self.p.shutdown()
         self.ppe.shutdown()
+        # まだ書き始めていない分は捨てる (終了するので memmap にする意味が無い)
+        self.shared_resources['writer'].shutdown(cancel_futures=True)
         
         logging.info("FCS shutdown complete")

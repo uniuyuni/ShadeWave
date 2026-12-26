@@ -1,5 +1,5 @@
-import os
 import unittest
+from multiprocessing import shared_memory
 from unittest.mock import patch
 
 import numpy as np
@@ -56,11 +56,11 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         obj = self.load(Raw())
         self.assertEqual(obj.sensor_evidence['native']['geometry']['raw_width'], 2)
         self.assertEqual(obj.sensor_evidence['signal_metadata']['normalization'], 'actual')
-        payload = imageset.imageset_to_file(obj)
-        restored = imageset.file_to_imageset(*payload)
-        # 受け取った側は memmap で開き、一時ファイルの名前は残さない
-        self.assertIsInstance(restored.img, np.memmap)
-        self.assertFalse(os.path.exists(payload[1]))
+        payload = imageset.imageset_to_shm(obj)
+        restored = imageset.shm_to_imageset(*payload)
+        # 受け取った側は共有メモリの名前を残さない
+        with self.assertRaises(FileNotFoundError):
+            shared_memory.SharedMemory(name=payload[1])
         self.assertEqual(restored.sensor_evidence, obj.sensor_evidence)
         np.testing.assert_array_equal(restored.img, obj.img)
 
@@ -73,24 +73,24 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         self.assertEqual(obj.sensor_evidence['state'], 'unavailable')
         self.assertIn('AttributeError', obj.sensor_evidence['reason'])
 
-    def test_legacy_transfer_payloads(self):
+    def test_legacy_shared_memory_payloads(self):
         for fields in [('full',), ('full', True), (True, 'preview')]:
             obj = imageset.ImageSet()
             obj.img = np.ones((2, 2, 3), dtype=np.float32)
-            payload = imageset.imageset_to_file(obj)
-            restored = imageset.file_to_imageset(*payload[:4], *fields)
+            payload = imageset.imageset_to_shm(obj)
+            restored = imageset.shm_to_imageset(*payload[:4], *fields)
             self.assertIsNone(restored.sensor_evidence)
             self.assertEqual(restored.fidelity, ImageFidelity.PREVIEW if 'preview' in fields else ImageFidelity.FULL)
 
-    def test_in_process_load_makes_no_transfer_file(self):
-        # 書き出し (ImageSet.load) は self.img を直接使う。受け取り手の無い一時ファイルを作らない
+    def test_in_process_load_makes_no_shared_memory(self):
+        # 書き出し (ImageSet.load) は self.img を直接使う。受け取り手の無い共有メモリを作らない
         obj = imageset.ImageSet()
         tasks = obj.preload('/tmp/example.raf', {}, {})
         with patch.object(obj, '_load_raw_process') as process, \
-             patch.object(imageset, 'imageset_to_file') as to_file:
+             patch.object(imageset, 'imageset_to_shm') as to_shm:
             obj.load(tasks, '/tmp/example.raf', {}, {})
         process.assert_called_once()
-        to_file.assert_not_called()
+        to_shm.assert_not_called()
 
 
 if __name__ == '__main__':
