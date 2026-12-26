@@ -80,6 +80,11 @@ def _is_libraw_enhanced_unsupported_or_io_error(exc):
         LibRawError.IO_ERROR,
     }
 
+# これより大きい画素だけ memmap にする。ディスク I/O コストとメモリ常駐コストのトレードオフから 32MB。
+# 24MP データを多数キャッシュする実運用を想定（max_cache_size=100、float32 換算で
+# 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
+MEMMAP_MIN_BYTES = 32 * 1024 * 1024
+
 def imageset_to_file(imgset):
     """
     ImageSetの画素を一時ファイルに書く (別プロセスへの受け渡し)。受け取り側が memmap で開いてすぐ消す。
@@ -99,6 +104,7 @@ def imageset_to_file(imgset):
 def file_to_imageset(file_path, path, shape, dtype, *rest):
     """
     imageset_to_file の戻り値からImageSetを作成する。img は memmap (画素は写さない)。
+    MEMMAP_MIN_BYTES 以下の画像は通常の配列にする。
     rest[0]: fidelity 文字列（'preview' / 'full'）。
     旧6タプル (…, fidelity, raw_half_bool) の末尾 bool は無視する。
     旧 (raw_half_bool, fidelity) 順も rest の型で判別して吸収する。
@@ -108,6 +114,8 @@ def file_to_imageset(file_path, path, shape, dtype, *rest):
         img = np.memmap(path, dtype=dtype, mode="r+", shape=shape)
     finally:
         os.unlink(path)
+    if img.nbytes <= MEMMAP_MIN_BYTES:
+        img = np.array(img)
     field_a = rest[0] if len(rest) > 0 else None
     field_b = rest[1] if len(rest) > 1 else None
     if isinstance(field_a, bool) and isinstance(field_b, str):

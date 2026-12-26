@@ -27,6 +27,14 @@ def _load_stall_warn_seconds():
         return 15.0
 
 
+def exit_with_parent():
+    """読み込みワーカーの initializer。UI のプロセスが強制終了されたら、ワーカーも終わる。
+    ProcessPoolExecutor のワーカーは親が消えても次の仕事を待ち続け、持っている資源が解放されない。
+    """
+    parent = multiprocessing.parent_process()
+    threading.Thread(target=lambda: (parent.join(), os._exit(0)), daemon=True).start()
+
+
 # warm-up用のダミー関数（pickle化可能なトップレベル関数）
 def _warmup_worker():
     """ProcessPoolExecutor warm-up用の空関数"""
@@ -79,7 +87,7 @@ def _task_callback(file_callbacks, shared_resources, future):
             and imgset.img is not None
             and not isinstance(imgset.img, np.memmap)    # 別プロセスから受け取った画像は memmap 済み
             and getattr(imgset, "fidelity", None) != ImageFidelity.PREVIEW
-            and imgset.img.nbytes > 32 * 1024 * 1024
+            and imgset.img.nbytes > imageset.MEMMAP_MIN_BYTES
         ):
             perf_trace.event("fcs.memmap_begin", nbytes=int(imgset.img.nbytes))
             mm, backing = utils.array_to_memmap(imgset.img)
@@ -285,7 +293,7 @@ class FileCacheSystem:
         else:
             mp_context = _load_pool_context()
             ppe_kwargs = {"mp_context": mp_context} if mp_context is not None else {}
-            self.ppe = ProcessPoolExecutor(max_workers=1, **ppe_kwargs)
+            self.ppe = ProcessPoolExecutor(max_workers=1, initializer=exit_with_parent, **ppe_kwargs)
             self._use_process_pool = True
             if mp_context is not None:
                 start_method = mp_context.get_start_method()
