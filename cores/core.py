@@ -44,6 +44,28 @@ def calc_ev_from_image(image_data):
 
     return float(ev), float(average_value)
 
+def highlight_proxy_curve(a):
+    """RAW の自動露出の計算にだけ使う明部の圧縮 (旧ハイライト段トーンマップの曲線)。画像には掛けない。
+
+    画素の最大チャンネル g が 0.55 以下は恒等、0.90 以上は ACES の比、間は smoothstep で繋ぐ。
+    """
+    g = np.maximum(a.max(-1), 1e-6)
+    ac = g * (2.51 * g + 0.03) / (g * (2.43 * g + 0.59) + 0.14)
+    w = np.clip((g - 0.55) / 0.35, 0, 1)
+    w = w * w * (3 - 2 * w)
+    return a * (1 + (np.minimum(ac / g, 1) - 1) * w)[..., None]
+
+def calc_raw_auto_ev(img):
+    """highlight_proxy_curve を掛けた写しを normalize_image して calc_ev_from_image した EV と同じ値を、
+    写しを作らずに 256 行ずつの min / max / 和から求める。
+    """
+    lo, hi, total = np.inf, -np.inf, 0.0
+    for y in range(0, img.shape[0], 256):
+        px = highlight_proxy_curve(img[y:y + 256])
+        lo, hi = min(lo, float(px.min())), max(hi, float(px.max()))
+        total += float(px.sum(dtype=np.float64))
+    return float(np.log2(0.5 / ((total / img.size - lo) / (hi - lo))))
+
 #--------------------------------------------------
 
 def cvtColorRGB2Gray(rgb):
