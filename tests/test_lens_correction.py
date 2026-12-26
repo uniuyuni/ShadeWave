@@ -1,0 +1,140 @@
+"""レンズ補正の実行エンジン (cores/lens_correction.py と effect_backends の Metal カーネル) のテスト。"""
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import lensfunpy
+
+from cores import core
+from cores import lens_correction
+from effect_backends import lens_correction_adapter as backend
+from effect_backends import lens_correction_reference as reference
+
+W, H = 1201, 801
+# 歪曲・倍率色収差・周辺減光の較正がそろっているレンズ
+LENS = ("Fujifilm", "X-T5", "Fujifilm", "XF33mmF1.4 R LM WR")
+
+
+def _modifier(focal=33.0, aperture=1.4, width=W, height=H):
+    db = core._get_lensfun_db()
+    cam = db.find_cameras(LENS[0], LENS[1], loose_search=True)[0]
+    lens = db.find_lenses(cam, LENS[2], LENS[3])[0]
+    mod = lensfunpy.Modifier(lens, cam.crop_factor, width, height)
+    mod.initialize(focal, aperture, 100, pixel_format=np.float32)
+    plan = lens_correction.build_plan(lensfunpy, lens, cam.crop_factor, width, height, focal, aperture, 100, mod,
+                                      fisheye=False)
+    return mod, plan
+
+
+def _cubic_sample(img, coords):
+    """参照: 倍精度の座標で INTER_CUBIC の重み (A = -0.75、外は 0)。coords は (N, 3, 2)。"""
+    def weight(t):
+        a = -0.75
+        t = np.abs(t)
+        return np.where(t <= 1, ((a + 2) * t - (a + 3)) * t * t + 1,
+                        np.where(t < 2, ((a * t - 5 * a) * t + 8 * a) * t - 4 * a, 0.0))
+
+    h, w = img.shape[:2]
+    out = np.zeros(coords.shape[:2])
+    for ch in range(3):
+        px, py = coords[:, ch, 0], coords[:, ch, 1]
+        ix, iy = np.floor(px).astype(int), np.floor(py).astype(int)
+        for j in range(-1, 3):
+            for i in range(-1, 3):
+                x, y = ix + i, iy + j
+                inside = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+                value = np.where(inside, img[np.clip(y, 0, h - 1), np.clip(x, 0, w - 1), ch], 0.0)
+                out[:, ch] += weight(px - x) * weight(py - y) * value
+    return out
+
+
+class LensPlanTest(unittest.TestCase):
+    """係数と式 (倍精度) が lensfun と合う。"""
+
+    def test_coords_and_vignetting_match_lensfun(self):
+        for aperture in (1.4, 5.6):
+            with self.subTest(aperture=aperture):
+                mod, plan = _modifier(aperture=aperture)
+                self.assertIsNotNone(plan)
+                self.assertEqual((True, True), (plan.has_vig, plan.tca_model != 0))
+                xs = np.arange(W)
+                for row in (0, H // 3, H - 1):
+                    ref = mod.apply_subpixel_geometry_distortion(0, row, W, 1)[0]
+                    self.assertLessEqual(float(np.abs(reference.source_coords(plan, xs, row) - ref).max()), 0.25)
+                gain = np.ones((H, W, 3), np.float32)
+                mod.apply_color_modification(gain)
+                yy, xx = np.mgrid[0:H, 0:W]
+                np.testing.assert_allclose(reference.vignetting_gain(plan, xx, yy), gain[..., 0], rtol=1e-3)
+
+    def test_unexpected_lensfun_version_falls_back_with_one_warning(self):
+        with patch.object(lens_correction, "_native", None), \
+                patch.object(lensfunpy, "lensfun_version", (0, 3, 99, 0)), \
+                self.assertLogs(level="WARNING") as logs:
+            self.assertIsNone(_modifier()[1])
+            self.assertIsNone(_modifier()[1])
+        self.assertEqual(1, len([line for line in logs.output if "想定外" in line]))
+
+
+@unittest.skipUnless(backend.native_enabled(), "Metal のレンズ補正がビルドされていない")
+class LensCorrectionMetalTest(unittest.TestCase):
+    def _sample_points(self):
+        rng = np.random.default_rng(0)
+        x = np.concatenate([rng.integers(0, W, 500), [0, W - 1, 0, W - 1]])
+        y = np.concatenate([rng.integers(0, H, 500), [0, 0, H - 1, H - 1]])
+        return x, y
+
+    def test_coords_match_reference(self):
+        """座標の傾斜を入力にするので、値の差がほぼそのまま位置の差 (px)。"""
+        _, plan = _modifier()
+        x, y = self._sample_points()
+        coords = reference.source_coords(plan, x, y)
+        for axis in (1, 0):
+            ramp = np.arange(W if axis else H, dtype=np.float32)
+            img = np.empty((H, W, 3), np.float32)
+            img[...] = ramp[None, :, None] if axis else ramp[:, None, None]
+            out = backend.apply(img, plan, vignetting=False, subpixel=True, geometry=True)
+            diff = np.abs(out[y, x] - _cubic_sample(img, coords))
+            # 画像の外 (0) に掛かる画素は、値の差が位置の差にならないので除く
+            inside = ((coords >= 2) & (coords <= np.array([W - 3, H - 3]))).all(-1)
+            self.assertGreater(inside.mean(), 0.9)
+            self.assertLessEqual(float(diff[inside].max()), 0.01)
+
+    def test_vignetting_is_applied_to_the_source_before_resampling(self):
+        _, plan = _modifier()
+        img = np.random.default_rng(1).random((H, W, 3), np.float32) - 0.05      # 負の画素を含む
+        x, y = self._sample_points()
+        yy, xx = np.mgrid[0:H, 0:W]
+        devignetted = np.maximum(img * reference.vignetting_gain(plan, xx, yy)[..., None], 0).astype(np.float32)
+        out = backend.apply(img, plan, vignetting=True, subpixel=True, geometry=True)
+        expected = _cubic_sample(devignetted, reference.source_coords(plan, x, y))
+        np.testing.assert_allclose(out[y, x], expected, rtol=0, atol=2e-3)
+        only_vignetting = backend.apply(img, plan, vignetting=True, subpixel=False, geometry=False)
+        np.testing.assert_allclose(only_vignetting, devignetted, rtol=1e-5, atol=1e-6)
+
+    def test_modify_lensfun_uses_the_engine_and_keeps_the_flags(self):
+        exif = {"Make": "FUJIFILM", "Model": "X-T5", "LensMake": "FUJIFILM", "LensModel": LENS[3],
+                "FocalLength": "33.0 mm", "FNumber": 1.4}
+        mod = core.setup_lensfun((W, H), exif)
+        self.assertIsInstance(mod, lens_correction.LensCorrection)
+        img = np.random.default_rng(2).random((H, W, 3), np.float32)
+        original = img.copy()
+        out, *flags = core.modify_lensfun(mod, img, True, False, True)
+        self.assertEqual([True, False, True], flags)
+        self.assertFalse(np.shares_memory(out, img))
+        np.testing.assert_array_equal(img, original)
+        off, *flags = core.modify_lensfun(mod, img, False, False, False)
+        self.assertEqual([False, False, False], flags)
+        np.testing.assert_array_equal(off, original)
+        # lensfunpy + cv2 の経路と同じ絵 (cv2 は座標を 1/32 px に丸める)
+        old = core.modify_lensfun(mod.modifier, img, True, True, True)[0]
+        new = core.modify_lensfun(mod, img, True, True, True)[0]
+        self.assertLess(float(np.abs(old - new)[8:-8, 8:-8].mean()), 0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()

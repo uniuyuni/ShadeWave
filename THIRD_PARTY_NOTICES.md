@@ -73,10 +73,25 @@ Lensfun is licensed under LGPL-3.0-or-later. Binary distributions that bundle
 `lensfunpy`, `liblensfun`, or Lensfun database files must include the license
 texts and notices from the exact bundled packages.
 
+How they are used:
+
+- The distortion, lateral chromatic aberration and vignetting coefficients come
+  from the Lensfun database, interpolated by Lensfun (through `lensfunpy`).
+- On macOS the pixel work is done by Shade Wave's own Metal kernel
+  (`effect_backends/lens_correction_metal.mm`), written from the model
+  definitions in the public Lensfun documentation; no Lensfun source or binary
+  code is copied. `cores/lens_correction.py` calls the unmodified `liblensfun`
+  shipped with `lensfunpy` at run time (ctypes) for the lens aspect ratio and
+  the automatic scale. Elsewhere `lensfunpy` computes the correction as before.
+- Because `liblensfun` is LGPL, keep it a separate, replaceable dynamic library
+  in binary distributions; do not link it statically or merge its code into
+  Shade Wave.
+
 Upstreams:
 
 - https://github.com/letmaik/lensfunpy
 - https://github.com/lensfun/lensfun
+- https://lensfun.github.io/manual/latest/ (model definitions)
 
 ## Adobe DNG SDK
 

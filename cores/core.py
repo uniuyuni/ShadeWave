@@ -20,6 +20,7 @@ import base64
 from effect_backends import colour_functions_adapter as colour_functions
 import cores.sigmoid as sigmoid
 import cores.dng_temperature as dng_temperature
+import cores.lens_correction as lens_correction
 import utils.utils as utils
 import params
 import config
@@ -2769,13 +2770,24 @@ def setup_lensfun(img_size, exif_data):
     width, height = img_size
     mod = lensfunpy.Modifier(lens[0], cams[0].crop_factor, width, height)
     mod.initialize(focal_length, aperture, distance, pixel_format=np.float32, **options)
-    return mod
+    # macOS は係数だけ lensfun から取って Metal で実行する (使えないときは mod のまま = lensfunpy + cv2)
+    return lens_correction.wrap_modifier(lensfunpy, mod, lens[0], cams[0].crop_factor, width, height,
+                                         focal_length, aperture, distance, fisheye=bool(options))
 
 def modify_lensfun(mod, img, is_cm=True, is_sd=True, is_gd=True):
 
     if mod is None:
         logging.warning("Lensfun is not initialized")
         return (img, False, False, False)
+
+    if isinstance(mod, lens_correction.LensCorrection):
+        try:
+            return mod.apply(img, is_cm, is_sd, is_gd)
+        except Exception as exc:
+            if lens_correction.backend.metal_strict():
+                raise
+            logging.warning(f"Lensfun: Metal の補正に失敗したので、lensfunpy + cv2 で補正します ({exc})")
+            mod = mod.modifier
 
     modimg = img.copy()
     
