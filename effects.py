@@ -1034,7 +1034,7 @@ class PSFRestorationEffect(Effect):
         except Exception:
             ai_demosaic = False
         N, pitch = info['N'], info['pitch_um']
-        param_hash = _param_key((strength, round(N, 3), round(pitch, 4), ai_demosaic))
+        param_hash = _param_key((strength, N, pitch, ai_demosaic))
 
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
@@ -1988,7 +1988,7 @@ class DistortionEffect(Effect):
         view_param = self._view_param(param, efconfig=efconfig)
         matrix = view_param.get('matrix')
         if matrix is not None:
-            matrix = tuple(np.asarray(matrix, dtype=np.float64).round(8).ravel())
+            matrix = tuple(np.asarray(matrix, dtype=np.float64).ravel())
         return (
             tuple(img.shape),
             str(img.dtype),
@@ -2048,7 +2048,7 @@ class DistortionEffect(Effect):
         switch_distortion = self._get_param(param, 'switch_distortion')
         if switch_distortion == True and self.distortion_painter is not None:
             self.diff = self.distortion_painter.get_current_image()
-            self.hash = hash((
+            self.hash = _param_key((
                 len(self.distortion_painter.get_recorded()),
                 self._painter_ref_key,
                 getattr(self.distortion_painter, "get_live_revision", lambda: 0)(),
@@ -3396,7 +3396,7 @@ class LightNoiseReductionEffect(Effect):
             self.hash = None
         else:
             s = float(efconfig.disp_info[4]) ** LIGHT_NR_PREVIEW_STRENGTH_EXP
-            param_hash = _param_key((its, col, round(s, 4)))
+            param_hash = _param_key((its, col, s))
             if self.hash != param_hash:
                 self.hash = param_hash
                 from radiance_denoise.native import denoise_native
@@ -3602,7 +3602,7 @@ class GlowEffect(Effect):
         else:
             rgb = core.type_convert(rgb, np.ndarray)
             white = self._resolve_white(rgb, param, efconfig)
-            param_hash = _param_key((gb, gg, go, round(white, 6)))
+            param_hash = _param_key((gb, gg, go, white))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -3704,8 +3704,8 @@ class ColorHarmonyEffect(Effect):
             source=_estimate_source_key(efconfig))
 
     def _resolve_cluster_chroma(self, rgb, anchors, param, efconfig):
-        anchor_key = tuple(round(a, 4) for a in anchors)
-        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), anchor_key))
+        anchor_key = tuple(anchors)
+        key = _param_key(_make_upstream_estimate_key(efconfig, param, self.upstream_effects), anchor_key)
         # ズーム中は最後に全体から作った統計を使い続ける。ただしそれが別の基準 (Custom の Hue を
         # ズーム中に動かした場合など) のものなら使えないので、可視領域から暫定で求める。
         cached_anchors, stats = self._cluster_chroma_estimate.resolve(
@@ -3750,8 +3750,8 @@ class ColorHarmonyEffect(Effect):
             if unify > 0 and anchors:
                 cluster_chroma = self._resolve_cluster_chroma(rgb, anchors, param, efconfig)
             chroma_key = None if cluster_chroma is None else tuple(
-                None if t != t else round(t, 5) for t in cluster_chroma)
-            param_hash = _param_key((tuple(round(a, 4) for a in anchors), round(glaze_anchor, 4),
+                None if t != t else t for t in cluster_chroma)
+            param_hash = _param_key((tuple(anchors), glaze_anchor,
                                chroma_key, unify, glaze))
             if self.hash != param_hash:
                 self.hash = param_hash
@@ -3829,8 +3829,8 @@ class ChiaroscuroEffect(Effect):
         manual = (float(cx), float(cy)) if cx is not None and cy is not None else None
         # ズーム中は可視領域しか来ないので暫定推定。次の安定フレームで必ず作り直す。
         # 被写体の深度が半径と中心に依るので、それらもキーに入れる。
-        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), depth is not None,
-                    round(radius, 2), None if manual is None else (round(manual[0], 4), round(manual[1], 4))))
+        key = _param_key(_make_upstream_estimate_key(efconfig, param, self.upstream_effects), depth is not None,
+                         radius, manual)
         cx, cy, d_s, spread = self._center_estimate.resolve(
             key, _is_stable_frame(efconfig),
             lambda: chiaroscuro.estimate_subject(depth, radius / 100.0, manual),
@@ -3868,9 +3868,8 @@ class ChiaroscuroEffect(Effect):
         cx_px, cy_px, radius_px = _crop_ratio_to_image_px(cx, cy, radius / 100.0, disp_info, crop_rect, offset)
 
         depth_key = None if depth is None else (id(depth), tuple(depth.shape))
-        light_key = (h, w, round(cx_px, 2), round(cy_px, 2), round(radius_px, 2), depth_key,
-                     None if d_s != d_s else round(d_s, 5), round(spread, 5))
-        param_hash = _param_key((falloff, light_key, round(cx, 4), round(cy, 4), radius,
+        light_key = (h, w, cx_px, cy_px, radius_px, depth_key, None if d_s != d_s else d_s, spread)
+        param_hash = _param_key((falloff, light_key, cx, cy, radius,
                            disp_info, crop_rect, offset, getattr(efconfig, 'upstream_hash', None)))
         if self.hash != param_hash:
             self.hash = param_hash
@@ -3939,7 +3938,7 @@ class PainterlyEffect(Effect):
 
     def _resolve_direction_refs(self, abstraction, param, efconfig, compute):
         """筆の向きの重みの基準 (fine_ref, coarse_ref)。ズーム中は最後に全体の画から求めた値を使い続ける。"""
-        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), round(abstraction, 3)))
+        key = _param_key(_make_upstream_estimate_key(efconfig, param, self.upstream_effects), abstraction)
         return self._direction_estimate.resolve(key, _is_stable_frame(efconfig), compute,
                                                 source=_estimate_source_key(efconfig))
 
@@ -3948,8 +3947,8 @@ class PainterlyEffect(Effect):
         cx = param.get('chiaroscuro_center_x')
         cy = param.get('chiaroscuro_center_y')
         manual = (float(cx), float(cy)) if cx is not None and cy is not None else None
-        key = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), depth is not None,
-                    None if manual is None else (round(manual[0], 4), round(manual[1], 4))))
+        key = _param_key(_make_upstream_estimate_key(efconfig, param, self.upstream_effects), depth is not None,
+                         manual)
         cx, cy, d_s, spread = self._subject_estimate.resolve(
             key, _is_stable_frame(efconfig),
             lambda: chiaroscuro.estimate_subject(depth, self.FOCUS_RADIUS_RATIO, manual),
@@ -3984,9 +3983,9 @@ class PainterlyEffect(Effect):
                 rgb, abstraction, coords=coords, focus_px=focus_px, depth=depth, d_s=d_s, spread=spread))
 
         depth_key = None if depth is None else (id(depth), tuple(depth.shape))
-        param_hash = _param_key((abstraction, brush, roughness, refs, round(cx, 4), round(cy, 4),
-                           tuple(round(v, 4) for v in coords), (h, w), round(cx_px, 2), round(cy_px, 2), round(radius_px, 2),
-                           depth_key, None if d_s != d_s else round(d_s, 5), round(spread, 5),
+        param_hash = _param_key((abstraction, brush, roughness, refs, cx, cy,
+                           tuple(coords), (h, w), cx_px, cy_px, radius_px,
+                           depth_key, None if d_s != d_s else d_s, spread,
                            getattr(efconfig, 'upstream_hash', None)))
         if self.hash != param_hash:
             self.hash = param_hash
@@ -4058,7 +4057,7 @@ class WatercolorEffect(Effect):
             return d_cache[0]
 
         # S0: 面の形と描いてよい領域。キーは上流 + Shapes + 深度の有無 (+ 肩の設定・画の大きさ)
-        key0 = hash((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), round(shapes, 3),
+        key0 = _param_key((_make_upstream_estimate_key(efconfig, param, self.upstream_effects), shapes,
                      depth is not None, scene_referred, shoulder_key, export, fingerprint))
         stable = self._stable_estimate.resolve(
             key0, _is_stable_frame(efconfig),
@@ -4067,9 +4066,9 @@ class WatercolorEffect(Effect):
         self._stable_ref = stable
 
         upstream = getattr(efconfig, 'upstream_hash', None)
-        coords_key = tuple(round(v, 4) for v in coords)
-        view_key = hash((id(stable), upstream, fingerprint, coords_key, (h, w), scene_referred, shoulder_key))
-        param_hash = _param_key((view_key, round(detail, 3), round(amount, 3), export))
+        coords_key = tuple(coords)
+        view_key = _param_key(id(stable), upstream, fingerprint, coords_key, (h, w), scene_referred, shoulder_key)
+        param_hash = _param_key((view_key, detail, amount, export))
         if export or self.hash != param_hash:
             self.hash = param_hash
             # S1: 表示 (ズーム・移動) か上流が変わったとき。S2: Detail が変わったとき。S3: Amount が変わったとき
@@ -4080,7 +4079,7 @@ class WatercolorEffect(Effect):
                     self._p_key, self._p = None, None
             else:
                 view = self._view
-            p_key = (view_key, round(detail, 3))
+            p_key = (view_key, detail)
             if export or self._p_key != p_key:
                 p = watercolor.compose(view, watercolor.detail_amount(detail))
                 if not export:
@@ -4128,7 +4127,7 @@ class AiryGlowEffect(Effect):
         else:
             rgb = core.type_convert(rgb, np.ndarray)
             white = self._resolve_white(rgb, param, efconfig)
-            param_hash = _param_key((amount, radius, threshold, round(white, 6)))
+            param_hash = _param_key((amount, radius, threshold, white))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4373,7 +4372,7 @@ class FlareRemovalEffect(Effect):
         key = getattr(efconfig, "stable_upstream_hash", None)
         if key is None:
             key = getattr(efconfig, "upstream_hash", None)
-        return hash((key, round(float(flare_range), 4)))
+        return _param_key(key, float(flare_range))
 
     @staticmethod
     def _is_stable_frame(efconfig):
@@ -4451,7 +4450,7 @@ class DehazeEffect(Effect):
                 rgb = core.type_convert(rgb, np.ndarray)
                 A = np.asarray(self._resolve_atmospheric_light(rgb, param, efconfig), dtype=np.float32)
             # 推定した A もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に再計算させる。
-            a_key = None if A is None else tuple(round(float(v), 6) for v in A)
+            a_key = None if A is None else tuple(float(v) for v in A)
             param_hash = _param_key((de, a_key))
             if self.hash != param_hash:
                 self.hash = param_hash
@@ -4832,7 +4831,7 @@ class ContrastEffect(Effect):
             pivot = self._resolve_pivot(rgb, param, efconfig)
             # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
             # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
-            param_hash = _param_key((con, round(float(pivot), 6)))
+            param_hash = _param_key((con, float(pivot)))
             if self.hash != param_hash:
                 self.hash = param_hash
                 self.diff = core.adjust_luminance_contrast(rgb, con, c=pivot)
@@ -4869,7 +4868,7 @@ class ClarityEffect(Effect):
             self.hash = None
         else:
             ref_long = _local_contrast_reference_long_side(param, efconfig)
-            param_hash = _param_key((con, round(ref_long, 3)))
+            param_hash = _param_key((con, ref_long))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4893,7 +4892,7 @@ class TextureEffect(Effect):
             self.hash = None
         else:
             ref_long = _local_contrast_reference_long_side(param, efconfig)
-            param_hash = _param_key((con, round(ref_long, 3)))
+            param_hash = _param_key((con, ref_long))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4917,7 +4916,7 @@ class MicroContrastEffect(Effect):
             self.hash = None
         else:
             ref_long = _local_contrast_reference_long_side(param, efconfig)
-            param_hash = _param_key((con, round(ref_long, 3)))
+            param_hash = _param_key((con, ref_long))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -4993,7 +4992,7 @@ class ToneEffect(Effect):
             # 推定値もハッシュに混ぜる。暫定推定が安定推定に差し替わった時に
             # 再計算されないと、ズームを解いても古い効き方のまま残ってしまう。
             param_hash = _param_key((shadow, highlight, mt, white, black,
-                               None if white_point is None else round(float(white_point), 6)))
+                               None if white_point is None else float(white_point)))
             if self.hash != param_hash:
                 self.hash = param_hash
                 rgb = core.type_convert(rgb, np.ndarray)
@@ -5163,7 +5162,7 @@ class CLAHEEffect(Effect):
                 key, _is_stable_frame(efconfig),
                 lambda: _clahe_luma_stats(img),
                 source=_estimate_source_key(efconfig))
-            param_hash = _param_key((ci, tuple(round(float(v), 4) for v in stats)))
+            param_hash = _param_key((ci, tuple(float(v) for v in stats)))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -6072,7 +6071,7 @@ class OpticalPresetFilterEffect(Effect):
                 angle_shift,
                 focal_override,
                 geometry,
-                round(scale, 6),
+                scale,
             ))
             needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
             if needed:
@@ -6186,13 +6185,13 @@ class LensSimulatorEffect(Effect):
         except Exception:
             disp_snapshot = None
         param_hash = _param_key((
-            coat_label, coat_strength, round(coat_light, 4),
-            round(lateral, 4), round(longitudinal, 4), round(spherical, 4),
-            round(focus_d, 4), round(aperture, 4), round(swirl, 4), round(fringe, 4),
-            round(shaped, 4), str(bokeh_shape), round(bokeh_rim, 4),
-            round(sunstar, 4), round(sunstar_length, 4), round(sunstar_threshold, 4), str(aperture_blades),
+            coat_label, coat_strength, coat_light,
+            lateral, longitudinal, spherical,
+            focus_d, aperture, swirl, fringe,
+            shaped, str(bokeh_shape), bokeh_rim,
+            sunstar, sunstar_length, sunstar_threshold, str(aperture_blades),
             depth_available, getattr(efconfig, "upstream_hash", 0),
-            round(float(getattr(efconfig, "resolution_scale", 1.0)), 4),
+            float(getattr(efconfig, "resolution_scale", 1.0)),
             disp_snapshot,
         ))
         if self.hash == param_hash:
@@ -6839,14 +6838,14 @@ class LightRaysEffect(Effect):
             for key in ('p', 'p1', 'p2'):
                 p = guide.get(key)
                 try:
-                    item.append((round(float(p[0]), 6), round(float(p[1]), 6)))
+                    item.append((float(p[0]), float(p[1])))
                 except Exception:
                     item.append(None)
             if 'angle' in guide:
-                item.append(round(float(guide.get('angle')), 4))
+                item.append(float(guide.get('angle')))
             guide_params = guide.get('params')
             if isinstance(guide_params, dict):
-                item.append(tuple(sorted((str(k), round(float(v), 4)) for k, v in guide_params.items())))
+                item.append(tuple(sorted((str(k), float(v)) for k, v in guide_params.items())))
             items.append(tuple(item))
         return tuple(items)
 
@@ -6926,11 +6925,11 @@ class LightRaysEffect(Effect):
             disp_snapshot = tuple(params.get_disp_info(view))
         except Exception:
             disp_snapshot = None
-        values = tuple(round(float(self._get_param(param, key)), 4) for key in self._SLIDER_KEYS)
+        values = tuple(float(self._get_param(param, key)) for key in self._SLIDER_KEYS)
         color_values = (
-            round(float(self._get_param(param, 'light_ray_color_hue')), 4),
-            round(float(self._get_param(param, 'light_ray_color_lum')), 4),
-            round(float(self._get_param(param, 'light_ray_color_sat')), 4),
+            float(self._get_param(param, 'light_ray_color_hue')),
+            float(self._get_param(param, 'light_ray_color_lum')),
+            float(self._get_param(param, 'light_ray_color_sat')),
         )
         param_hash = _param_key((
             self._guide_hash(guides),
@@ -6938,7 +6937,7 @@ class LightRaysEffect(Effect):
             color_values,
             disp_snapshot,
             getattr(efconfig, 'upstream_hash', 0),
-            round(float(getattr(efconfig, 'resolution_scale', 1.0)), 4),
+            float(getattr(efconfig, 'resolution_scale', 1.0)),
         ))
         if self.hash == param_hash:
             return self.diff
@@ -7003,7 +7002,7 @@ class UnsharpMaskEffect(Effect):
             # sigma は画像ピクセル単位。表示スケール(export=1.0, fit プレビュー<1)を掛けて
             # プレビューと書き出しで見た目の半径を揃える。
             disp_scale = float(efconfig.disp_info[4])
-            param_hash = _param_key((amount, sigma, round(disp_scale, 6)))
+            param_hash = _param_key((amount, sigma, disp_scale))
             if self.hash != param_hash:
                 self.hash = param_hash
 
@@ -7584,7 +7583,7 @@ class PaperPrintEffect(Effect):
         scene_referred = bool(getattr(efconfig, 'scene_referred', False))
         # 肩の設定が変わると、肩を通した値 d も紙の白の逆変換も変わる
         shoulder_key = (highlight_shoulder.highlight_shoulder_enabled(), highlight_shoulder.shoulder_params_from_config())
-        param_hash = _param_key((paper, print_size, light, tone, dust, tuple(round(v, 4) for v in coords), crop_rect, (h, w),
+        param_hash = _param_key((paper, print_size, light, tone, dust, tuple(coords), crop_rect, (h, w),
                            getattr(efconfig, 'upstream_hash', None), scene_referred, shoulder_key))
         if self.hash != param_hash:
             self.hash = param_hash
@@ -7776,10 +7775,10 @@ class LensGhostEffect(Effect):
         param_hash = _param_key((
             'lens_ghost', target,
             tuple((
-                round(float(L['pos'][0]), 6), round(float(L['pos'][1]), 6),
-                tuple(round(float((L.get('params') or {}).get(k, 0.0)), 6) for k in self._SLIDER_KEYS),
+                float(L['pos'][0]), float(L['pos'][1]),
+                tuple(float((L.get('params') or {}).get(k, 0.0)) for k in self._SLIDER_KEYS),
             ) for L in lights),
-            round(res, 4),
+            res,
             params.get_disp_info(view),   # zoom/pan/Ge でビューが変われば再描画(表示位置追従)
             getattr(efconfig, 'upstream_hash', 0),
         ))

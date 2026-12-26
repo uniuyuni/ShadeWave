@@ -79,10 +79,10 @@ def display_value(y, axis):
 
 
 def axis_key(axis):
-    """エフェクトのハッシュ用。軸が変われば値も変わる(丸めて浮動小数の揺れを避ける)。"""
+    """エフェクトのハッシュ用。軸が変われば値も変わる。"""
     if axis is None:
         return None
-    return tuple(round(float(v), 9) for v in axis)
+    return tuple(float(v) for v in axis)
 
 
 def build_tone_table(point_list, axis):
