@@ -424,8 +424,9 @@ class ImageSet:
             if cwidth > cheight:
                 img_array = img_array[:cheight, :cwidth]
             else:
-                # 回転させる。rot90 の view のまま後段に渡すと並びに沿わない走査になって遅いので、ここで連続配列にする
-                img_array = np.ascontiguousarray(np.rot90(img_array)[-cheight:, :cwidth])
+                # 回転させる。np.rot90 の view のまま後段に渡すと並びに沿わない走査になって遅いので、ここで連続配列にする。
+                # np.rot90(img)[-cheight:, :cwidth] と同じ画素を、切り出してから cv2 で回して 1 回の写しで作る
+                img_array = cv2.rotate(img_array[:cwidth, :cheight], cv2.ROTATE_90_COUNTERCLOCKWISE)
             
             # ホワイトバランス定義
             img_array = self._apply_whitebalance(img_array, raw, exif_data, param)
