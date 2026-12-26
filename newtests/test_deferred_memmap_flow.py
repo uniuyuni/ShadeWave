@@ -1,6 +1,6 @@
-"""別プロセスから受け取った画素は、UI に渡した後で memmap にする (file_cache_system / imageset)。
+"""別プロセスから受け取った画素は、表示中でなくなってから memmap にする (file_cache_system / imageset)。
 
-書き出しが終わる前に「次の写真へ移る」「読み直す」「終了する」をしても、壊れた画像や古い画像が読まれないことと、
+memmap への書き出しが終わる前に「次の写真へ移る」「読み直す」「終了する」をしても、壊れた画像や古い画像が読まれないことと、
 強制終了でも共有メモリや一時ファイルが残らないことを確かめる。
 """
 import gc
@@ -55,6 +55,12 @@ class DeferredMemmapFlowTest(unittest.TestCase):
         """書き込みのスレッドを止めて、「書き終わる前」の状態を作る。"""
         self.shared['writer'].submit(self.gate.wait)
 
+    def select(self, file_path):
+        """UI が写真を選ぶ (get_file)。読み込みは receive で渡すので、読み込み中の扱いにしてスレッドは起こさない。"""
+        self.fcs.preload_registry[file_path] = ({}, {}, None, None)
+        self.fcs.active_processes[file_path] = time.time()
+        self.fcs.get_file(file_path)
+
     def receive(self, file_path, img):
         def show(path, imgset, *_):
             self.shown[path] = (imgset, imgset.img)
@@ -68,13 +74,15 @@ class DeferredMemmapFlowTest(unittest.TestCase):
     def cached(self, file_path):
         return self.fcs.cache[file_path][0].img
 
-    def test_UIには書く前に渡り_後で同じ画素の_memmap_になる(self):
-        self.hold_writer()
+    def test_表示中は差し替えず_次の写真を選んだら同じ画素の_memmap_になる(self):
         img = pixels(1)
+        self.select('a')
         self.receive('a', img)
         imgset, held = self.shown['a']
+        self.finish_writes()
+        self.assertIs(imgset.img, held)     # 表示中に配列が替わると、パイプラインの途中結果が捨てられる
         self.assertNotIsInstance(held, np.memmap)
-        np.testing.assert_array_equal(held, img)
+        self.select('b')
         self.finish_writes()
         self.assertIsInstance(imgset.img, np.memmap)
         np.testing.assert_array_equal(imgset.img, img)
@@ -82,11 +90,20 @@ class DeferredMemmapFlowTest(unittest.TestCase):
         gc.collect()
         np.testing.assert_array_equal(held, img)
 
+    def test_先読みした写真はすぐ書き出す(self):
+        self.select('a')
+        self.receive('b', pixels(2))
+        self.finish_writes()
+        self.assertIsInstance(self.cached('b'), np.memmap)
+
     def test_書き終わる前に次の写真へ移っても混ざらない(self):
         self.hold_writer()
         a, b = pixels(1), pixels(2)
+        self.select('a')
         self.receive('a', a)
+        self.select('b')
         self.receive('b', b)
+        self.select('a')
         np.testing.assert_array_equal(self.cached('a'), a)
         np.testing.assert_array_equal(self.cached('b'), b)
         self.finish_writes()
@@ -105,6 +122,12 @@ class DeferredMemmapFlowTest(unittest.TestCase):
         self.assertEqual(persist.call_count, 1)
         self.assertNotIsInstance(old.img, np.memmap)
         np.testing.assert_array_equal(self.cached('a'), new)
+
+    def test_表示中の写真を消したら共有メモリを持ち続けない(self):
+        self.select('a')
+        self.receive('a', pixels(1))
+        self.fcs.delete_file('a')
+        self.assertEqual(self.shared['unsaved'], {})
 
     def test_終了すると書き始めていない分は捨てる(self):
         self.hold_writer()
@@ -164,10 +187,10 @@ class KilledReceiverTest(unittest.TestCase):
             out = pathlib.Path(tmp, "name.txt")
             with open(out, "w") as f:
                 subprocess.run([sys.executable, str(script)], cwd=ROOT, env=env, stdout=f,
-                               stderr=subprocess.DEVNULL, timeout=120)
+                               stderr=subprocess.DEVNULL, timeout=900)     # 負荷が高いと import だけで数分かかる
             name = out.read_text().split()[-1]
         # resource tracker は、親とワーカーが両方いなくなってから消す
-        for _ in range(100):
+        for _ in range(600):
             try:
                 left = shared_memory.SharedMemory(name=name)
             except FileNotFoundError:

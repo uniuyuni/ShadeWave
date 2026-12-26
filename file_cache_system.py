@@ -33,8 +33,21 @@ def _load_stall_warn_seconds():
 _MEMMAP_MIN_BYTES = 32 * 1024 * 1024
 
 
+def _persist_others(shared_resources):
+    """共有メモリのままの画像のうち、選択中の写真でないものを memmap への書き出しに回す。
+
+    選択中の写真は差し替えない。パイプラインは配列が替わる (id が変わる) と途中結果を捨てるので、
+    表示中に差し替えると最初の編集が全段の再計算になる。
+    """
+    with shared_resources['cache_lock']:
+        unsaved = shared_resources['unsaved']
+        others = [(path, unsaved.pop(path)) for path in list(unsaved) if path != shared_resources['current']]
+    for path, (imgset, img) in others:
+        shared_resources['writer'].submit(_persist_cached_image, shared_resources, path, imgset, img)
+
+
 def _persist_cached_image(shared_resources, file_path, imgset, img):
-    """別プロセスから共有メモリで受け取った画素を、UI に渡した後で memmap に置き換える。
+    """別プロセスから共有メモリで受け取った画素を memmap に置き換える。
     中身は同じなので、置き換えの前後どちらを掴んだ処理も同じ画素を読む。失敗したら共有メモリのまま使う。
     """
     with shared_resources['cache_lock']:
@@ -139,6 +152,8 @@ def _task_callback(file_callbacks, shared_resources, future):
                     logging.exception("FCS: failed to carry over existing history for %s", file_path)
 
             shared_resources['cache'][file_path] = (imgset, exif_data, param.copy(), current_history)
+            if pending is not None:
+                shared_resources['unsaved'][file_path] = (imgset, pending)
 
         # コールバックを実行
         # 注意: このコールバックは executor のワーカースレッド上で直接呼び出される。
@@ -146,14 +161,11 @@ def _task_callback(file_callbacks, shared_resources, future):
         # メインスレッドへマーシャリングする責任を持つ（file_cache_system は Kivy 非依存）。
         # ロックは保持しない: コールバックは重い処理を行いうるため critical section の外で実行する。
         callback = file_callbacks.get(file_path, None)
-        try:
-            if callback:
-                callback(file_path, imgset, exif_data, param, current_history, stage)
-                logging.info(f"FCS Callback executed for {file_path}, stage={stage}")
-        finally:
-            if pending is not None:
-                shared_resources['writer'].submit(
-                    _persist_cached_image, shared_resources, file_path, imgset, pending)
+        if callback:
+            callback(file_path, imgset, exif_data, param, current_history, stage)
+            logging.info(f"FCS Callback executed for {file_path}, stage={stage}")
+        if pending is not None:
+            _persist_others(shared_resources)     # 先読みした写真はここで書き出しに回る
 
     except Exception as e:
         logging.error(f"FCS: {str(e)}")
@@ -342,6 +354,9 @@ class FileCacheSystem:
             'active_processes': {},
             'process_queue_flag': False,
             'executor': self.ppe,
+            # 共有メモリのままの画像 {file_path: (imgset, img)} と、選択中の写真
+            'unsaved': {},
+            'current': None,
             # 受け取った画素を後から memmap に書くスレッド (1 本。ディスクへの書き込みを重ねない)
             'writer': ThreadPoolExecutor(max_workers=1, thread_name_prefix="fcs-writer"),
             # 'cache' 辞書はThreadPoolExecutorの完了コールバックスレッドと
@@ -394,6 +409,11 @@ class FileCacheSystem:
             FileNotFoundError: キャッシュにも先行読み込み登録もされていない場合
         """
         result = (None, None)
+
+        # 選択が移ったので、前の写真を memmap への書き出しに回す (読み込みより先に選択中を決める)
+        with self.cache_lock:
+            self.shared_resources['current'] = file_path
+        _persist_others(self.shared_resources)
 
         # 先行読み込み登録がある場合
         if file_path in self.preload_registry:
@@ -660,6 +680,7 @@ class FileCacheSystem:
         with self.cache_lock:
             if file_path in self.cache:
                 del self.cache[file_path]
+                self.shared_resources['unsaved'].pop(file_path, None)     # 共有メモリを放す
 
 
     def delete_file(self, file_path):
