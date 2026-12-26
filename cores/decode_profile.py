@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# V10L が highlight_mode=3 の既定になった版。これより古いと旧復元・トーンマップなしの絵になる
-MIN_LIBRAW_ENHANCED = (0, 16, 0)
+# defringe(color_matrix=) が入った版 (V10L が highlight_mode=3 の既定になったのは 0.16.0)
+MIN_LIBRAW_ENHANCED = (0, 18, 0)
 
 HIGHLIGHT_MODE = 3
 
@@ -79,11 +79,13 @@ def sensor_saturation_level(raw):
     return float(raw.highlight_stage_saturation_level(HIGHLIGHT_MODE))
 
 
-def apply_chroma_stages(raw, img_cam):
+def apply_chroma_stages(raw, img_cam, color_matrix=None):
     """カメラ RGB 上の色収差の後処理 (デフリンジ)。
 
     デコーダーがデコード中に掛けるのと同じ値・同じ実装・同じ固定の基準 (画面の中の1画素や、
     画面が暗いことに左右されないように。設計書 docs/chroma-correction-v2-design.md §3)。
+    color_matrix (3x4) を渡すと、デフリンジの直後に同じ呼び出しの中で掛ける
+    (apply_profile_stage とビット一致、作業用の写しが要らない)。
     """
     d = DEFRINGE_STAGE
     return raw.defringe(
@@ -96,6 +98,7 @@ def apply_chroma_stages(raw, img_cam):
         green_strength=d.green_strength,
         reference_level=sensor_saturation_level(raw),
         edge_reference=d.edge_reference,
+        color_matrix=color_matrix,
     )
 
 
@@ -124,9 +127,8 @@ def decode(raw, *, preprocess=False):
     import libraw_enhanced as lre
     if tuple(int(p) for p in lre.__version__.split(".")[:3]) < MIN_LIBRAW_ENHANCED:
         raise RuntimeError(
-            f"libraw_enhanced が古いです: {lre.__version__} ({lre.__file__})。0.16.0 以上が必要です")
+            f"libraw_enhanced が古いです: {lre.__version__} ({lre.__file__})。0.18.0 以上が必要です")
     img = raw.postprocess(**postprocess_kwargs(lre, preprocess=preprocess))
     if preprocess:
         return img
-    img = apply_chroma_stages(raw, img)
-    return apply_profile_stage(img, raw.color_matrix_prophoto, inplace=True)
+    return apply_chroma_stages(raw, img, color_matrix=raw.color_matrix_prophoto)
