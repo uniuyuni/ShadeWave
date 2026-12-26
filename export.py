@@ -6,6 +6,7 @@ import json
 import exiftool
 import struct
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from effect_backends import colour_functions_adapter as colour_functions
 import pyvips
 import subprocess
@@ -336,6 +337,27 @@ def _profile_colourspace_name(icc_profile):
     return _ICC_PROFILE_ALIASES.get(icc_profile, icc_profile)
 
 
+# 帯 1 本の画素数。小さいほど作業用の配列 (帯 × スレッド数) のメモリが減る。
+_BAND_PIXELS = 1 << 18
+
+
+def _map_bands(func, img, out=None):
+    """画素ごとに独立な変換 func を、画素の帯に分けて並列に掛ける。結果は float32 の out (省略時は新しい配列)。
+    行列の積 (BLAS) は分割すると丸めが一括と変わるので、ここには通さない。
+    """
+    flat = img.reshape(-1, 3)
+    if out is None:
+        out = np.empty(img.shape, dtype=np.float32)
+    flat_out = out.reshape(-1, 3)
+
+    def run(i):
+        flat_out[i:i + _BAND_PIXELS] = func(flat[i:i + _BAND_PIXELS])
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        list(pool.map(run, range(0, len(flat), _BAND_PIXELS)))     # list で例外を受け取る
+    return out
+
+
 def _convert_to_profile_linear(img, icc_profile, apply_gamut_mapping=True):
     colourspace_name = _profile_colourspace_name(icc_profile)
     if colourspace_name in colour_functions.RGB_COLOURSPACES:
@@ -348,7 +370,7 @@ def _convert_to_profile_linear(img, icc_profile, apply_gamut_mapping=True):
             apply_gamut_mapping=False,
         )
         if apply_gamut_mapping:
-            out = colour_functions.compress_negative_display_gamut(out)
+            return _map_bands(colour_functions.compress_negative_display_gamut, out)
         return out.astype(np.float32)
 
     matrix, _white_xyz = _icc_profile_matrix_and_whitepoint(icc_profile)
@@ -405,8 +427,8 @@ def _convert_export_color(img, format, icc_profile, scene_referred=False):
             matrix = _export_profile_rgb_to_xyz_d65(icc_profile)
             if matrix is not None:
                 img = hue_clip.hue_preserving_clip_linear(img, matrix, inplace=True)
-        img = _encode_profile_transfer(img, icc_profile)
-        img = np.clip(img, 0, 1) # ここじゃないとダメ
+        # 前の段で作った配列なので、同じ場所に書き戻す。clip はここじゃないとダメ
+        img = _map_bands(lambda band: np.clip(_encode_profile_transfer(band, icc_profile), 0, 1), img, out=img)
     return img
 
 
