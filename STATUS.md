@@ -12,11 +12,11 @@
 
 | 対象 | 確認値 | 正本 |
 |---|---|---|
-| ShadeWaveアプリ | 3.22.5 | `define.py` の `VERSION` |
+| ShadeWaveアプリ | 3.23.0 | `define.py` の `VERSION` |
 | libraw_enhanced | 0.14.5 | `external/libraw_enhanced/libraw_enhanced/_version.py` |
 | pixi workspace | 0.1.0 | `pixi.toml`。アプリ版とは別 |
 
-RAW読込時のセンサー情報取得・保持を追加。ハイライト復元の画像処理候補は引き続き試作段階。詳細は個別statusへ記載。
+3.23.0 で RAW デコードを PV3 だけにした (libraw_enhanced 0.16.0 以上が必要。それより古いと現像はエラー)。RAW読込時のセンサー情報取得・保持を追加。ハイライト復元の画像処理候補は引き続き試作段階。詳細は個別statusへ記載。
 
 ## 個別作業
 

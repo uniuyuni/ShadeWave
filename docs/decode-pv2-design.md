@@ -1,5 +1,7 @@
 # デコード処理の見直し (PV2) 設計: ハイライト/トーン処理 (A) と色変換 (B)
 
+> 2026-12-26 追記: **PV1・PV2 は削除した。現行は PV3 だけ** (libraw_enhanced 0.16.0 の方式3 = V10L 復元をカメラ RGB で受け取り、色収差段と行列だけを ShadeWave で掛ける。ShadeWave 側のハイライト段は無い。定義は `cores/decode_profile.py`)。以下は当時の記録。
+
 状態: **承認済み。段階0〜1 完了、段階2 実装中**。2026-11-07 (§2・§3.3・§5.2 は段階2の実測で 2026-11-08 に改訂)。
 基準点: libraw_enhanced タグ `v0.11.13` (3bb0eb1、GitHub に push 済み)、ShadeWave v3.20.1。段階2: libraw_enhanced 0.12.1、ShadeWave v3.21.0。
 
