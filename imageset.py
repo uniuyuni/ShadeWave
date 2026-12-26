@@ -620,4 +620,9 @@ class ImageSet:
     def load(self, preload_result, file_path, exif_data, param):
         if not isinstance(preload_result, list):
             return
-        file_cache_system.run_method(self, preload_result[len(preload_result)-1].worker, config._config, None, file_path, exif_data, param)
+        worker = preload_result[len(preload_result)-1].worker
+        # _load_raw_full は別プロセスへ渡すための共有メモリを作る。ここは self.img をそのまま使うので
+        # 作らない (作ると受け取り手が無く、アプリ終了まで残る)。
+        if worker == "_load_raw_full":
+            worker = "_load_raw_process"
+        file_cache_system.run_method(self, worker, config._config, None, file_path, exif_data, param)
