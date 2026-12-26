@@ -4,6 +4,7 @@ import numpy as np
 from enum import Enum
 import os
 import logging
+import weakref
 
 import cores.core as core
 import cores.curve_axis as curve_axis
@@ -653,6 +654,14 @@ class Effect():
     def reeffect(self):
         self.diff = None
         self.hash = None
+
+    # 複数のレベルに同じインスタンスを登録する効果は、使わないレベルを pipeline に飛ばさせる
+    def runs_at(self, param, level):
+        return True
+
+    def leave_level(self, level):
+        """このレベルに前の出力が残っていれば捨てて True (= 下流を作り直す)。"""
+        return False
 
     # 差分の作成
     def make_diff(self, img, param, efconfig):
@@ -7007,6 +7016,13 @@ class UnsharpMaskEffect(Effect):
 
 
 class Mask2Effect(Effect):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # pipeline.pipeline2 が前のフレームのマスク合成の入力を覚える場所 (写真ごとに作り直される)
+        self.composite_states = {}
+        self.composite_chain = ()
+        self.composite_output = None
+
 
     @staticmethod
     def get_param(param, key, default=None):
@@ -7483,6 +7499,7 @@ class VignetteEffect(Effect):
         super().__init__(**kwargs)
         self._vignette_mask_key = None
         self._vignette_mask = None
+        self._input = None   # self.diff を作った入力 (弱参照)
 
     def make_diff(self, rgb, param, efconfig):
         switch_vignette = self._get_param(param, 'switch_vignette')
@@ -7524,8 +7541,11 @@ class VignetteEffect(Effect):
                     vs,
                 )
 
-            self.hash = hash((vi, mask_key, getattr(efconfig, 'upstream_hash', None)))
-            self.diff = backend_vignette.apply_vignette_mask(rgb, self._vignette_mask, vi)
+            param_hash = _param_key(vi, mask_key, getattr(efconfig, 'upstream_hash', None))
+            if self.hash != param_hash or self.diff is None or self._input() is not rgb:
+                self.hash = param_hash
+                self._input = weakref.ref(rgb)
+                self.diff = backend_vignette.apply_vignette_mask(rgb, self._vignette_mask, vi)
         
         return self.diff
     
@@ -7629,6 +7649,7 @@ class LensGhostEffect(Effect):
         super().__init__(**kwargs)
         self.ghost_canvas = None
         self.ghost_callback = ghost_callback
+        self._diff_level = None   # self.diff を作ったレベル
 
     def set_ghost_callback(self, callback):
         self.ghost_callback = callback
@@ -7720,6 +7741,15 @@ class LensGhostEffect(Effect):
         if self.ghost_callback is not None:
             self.ghost_callback(proc, widget)
 
+    def runs_at(self, param, level):
+        return self.target_level(param) == level
+
+    def leave_level(self, level):
+        if self.diff is None or self._diff_level != level:
+            return False
+        self.reeffect()
+        return True
+
     def make_diff(self, rgb, param, efconfig):
         target = self.target_level(param)
         current = getattr(efconfig, 'current_level', None)
@@ -7736,8 +7766,12 @@ class LensGhostEffect(Effect):
         enabled = self._get_param(param, 'lens_ghost_enabled')
         lights = self._lights(param)
         if not enabled or not lights:
+            # 前の出力を持ったままだと、毎フレーム「出力が変わった」と判定されて下流が作り直される
+            self.diff = None
+            self.hash = None
             return None
 
+        self._diff_level = current
         res = float(getattr(efconfig, 'resolution_scale', 1.0))
         param_hash = _param_key((
             'lens_ghost', target,

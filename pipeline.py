@@ -1,11 +1,13 @@
 
 import numpy as np
 import cv2
+import itertools
 import logging
 import json
 import os
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -1252,6 +1254,10 @@ def export_pipeline(img, primary_effects, primary_param, mask_editor2):
     
     return img2
 
+# マスク画像が変わるたびに進む番号 (マスク合成の「前回と同じか」の判定用)
+_composite_versions = itertools.count()
+
+
 def pipeline2(imgc, crop, primary_effects, primary_param, mask_editor2, efconfig, lv1reset=False, processor=None):
     # Initial status is COMPLETE because we start fresh or with completed image
     upstream_status = PipelineStatus.COMPLETE
@@ -1310,11 +1316,20 @@ def pipeline2(imgc, crop, primary_effects, primary_param, mask_editor2, efconfig
     _debug_pipeline_image_stats("primary after lv3", img3, param=primary_param)
 
     # マスクレイヤー
+    # 合成の入力 (下の層・そのマスクの段・マスク画像・描画の指定) が前のフレームと同じなら、下流を作り直さない
+    composites = primary_effects[3]['mask2'].composite_states
+    seen = {}
+    chain = ()
     if mask_editor2 is not None:
         mask_list = mask_editor2.get_mask_list()
         for i, mask in enumerate(mask_list):
             if not mask.is_composit():
                 continue
+
+            state = composites.get(mask)
+            # 下の層の並びが変わった (削除・並べ替えなど) ときは、この層の段も作り直す
+            if state is None or state["below"] != chain:
+                lv1reset = True
             
             # Masks usually are light-weight or handled within their own simple pipeline.
             # Allowing async for masks might be complex due to dependency on 'upstream_status' of the base image?
@@ -1356,15 +1371,45 @@ def pipeline2(imgc, crop, primary_effects, primary_param, mask_editor2, efconfig
                     _mask_geom_param_summary(mask2_param),
                     getattr(efconfig, "resolution_scale", 1.0),
                 )
+            draw_key = repr(sorted(mask2_param.items()))
+            # この層の段がどれも出力しないときは img2 が入力そのもの (chain で追っている)
+            layer_output = img2 if img2 is not img3 else None
+            mask_same = state is not None and np.array_equal(state["mask"], mask_image)
+            key = (
+                mask,
+                efconfig.upstream_hash,
+                draw_key,
+                getattr(efconfig, "resolution_scale", 1.0),
+                state["version"] if mask_same else next(_composite_versions),
+            )
+            # lv1reset はここまでで「下かこの層の段が作り直された」を表す
+            lv1reset = (
+                lv1reset
+                or state is None
+                or state["key"] != key
+                or (state["output"]() if state["output"] is not None else None) is not layer_output
+            )
+            if mask_same:
+                mask_copy = state["mask"]
+            else:
+                # 書き出しは次のフレームが無いので、原寸のマスクは持たない
+                mask_copy = None if efconfig.mode == EffectMode.EXPORT else np.array(mask_image, copy=True)
+            seen[mask] = {
+                "below": chain,
+                "key": key,
+                "version": key[-1],
+                "mask": mask_copy,
+                "output": None if layer_output is None else weakref.ref(layer_output),
+            }
+            chain += (key,)
             img3_before_mask_apply = img3 if not _DEBUG_MASK_GEOMETRY else img3.copy()
             img3 = core.apply_mask_draw_effects(
                 img3, mask_image, img2, mask2_param,
                 resolution_scale=getattr(efconfig, "resolution_scale", 1.0),
             )
             # Mask composition mutates the image between lv3 and pipeline_last.
-            # Treat it as an upstream change so final-stage cached effects do
+            # Mix it into the upstream hash so final-stage cached effects do
             # not reuse a result made from the previous mask position.
-            lv1reset = True
             child_state = tuple(
                 (
                     getattr(child, "mask_id", None),
@@ -1381,7 +1426,7 @@ def pipeline2(imgc, crop, primary_effects, primary_param, mask_editor2, efconfig
                 "mask_composite",
                 getattr(mask, "mask_id", None),
                 child_state,
-                hash(repr(sorted(mask2_param.items()))),
+                hash(draw_key),
             ))
             if _DEBUG_MASK_GEOMETRY:
                 _mask_geom_debug(
@@ -1391,6 +1436,18 @@ def pipeline2(imgc, crop, primary_effects, primary_param, mask_editor2, efconfig
                     _mask_geom_image_stats(img3),
                     _mask_geom_weight_stats(img3 - img3_before_mask_apply),
                 )
+
+    # 層が減った (最後のマスクを消した) 場合も下流を作り直す
+    if primary_effects[3]['mask2'].composite_chain != chain:
+        lv1reset = True
+    primary_effects[3]['mask2'].composite_chain = chain
+    composites.clear()
+    composites.update(seen)
+    # 何も変わっていなければ前の合成結果を返す (下流は入力の同一性でも「変わっていない」と分かる)
+    mask2 = primary_effects[3]['mask2']
+    if chain and not lv1reset and mask2.composite_output is not None:
+        img3 = mask2.composite_output
+    mask2.composite_output = img3 if chain and efconfig.mode != EffectMode.EXPORT else None
 
     efconfig.pipeline_layer_label = previous_layer_label
     return img3, lv1reset
@@ -1519,6 +1576,10 @@ def pipeline_lv1(img, effects, param, efconfig, prev_reset=False, upstream_statu
         overhead_components = {}
         reeffected = False
         reeffect_reason = None
+        if not lv1[n].runs_at(param, 1):
+            if lv1[n].leave_level(1):
+                lv2reset = True
+            continue
         if lv2reset == True:
             if _iter_t0 is not None:
                 _t = time.perf_counter()
@@ -1604,6 +1665,10 @@ def pipeline_lv2(rgb, effects, param, efconfig, prev_reset=False, upstream_statu
         overhead_components = {}
         reeffected = False
         reeffect_reason = None
+        if not lv2[n].runs_at(param, 2):
+            if lv2[n].leave_level(2):
+                lv3reset = True
+            continue
         if lv3reset == True:
             if _iter_t0 is not None:
                 _t = time.perf_counter()
