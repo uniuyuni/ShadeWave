@@ -372,18 +372,12 @@ class ImageSet:
 
             # AI demosaicフラグ
             ai_demosaic = config.get_config('ai_demosaic')
-
             if ai_demosaic:
-                # AIデモザイク時は preprocess=True となり、LibRawの内部処理が途中で終わるため、
-                # LibRaw側の defringe は実質的に機能しません。
-                logging.warning("AI Demosaic is ENABLED. LibRaw's internal defringe will be SKIPPED due to preprocess=True.")
-            else:
-                logging.info("LibRaw internal processing with defringe=True.")
+                # preprocess=True はモザイクまでで返るので、軸上色収差・デフリンジは掛からない
+                logging.warning("AI Demosaic is ENABLED: axial CA cleanup / defringe are not applied.")
 
             # デモザイク、AI demosaicするときは preprocessだけ
-            profile = decode_profile.profile_from_config()
-            logging.info(f"decode process: {profile.id}")
-            img_array = decode_profile.decode(raw, profile, preprocess=ai_demosaic)
+            img_array = decode_profile.decode(raw, preprocess=ai_demosaic)
             try:
                 self.sensor_evidence["signal_metadata"] = deepcopy(raw.signal_metadata)
             except Exception as exc:
@@ -420,34 +414,10 @@ class ImageSet:
                 )
 
                 # ハイライト復元
-                thr = raw.get_threshold()          # maximum / data_maximum の値を取得
                 # RawImage に公開 API が無いので内部の wrapper (旧復元) を直接呼ぶ。V10L はこの経路では使えない。
                 img_array = raw._wrapper.recover_highlights(np.ascontiguousarray(img_array, np.float32))  # threshold=-1 で自動
 
-                if profile.highlight_stage:
-                    # PV2: 通常経路と同じ後段。AI 経路にはマスクが無いので閾値判定。
-                    # 軸上色収差・デフリンジは掛けない (PV1 の AI 経路も掛けていない)。
-                    img_array = decode_profile.apply_highlight_stage(raw, img_array, None)
-                else:
-                    #img_array = raw.tone_mapping(img_array)                 # after_scale=1.0
-                    img_array = raw.enhance_micro_contrast(img_array, threshold=thr, strength=8.0, target_contrast=0.06)
-
-                if profile.profile_stage:
-                    img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto)
-                else:
-                    # 1. LibRaw のマトリクス(D65)から D50 へのブラッドフォード逆変換行列
-                    # D65の影響を打ち消して元の E光源(1,1,1) 状態に戻す
-                    cmat_e = np.dot(color.M_D65_to_D50, raw.color_matrix[:3, :3])
-
-                    # 2. D50のホワイトポイント比率を各行に掛けて、D50基準の順行列にする
-                    D50_wp = np.array([0.96422, 1.00000, 0.82521])
-                    forward_matrix = cmat_e * (D50_wp / cmat_e.sum(axis=1))[:, np.newaxis]
-
-                    # 3. 変換した D50 ForwardMatrix を適用する
-                    img_array = np.dot(img_array, forward_matrix.T)
-
-                    # 色空間変換
-                    img_array = colour_functions.XYZ_to_RGB(img_array, colourspace='ProPhoto RGB', chromatic_adaptation_transform=config.get_config('cat')).astype(np.float32)
+                img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto)
 
             # クロップとexifデータの回転
             top, left, width, height = self._delete_exif_orientation(exif_data)
@@ -469,8 +439,7 @@ class ImageSet:
             Ev = 0
             if config.get_config('raw_auto_exposure') == True:
                 
-                Ev, _ = core.calc_ev_from_image(core.normalize_image(img_array))
-                Ev *= 0.75
+                Ev = 0.75 * core.calc_raw_auto_ev(img_array)
                 
                 # ここで補正
                 print(f"img_array range: [{img_array.min():.4f}, {img_array.max():.4f}]")

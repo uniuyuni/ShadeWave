@@ -484,8 +484,7 @@ def _raw_signature_main(out_json: str, files: list[str]) -> int:
             raw_image = np.ascontiguousarray(raw.raw_image)
             raw_sha = hashlib.sha256(raw_image.tobytes()).hexdigest()
             del raw_image
-            img = raw.postprocess(**decode_profile.postprocess_kwargs(
-                decode_profile.get_profile(decode_profile.PV1), lre))
+            img = raw.postprocess(**decode_profile.postprocess_kwargs(lre))
             img = np.ascontiguousarray(img)
             sub = np.ascontiguousarray(img[::4, ::4], dtype=np.float32)
             flat = sub.reshape(-1, sub.shape[-1]) if sub.ndim == 3 else sub.reshape(-1, 1)

@@ -32,7 +32,7 @@ def _state():
     return {
         "meta": {"libraw": {"sha": "libsha"}, "platform": {"machine": "arm64", "metal_support": True}},
         "images": [{"path": "X-T5/a.RAF", "category": "sky_clip", "raw_sha256": "rawsha",
-                    "variants": {"pv1": _variant(), "rebuild_raw": _variant("bbb")}}],
+                    "variants": {"app": _variant(), "rebuild_raw": _variant("bbb")}}],
     }
 
 
@@ -53,7 +53,7 @@ class CompareLogicTest(unittest.TestCase):
     def test_raw_change_skips_variant_problems(self):
         cur = _state()
         cur["images"][0]["raw_sha256"] = "other"
-        cur["images"][0]["variants"]["pv1"]["sha256"] = "zzz"
+        cur["images"][0]["variants"]["app"]["sha256"] = "zzz"
         problems = H.compare(_state(), cur)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("テスト用 RAW の中身が変わった", problems[0])
@@ -83,7 +83,7 @@ class CompareLogicTest(unittest.TestCase):
 
     def test_all_problems_are_reported_not_only_first(self):
         cur = _state()
-        cur["images"][0]["variants"]["pv1"]["sha256"] = "x"
+        cur["images"][0]["variants"]["app"]["sha256"] = "x"
         cur["images"][0]["variants"]["rebuild_raw"]["sha256"] = "y"
         self.assertEqual(len(H.compare(_state(), cur)), 2)
 

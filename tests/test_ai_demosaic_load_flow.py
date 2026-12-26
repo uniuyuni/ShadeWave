@@ -28,12 +28,6 @@ class _Raw:
         self.calls.append((img.dtype, img.flags.c_contiguous))
         return img + 1.0
 
-    def get_threshold(self):
-        return 1.0
-
-    def enhance_micro_contrast(self, img, **kwargs):
-        return img
-
     def close(self):
         pass
 
@@ -48,11 +42,9 @@ class AiDemosaicLoadFlowTest(unittest.TestCase):
             find_xtrans_offset=None,
         )
         obj = imageset.ImageSet()
-        profile = types.SimpleNamespace(id="test", highlight_stage=False, profile_stage=True)
         with patch.dict(sys.modules, {"helpers.demosaicnet_helper": helper}), \
              patch.object(imageset.lre, "imread", return_value=raw), \
              patch.object(imageset.config, "get_config", side_effect=lambda key: key == "ai_demosaic"), \
-             patch.object(imageset.decode_profile, "profile_from_config", return_value=profile), \
              patch.object(imageset.decode_profile, "decode", return_value=mosaic), \
              patch.object(imageset.sensor_evidence, "collect", return_value={}), \
              patch.object(obj, "_override_exif_size_from_raw_geometry"), \

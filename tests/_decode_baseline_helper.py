@@ -24,7 +24,8 @@ DEFAULT_BASELINE = ROOT / "tests" / "fixtures" / "local" / "decode_baseline.json
 PHOTO_ROOT_ENV = "SHADEWAVE_PHOTO_ROOT"
 DEFAULT_PHOTO_ROOT = "~/Pictures/Photos"
 
-# imageset.py (ShadeWave 3.20.1) の postprocess 引数と同じ。
+# ハイライト方式3 で、デコーダーに色収差の後処理と ProPhoto 化まで任せた引数 (アプリは同じ処理を
+# cores/decode_profile.py でデコーダーの外に分けて掛ける)。
 # enum は JSON に残すため名前で持ち、デコード時に lre の値へ解決する。
 _BASE_KWARGS = {
     "output_color": ("ColorSpace", "ProPhotoRGB"),
@@ -33,7 +34,7 @@ _BASE_KWARGS = {
     "use_camera_wb": True,
     "gamma": [1.0, 1.0],
     "half_size": False,
-    "highlight_mode": 5,
+    "highlight_mode": 3,
     "defringe": True,
     "defringe_green": True,
     "lateral_ca_correction": True,
@@ -44,14 +45,14 @@ _BASE_KWARGS = {
 
 # 変種名 → 基本引数への上書き
 _VARIANT_OVERRIDES = {
-    "pv1": {},
+    "app": {},
     "rebuild_prophoto": {"highlight_mode": 3},
     "rebuild_raw": {"highlight_mode": 3, "output_color": ("ColorSpace", "Raw")},
     "preprocess": {"preprocess": True},
     # 倍率色収差の補正だけを切った変種。「倍率色収差の推定を入れ替えても、それ以外の処理は変わらない」ことの証明に使う
-    "pv1_no_lateral": {"lateral_ca_correction": False},
+    "app_no_lateral": {"lateral_ca_correction": False},
     # 軸上色収差・デフリンジだけを切った変種。「色収差の後処理の正規化を変えても、それ以外の処理は変わらない」ことの証明に使う
-    "pv1_no_chroma": {"axial_ca_correction": False, "defringe": False, "defringe_green": False},
+    "app_no_chroma": {"axial_ca_correction": False, "defringe": False, "defringe_green": False},
     "rebuild_raw_no_lateral": {"highlight_mode": 3, "output_color": ("ColorSpace", "Raw"),
                                "lateral_ca_correction": False},
 }

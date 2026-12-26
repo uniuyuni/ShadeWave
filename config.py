@@ -22,11 +22,6 @@ def init_config(widget):
         'preview_size': 640,
         'ai_demosaic': False,
         'raw_auto_exposure': True,
-        # RAW デコード処理。"pv1" = 従来のデコード (libraw_enhanced が ProPhoto まで仕上げる)、
-        # "pv2" = 信号だけを受け取り、ハイライト段とプロファイル段 (行列) を ShadeWave 側で掛ける。
-        # config.json を書き換えてアプリを再起動すると切り替わる。画像ごとにはまだ保存しない。
-        # (docs/decode-pv2-design.md §3.3 / §7)
-        'decode_process': "pv1",
         'scale_threshold': 0.5,
         'inpaint_resize_limit': 1024,
         'inpaint_use_realesrgan': True,

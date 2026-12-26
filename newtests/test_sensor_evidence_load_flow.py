@@ -43,7 +43,7 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         obj.file_path = '/tmp/example.raw'
         pixels = np.arange(18, dtype=np.float32).reshape(2, 3, 3)
 
-        def decode(r, profile, preprocess):
+        def decode(r, preprocess):
             if hasattr(r, 'sensor_metadata'):
                 r.sensor_metadata['geometry']['raw_width'] = 999
             r.signal_metadata = {'normalization': 'actual', 'white_balance': [1, 2, 3, 4]}
@@ -54,7 +54,6 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
 
         patches = [patch.object(imageset.lre, 'imread', return_value=raw),
                    patch.object(imageset.config, 'get_config', side_effect=config),
-                   patch.object(imageset.decode_profile, 'profile_from_config', return_value=type('Profile', (), {'id': 'test'})()),
                    patch.object(imageset.decode_profile, 'decode', side_effect=decode),
                    patch.object(obj, '_override_exif_size_from_raw_geometry'),
                    patch.object(obj, '_delete_exif_orientation', return_value=(0, 0, 3, 2)),

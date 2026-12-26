@@ -11,11 +11,10 @@
 
 重いテスト (SHADEWAVE_RUN_DECODE_BASELINE=1 のときだけ。実写の RAF が必要):
   - 実写 (_DSF6101) でも、基準に画像自身の最大値・輪郭の最大値を渡すと渡さないときとビット単位で同じ
-  - PV1 のデコーダー内蔵の基準 (raw.chroma_reference_level) が、全画像で PV2 の基準と同じ値
-  - PV2 の色収差の後処理 (RawImage 経由) が、固定の基準を渡した単体呼び出しと同じ出力を返す
+  - デコーダー内蔵の基準 (raw.chroma_reference_level、方式3) が、全画像で sensor_saturation_level と同じ値
+  - 色収差の後処理 (RawImage 経由) が、固定の基準を渡した単体呼び出しと同じ出力を返す
   - 実写でも、離れた場所に明るい画素を 1 つ足しても、ほかの場所の結果が変わらない
   - 夜景 (_DSF5550): 基準を渡したとき、光源のまわりの紫の縁が減る。切り抜きを tests/results/chroma_reference/ に出す
-  - PV2 が渡す飽和値の基準が、実際の飽和した領域がハイライト段を通った値に近い
 """
 import os
 import pathlib
@@ -188,18 +187,14 @@ def _find_raf(name):
     return None
 
 
-def _decode_pv2_after_highlight(path):
-    """PV2 のデコード → ハイライト段まで。(信号, 飽和値の基準, しきい値, ハイライトのマスク, ハイライト段の前の信号)。"""
+def _decode_signal(path):
+    """デコード (色収差段の前のカメラ RGB) と、飽和値の基準。"""
     import libraw_enhanced as lre
-    profile = D.get_profile(D.PV2)
     with H.suppress_native_output():
         with lre.imread(str(path)) as raw:
-            before = raw.postprocess(**D.postprocess_kwargs(profile, lre))
-            mask = raw.highlight_mask
-            after = D.apply_highlight_stage(raw, before, mask)
-            level = D.sensor_saturation_level_after_highlight_stage(raw)
-            threshold = raw.get_threshold()
-    return after, level, threshold, mask, before
+            img = raw.postprocess(**D.postprocess_kwargs(lre))
+            level = D.sensor_saturation_level(raw)
+    return img, level
 
 
 @unittest.skipUnless(os.environ.get("SHADEWAVE_RUN_DECODE_BASELINE") == "1" and LibRawWrapper is not None,
@@ -213,11 +208,11 @@ class ReferenceRealImageTest(unittest.TestCase):
             path = _find_raf(name)
             if path is None:
                 raise unittest.SkipTest(f"{name} の RAF が無い")
-            cls._cache[name] = _decode_pv2_after_highlight(path)
+            cls._cache[name] = _decode_signal(path)
         return cls._cache[name]
 
     def test_実写でも基準に自身の最大値を渡すとビット単位で同じ(self):
-        img, level, _, _, _ = self._signal("_DSF6101.RAF")
+        img, level = self._signal("_DSF6101.RAF")
         max_g = float(img[..., 1].max())
         self.assertGreaterEqual(max_g, 0.75, "この画像は scene_highlight_gate が 1 のはず")
         for label, gpu in (("gpu", True), ("cpu", False)):
@@ -232,19 +227,18 @@ class ReferenceRealImageTest(unittest.TestCase):
                 self.assertTrue(np.array_equal(got_d, base_d))
                 self.assertGreater(_changed(base_d, base_a), 1000)
 
-    def test_PV2_の色収差の後処理は固定の基準を渡している(self):
+    def test_色収差の後処理は固定の基準を渡している(self):
         """ライブラリの高水準 API (RawImage) を通る apply_chroma_stages の出力が、固定の基準
-        (飽和値の基準と輪郭の基準) を渡した単体呼び出しとビット単位で同じ。PV1 と同じ呼び出し
-        (基準なし) とは違う。"""
+        (飽和値の基準と輪郭の基準) を渡した単体呼び出しとビット単位で同じ。基準なしの呼び出し
+        とは違う。"""
         import libraw_enhanced as lre
         path = _find_raf("_DSF6101.RAF")
         if path is None:
             self.skipTest("_DSF6101.RAF が無い")
         with H.suppress_native_output():
             with lre.imread(str(path)) as raw:
-                img = raw.postprocess(**D.postprocess_kwargs(D.get_profile(D.PV2), lre))
-                img = D.apply_highlight_stage(raw, img, raw.highlight_mask)
-                level = D.sensor_saturation_level_after_highlight_stage(raw)
+                img = raw.postprocess(**D.postprocess_kwargs(lre))
+                level = D.sensor_saturation_level(raw)
                 got = D.apply_chroma_stages(raw, img)
         w = _wrapper(True)
         axial = _quiet(w.ca_axial_cleanup, img, reference_level=level, **_AXIAL)
@@ -254,15 +248,14 @@ class ReferenceRealImageTest(unittest.TestCase):
         legacy = _quiet(w.defringe, _quiet(w.ca_axial_cleanup, img, **_AXIAL), **_DEFRINGE)
         self.assertGreater(_changed(got, legacy), 1000)
 
-    def test_PV1_のデコーダーが使った基準と_PV2_の基準が全画像で同じ(self):
-        """PV1 のデコード (highlight_mode 5、デコーダー内蔵の基準) が使った reference_level
-        (raw.chroma_reference_level) が、ShadeWave が PV2 に渡す sensor_saturation_level_after_highlight_stage
-        と同じ float になる (テストセット全画像)。PV1 はデコード後の同じ raw で ShadeWave の関数を呼んで比べる
-        (threshold は decode の方式によらないので、PV2 のデコードを別にする必要はない)。"""
+    def test_デコーダーが使った基準と_sensor_saturation_level_が全画像で同じ(self):
+        """デコード中に色収差段を掛けたとき (方式3) にデコーダーが使った reference_level
+        (raw.chroma_reference_level) が、ShadeWave が渡す sensor_saturation_level と同じ float になる
+        (テストセット全画像)。"""
         import libraw_enhanced as lre
         if not H.DEFAULT_MANIFEST.is_file():
             self.skipTest("画像一覧が無い")
-        pv1 = D.postprocess_kwargs(D.get_profile(D.PV1), lre)
+        kwargs = {**D.postprocess_kwargs(lre), "axial_ca_correction": True, "defringe": True, "defringe_green": True}
         seen = 0
         for im in H.load_manifest():
             path = H.photo_root() / im["path"]
@@ -271,9 +264,9 @@ class ReferenceRealImageTest(unittest.TestCase):
             with self.subTest(image=path.name):
                 with H.suppress_native_output():
                     with lre.imread(str(path)) as raw:
-                        raw.postprocess(**pv1)
+                        raw.postprocess(**kwargs)
                         in_decode = raw.chroma_reference_level
-                        shadewave = D.sensor_saturation_level_after_highlight_stage(raw)
+                        shadewave = D.sensor_saturation_level(raw)
                 self.assertIsNotNone(in_decode)
                 self.assertEqual(np.float32(in_decode), np.float32(shadewave),
                                  f"{in_decode!r} vs {shadewave!r}")
@@ -281,7 +274,7 @@ class ReferenceRealImageTest(unittest.TestCase):
         self.assertGreater(seen, 0)
 
     def test_実写でも離れた明るい画素1つに左右されない(self):
-        img, level, _, _, _ = self._signal("_DSF6101.RAF")
+        img, level = self._signal("_DSF6101.RAF")
         h, w_ = img.shape[:2]
         bright = img.copy()
         bright[0, 0] = 50.0
@@ -307,7 +300,7 @@ class ReferenceRealImageTest(unittest.TestCase):
         """_DSF5550 (花火)。光源のまわりの輪で、紫の縁の量が入力より 25% 以上減る。
         さらに、同じ画像を暗くした版 (画面全体の最大の G が 0.5 で scene_highlight_gate が 0 になる) でも、
         基準ありは基準なしと同じかそれ以上に紫の縁を減らす。切り抜きと数値を tests/results/chroma_reference/ に残す。"""
-        img, level, _, _, _ = self._signal("_DSF5550.RAF")
+        img, level = self._signal("_DSF5550.RAF")
         edge = D.DEFRINGE_STAGE.edge_reference
         w = _wrapper(True)
 
@@ -372,22 +365,6 @@ class ReferenceRealImageTest(unittest.TestCase):
             for i, t in enumerate(tiles):
                 sheet.paste(t, (i * (2 * half * zoom + 8), 0))
             sheet.save(RESULTS / f"night_crop_{k + 1}_y{y}_x{x}.png")
-
-    def test_飽和値の基準が実際の飽和領域のハイライト段通過後の値に近い(self):
-        """PV2 が渡す reference_level は、実際に飽和した領域 (ハイライトのマスクが濃く、飽和の平らな部分に
-        ある画素) がハイライト段を通った後の G の中央値に対して、0〜15% 高い (飽和値は 1 / threshold が
-        おおよその値なので、少し高く出る)。画像の最大値ではない。"""
-        for name in ("_DSF6101.RAF", "_DSF6694.RAF"):
-            with self.subTest(image=name):
-                after, level, threshold, mask, before = self._signal(name)
-                g = before[..., 1]
-                sel = mask > 0.9
-                plateau = np.percentile(g[sel], 99.5)
-                clipped = sel & (g >= 0.98 * plateau)
-                self.assertGreater(int(clipped.sum()), 1000)
-                actual = float(np.median(after[..., 1][clipped]))
-                self.assertGreaterEqual(level, actual)
-                self.assertLessEqual(level, 1.15 * actual, f"level {level} vs 実際 {actual}")
 
 
 if __name__ == "__main__":

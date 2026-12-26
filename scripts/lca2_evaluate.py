@@ -9,8 +9,8 @@ LCA2 に置き換わった。「libraw」の列がその C++ 版、「ref」の�
 
 画像ごとに RAW を 3 通りにデコードする (出力は Raw、軸上色収差・デフリンジなし)。
   signal  : ハイライト方式 3、倍率色収差の補正なし。参照実装が推定に使う信号と、ハイライトのマスク
-  off     : ハイライト方式 5、倍率色収差の補正なし
-  libraw  : ハイライト方式 5 (PV1)、libraw_enhanced の倍率色収差の補正 (C++ 版 LCA2) あり
+  off     : ハイライト方式 3、倍率色収差の補正なし
+  libraw  : ハイライト方式 3、libraw_enhanced の倍率色収差の補正 (C++ 版 LCA2) あり
 signal から参照実装のモデルを作って off に適用したものが ref。off / libraw / ref の 3 つを、同じ方法で測り直した
 「外側のセルに残ったずれ」(residual_misalignment) と、C++ 版の診断値を表にする。
 段階 a の旧推定 (今は無い) の値は、tests/results/lca2/summary_old_estimator.json があれば「old」の列に出す。
@@ -64,7 +64,7 @@ def _read_metadata_text(path):
 
 def _decode(lre, dp, path, **override):
     """Raw 出力 (カメラ RGB)、軸上色収差・デフリンジなしでデコードする。(画像, raw に残る情報の辞書) を返す。"""
-    kwargs = dp.postprocess_kwargs(dp.get_profile(dp.PV1), lre)
+    kwargs = dp.postprocess_kwargs(lre)
     kwargs.update(output_color=lre.ColorSpace.Raw, axial_ca_correction=False, defringe=False, defringe_green=False)
     kwargs.update(override)
     with H.suppress_native_output(), lre.imread(str(path)) as raw:
@@ -123,7 +123,7 @@ def _crops_image(dp, stem, off, cur, new, matrix):
 def evaluate_image(lre, dp, path, out_dir):
     """1 枚を評価して記録 (辞書) を返す。切り抜きの JPEG も出す。"""
     t0 = time.time()
-    signal, extra = _decode(lre, dp, path, highlight_mode=3, lateral_ca_correction=False, return_highlight_mask=True)
+    signal, extra = _decode(lre, dp, path, lateral_ca_correction=False, return_highlight_mask=True)
     h, w = signal.shape[:2]
     valid = lca.make_valid_mask(extra["mask"], signal.shape)
     cells = lca.estimate_cells(signal, valid)

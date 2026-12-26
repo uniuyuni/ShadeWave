@@ -6,13 +6,12 @@ scripts/chroma_safety_metrics.py、判定そのもののテストは tests/test_
 
     pixi run python scripts/chroma_safety_check.py --set both          # 全部 (時間がかかる)
     pixi run python scripts/chroma_safety_check.py --set chroma --only IMGP1993
-    pixi run python scripts/chroma_safety_check.py --set decode --chains pv1
+    pixi run python scripts/chroma_safety_check.py --set decode
 
 各画像で、補正の連鎖の各段を「その入力」と比べる。
-  PV1 (デコーダーの中): P0 = すべて off、P1 = lateral のみ、P2 = + axial、P3 = + defringe (+green) = 今の PV1
-  PV2 (段階 d): ハイライト段の後に ca_axial_cleanup → defringe を 1 段ずつ掛ける。
-                Q0 = lateral なし、Q1 = lateral あり、Q2 = + axial、Q3 = + defringe。Q は ProPhoto 線形に揃えて比べる
-  段: lateral = P1 vs P0、axial = P2 vs P1、defringe = P3 vs P2、overall = P3 vs P0
+  ca_axial_cleanup → defringe を 1 段ずつ掛ける (アプリと同じ順序・値)。
+  Q0 = lateral なし、Q1 = lateral あり、Q2 = + axial、Q3 = + defringe。Q は ProPhoto 線形に揃えて比べる
+  段: lateral = Q1 vs Q0、axial = Q2 vs Q1、defringe = Q3 vs Q2、overall = Q3 vs Q0
 倍率色収差 (指標 5) は effect_backends/lateral_ca_reference.py の residual_misalignment で、補正後に残ったずれが
 補正なし + LATERAL_TOLERANCE_PX 以下か (補正をスキップ・失敗した画像は補正前後がビット単位で同じか) を見る。
 
@@ -63,25 +62,6 @@ _PROPHOTO_TO_SRGB = np.array([[2.0365, -0.7376, -0.2993], [-0.2257, 1.2232, 0.00
 
 # ---- デコード ---------------------------------------------------------------
 
-def _pv1_kwargs(lre, dp, **flags):
-    return {**dp.postprocess_kwargs(dp.get_profile(dp.PV1), lre), **flags}
-
-
-def decode_pv1(lre, dp, path, **flags):
-    """PV1 でデコードする。(ProPhoto 線形、センサー飽和値のハイライト段後の値)。"""
-    with H.suppress_native_output(), lre.imread(str(path)) as raw:
-        img = np.ascontiguousarray(raw.postprocess(**_pv1_kwargs(lre, dp, **flags)))
-        return img, dp.sensor_saturation_level_after_highlight_stage(raw)
-
-
-PV1_STEPS = {
-    "P0": dict(lateral_ca_correction=False, axial_ca_correction=False, defringe=False, defringe_green=False),
-    "P1": dict(lateral_ca_correction=True, axial_ca_correction=False, defringe=False, defringe_green=False),
-    "P2": dict(lateral_ca_correction=True, axial_ca_correction=True, defringe=False, defringe_green=False),
-    "P3": dict(lateral_ca_correction=True, axial_ca_correction=True, defringe=True, defringe_green=True),
-}
-
-
 def axial_stage(dp, raw, img_cam, level):
     """dp.apply_chroma_stages の前半 (軸上色収差の除去) だけ。引数は同じ。"""
     a = dp.AXIAL_CA_STAGE
@@ -96,29 +76,27 @@ def defringe_stage(dp, raw, img_cam, level):
                         green_strength=d.green_strength, reference_level=level, edge_reference=d.edge_reference)
 
 
-def decode_pv2_chain(lre, dp, path, lateral):
-    """PV2 を lateral あり/なしで1回デコードし、段ごとの ProPhoto 線形を返す。
+def decode_chain(lre, dp, path, lateral):
+    """lateral あり/なしで1回デコードし、段ごとの ProPhoto 線形を返す。
 
     lateral=False: {"Q0": ...}。lateral=True: {"Q1", "Q2", "Q3"}。
-    返り値: (段の辞書, 推定に使う信号 (ハイライト段の前、カメラ RGB)、ハイライトの mask、センサー飽和値)
+    返り値: (段の辞書, 推定に使う信号 (カメラ RGB)、ハイライトの mask、センサー飽和値)
     """
-    profile = dp.get_profile(dp.PV2)
-    kwargs = {**dp.postprocess_kwargs(profile, lre), "lateral_ca_correction": lateral}
+    kwargs = {**dp.postprocess_kwargs(lre), "lateral_ca_correction": lateral, "return_highlight_mask": True}
     with H.suppress_native_output(), lre.imread(str(path)) as raw:
         signal = np.ascontiguousarray(raw.postprocess(**kwargs))
         mask = raw.highlight_mask
         matrix = raw.color_matrix_prophoto
-        level = dp.sensor_saturation_level_after_highlight_stage(raw)
-        hl = dp.apply_highlight_stage(raw, signal, mask)
+        level = dp.sensor_saturation_level(raw)
         stages = {}
         if not lateral:
-            stages["Q0"] = dp.apply_profile_stage(hl, matrix)
+            stages["Q0"] = dp.apply_profile_stage(signal, matrix)
         else:
-            stages["Q1"] = dp.apply_profile_stage(hl, matrix)
-            hl = axial_stage(dp, raw, hl, level)
-            stages["Q2"] = dp.apply_profile_stage(hl, matrix)
-            hl = defringe_stage(dp, raw, hl, level)
-            stages["Q3"] = dp.apply_profile_stage(hl, matrix)
+            stages["Q1"] = dp.apply_profile_stage(signal, matrix)
+            img = axial_stage(dp, raw, signal, level)
+            stages["Q2"] = dp.apply_profile_stage(img, matrix)
+            img = defringe_stage(dp, raw, img, level)
+            stages["Q3"] = dp.apply_profile_stage(img, matrix)
         return stages, signal, mask, level
 
 
@@ -234,7 +212,7 @@ def _stage_record(m, level):
 def check_chain(chain, steps, level, out_dir, residual_cells):
     """段の辞書 steps (キー: before/after の名前) から、4 つの段を解析して記録を返す。
 
-    steps: {"p0": 画像, "p1": 画像, "p2": 画像, "p3": 画像} (PV1 は P、PV2 は Q の順)
+    steps: {"Q0": 画像, "Q1": 画像, "Q2": 画像, "Q3": 画像} (順)
     """
     names = list(steps)
     pairs = {"lateral": (names[0], names[1]), "axial": (names[1], names[2]),
@@ -253,18 +231,18 @@ def check_chain(chain, steps, level, out_dir, residual_cells):
     return stage_records
 
 
-def check_image(lre, dp, entry, out_dir, chains):
+def check_image(lre, dp, entry, out_dir):
     """1 枚を確認して記録 (辞書) を返す。"""
     path = H.photo_root() / entry["path"]
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     rec = {"path": entry["path"], "category": entry.get("category"), "note": entry.get("note"), "chains": {}}
 
-    # PV2 の2回のデコード。倍率色収差の残ったずれ (指標 5) の測定も、ここの信号 (ハイライト段の前) で行う
-    q_off, sig_off, mask, level = decode_pv2_chain(lre, dp, path, lateral=False)
+    # 2回のデコード。倍率色収差の残ったずれ (指標 5) の測定も、ここの信号で行う
+    q_off, sig_off, mask, level = decode_chain(lre, dp, path, lateral=False)
     h, w = sig_off.shape[:2]
     valid = lca.make_valid_mask(mask, sig_off.shape)
-    q_on, sig_on, _, _ = decode_pv2_chain(lre, dp, path, lateral=True)
+    q_on, sig_on, _, _ = decode_chain(lre, dp, path, lateral=True)
     lat_equal = bool(np.array_equal(sig_off, sig_on))
     mis_off, mis_on, cells_on = lateral_residual(sig_off, sig_on, valid)
     del sig_off, sig_on
@@ -272,33 +250,14 @@ def check_image(lre, dp, entry, out_dir, chains):
     rec["lateral_residual"] = {"off": list(mis_off), "on": list(mis_on), "skipped_bit_identical": lat_equal,
                                "ok": bool(lat_equal or all(n <= o + LATERAL_TOLERANCE_PX
                                                            for n, o in zip(mis_on, mis_off))),
-                               "measured_on": "PV2 信号 (カメラ RGB、ハイライト段の前、lateral なし/あり)"}
+                               "measured_on": "デコード出力 (カメラ RGB、lateral なし/あり)"}
     rec["image_shape"] = [h, w]
     rec["saturation_level"] = level
 
-    if "pv2" in chains:
-        steps = {"Q0": q_off["Q0"], **q_on}
-        rec["chains"]["pv2"] = check_chain("pv2", steps, level, out_dir, worst)
-        rec["chains"]["pv2"]["lateral"]["bit_identical_lateral_off_on"] = bool(np.array_equal(steps["Q0"], steps["Q1"]))
-    del q_off, q_on
-    gc.collect()
-
-    if "pv1" in chains:
-        steps = {}
-        level1 = None
-        for name, flags in PV1_STEPS.items():
-            steps[name], level1 = decode_pv1(lre, dp, path, **flags)
-        pv1_rec = check_chain("pv1", steps, level1, out_dir, worst)
-        # PV1 の倍率色収差: ProPhoto 線形の P0 / P1 でも、外側のセルのずれが増えていないか見る (指標 5)
-        m_off, m_on, _ = lateral_residual(steps["P0"], steps["P1"], valid)
-        pv1_rec["lateral"]["residual_prophoto"] = {
-            "off": list(m_off), "on": list(m_on),
-            "bit_identical_lateral_off_on": bool(np.array_equal(steps["P0"], steps["P1"])),
-            "ok": bool(np.array_equal(steps["P0"], steps["P1"]) or all(n <= o + LATERAL_TOLERANCE_PX
-                                                                     for n, o in zip(m_on, m_off)))}
-        pv1_rec["saturation_level"] = level1
-        rec["chains"]["pv1"] = pv1_rec
-        del steps
+    steps = {"Q0": q_off["Q0"], **q_on}
+    rec["chains"]["pv3"] = check_chain("pv3", steps, level, out_dir, worst)
+    rec["chains"]["pv3"]["lateral"]["bit_identical_lateral_off_on"] = bool(np.array_equal(steps["Q0"], steps["Q1"]))
+    del q_off, q_on, steps
     gc.collect()
     rec["seconds"] = time.time() - t0
     return rec
@@ -312,8 +271,6 @@ def stage_ok(rec, chain, stage):
     ok = s["ok"]
     if stage == "lateral":
         ok = ok and rec["lateral_residual"]["ok"]
-        if chain == "pv1":
-            ok = ok and s["residual_prophoto"]["ok"]
     return ok
 
 
@@ -345,11 +302,10 @@ def main(argv=None):
     ap.add_argument("--set", choices=("chroma", "decode", "both"), default="both",
                     help="chroma = 選別した画像、decode = テストセット 18 枚")
     ap.add_argument("--only", default=None, help="パスにこの文字列を含む画像だけ処理する")
-    ap.add_argument("--chains", default="pv1,pv2", help="pv1,pv2 のどちらか、または両方")
     ap.add_argument("--out", default=str(OUT_DIR), help="出力先")
     ap.add_argument("--force", action="store_true", help="結果が残っている画像もやり直す")
     args = ap.parse_args(argv)
-    chains = [c for c in args.chains.split(",") if c]
+    chains = ["pv3"]
 
     import libraw_enhanced as lre
     from cores import decode_profile as dp
@@ -373,7 +329,7 @@ def main(argv=None):
                 print(f"[{set_name} {i}/{len(images)}] {entry['path']}  (結果あり、飛ばす)", flush=True)
                 continue
             print(f"[{set_name} {i}/{len(images)}] {entry['path']}", flush=True)
-            rec = check_image(lre, dp, entry, img_dir, chains)
+            rec = check_image(lre, dp, entry, img_dir)
             result_json.write_text(json.dumps(rec, ensure_ascii=False, indent=1))
             records.append(rec)
             print(f"    {rec['seconds']:.0f}s  {rec['image_shape']}", flush=True)
