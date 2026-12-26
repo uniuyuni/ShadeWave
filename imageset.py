@@ -417,7 +417,7 @@ class ImageSet:
                 # RawImage に公開 API が無いので内部の wrapper (旧復元) を直接呼ぶ。V10L はこの経路では使えない。
                 img_array = raw._wrapper.recover_highlights(np.ascontiguousarray(img_array, np.float32))  # threshold=-1 で自動
 
-                img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto)
+                img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto, inplace=True)
 
             # クロップとexifデータの回転
             top, left, width, height = self._delete_exif_orientation(exif_data)
@@ -441,7 +441,7 @@ class ImageSet:
                 Ev = 0.75 * core.calc_raw_auto_ev(img_array)
                 
                 # ここで補正
-                img_array = core.adjust_exposure(img_array, Ev)
+                img_array *= 2.0 ** Ev   # core.adjust_exposure と同じ式を写しを作らずに
                 #img_array = core.apply_level_adjustment(img_array, 10)
 
             param['rgb_or_raw'] = 'raw'
@@ -457,8 +457,8 @@ class ImageSet:
             # 正方形にする
             #img_array = core.adjust_shape_to_square(img_array)
 
-            # 描画用に設定
-            self.img = np.array(img_array)
+            # 描画用に設定 (既に連続配列なら写しを作らない)
+            self.img = np.ascontiguousarray(img_array)
             self.fidelity = ImageFidelity.FULL
 
         except _LRE_LOAD_ERROR_TYPES as e:

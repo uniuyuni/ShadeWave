@@ -115,14 +115,19 @@ def apply_chroma_stages(raw, img_cam):
     )
 
 
-def apply_profile_stage(img_cam, matrix):
+def apply_profile_stage(img_cam, matrix, *, inplace=False):
     """プロファイル段。カメラ RGB (線形) に 3x4 行列 (カメラ → ProPhoto) を掛ける。
 
-    クリップしない。float32 のまま行列積1回で処理する。
+    クリップしない。float32 のまま行列積で処理する。inplace=True は img_cam (float32) を書き換えて返す。
+    行列積は行ごとに独立なので、256 行ずつに分けても結果は同じ (作業用の写しがその分で済む)。
     """
     m = np.asarray(matrix, dtype=np.float32)
-    out = np.matmul(img_cam.astype(np.float32, copy=False), m[:, :3].T)
-    out += m[:, 3]
+    img = img_cam.astype(np.float32, copy=False)
+    out = img if inplace else np.empty_like(img)
+    for y in range(0, len(img), 256):
+        part = out[y:y + 256]
+        part[...] = np.matmul(img[y:y + 256], m[:, :3].T)
+        part += m[:, 3]
     return out
 
 
@@ -140,4 +145,4 @@ def decode(raw, *, preprocess=False):
     if preprocess:
         return img
     img = apply_chroma_stages(raw, img)
-    return apply_profile_stage(img, raw.color_matrix_prophoto)
+    return apply_profile_stage(img, raw.color_matrix_prophoto, inplace=True)
