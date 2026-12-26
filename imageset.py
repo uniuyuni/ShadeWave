@@ -421,7 +421,8 @@ class ImageSet:
 
                 # ハイライト復元
                 thr = raw.get_threshold()          # maximum / data_maximum の値を取得
-                img_array = raw.recover_highlights(img_array)           # threshold=-1 で自動
+                # RawImage に公開 API が無いので内部の wrapper (旧復元) を直接呼ぶ。V10L はこの経路では使えない。
+                img_array = raw._wrapper.recover_highlights(np.ascontiguousarray(img_array, np.float32))  # threshold=-1 で自動
 
                 if profile.highlight_stage:
                     # PV2: 通常経路と同じ後段。AI 経路にはマスクが無いので閾値判定。
