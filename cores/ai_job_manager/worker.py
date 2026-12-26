@@ -149,7 +149,7 @@ def _load_file_image(file_path, param_snapshot):
     else:
         _, payload, _exif, loaded_param = result[:4]
     if isinstance(payload, tuple):
-        loaded = imageset.shared_memory_to_imageset(*payload)
+        loaded = imageset.file_to_imageset(*payload)
     else:
         loaded = payload
     if loaded is None or getattr(loaded, "img", None) is None:

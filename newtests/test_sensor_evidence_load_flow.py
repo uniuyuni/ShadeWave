@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import patch
 
@@ -18,26 +19,7 @@ class Raw:
         self.sensor_metadata.clear()
 
 
-class FakeSharedMemory:
-    buffers = {}
-    def __init__(self, create=False, size=0, name=None):
-        if create:
-            name = str(len(self.buffers))
-            self.buffers[name] = bytearray(size)
-        self.name = name
-        self.buf = self.buffers[name]
-    def close(self):
-        pass
-    def unlink(self):
-        del self.buffers[self.name]
-
-
 class SensorEvidenceLoadFlowTest(unittest.TestCase):
-    def setUp(self):
-        self.shm_patch = patch.object(imageset.shared_memory, 'SharedMemory', FakeSharedMemory)
-        self.shm_patch.start()
-        self.addCleanup(self.shm_patch.stop)
-
     def load(self, raw, collect=None):
         obj = imageset.ImageSet()
         obj.file_path = '/tmp/example.raw'
@@ -74,7 +56,11 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         obj = self.load(Raw())
         self.assertEqual(obj.sensor_evidence['native']['geometry']['raw_width'], 2)
         self.assertEqual(obj.sensor_evidence['signal_metadata']['normalization'], 'actual')
-        restored = imageset.shared_memory_to_imageset(*imageset.imageset_to_shared_memory(obj))
+        payload = imageset.imageset_to_file(obj)
+        restored = imageset.file_to_imageset(*payload)
+        # 受け取った側は memmap で開き、一時ファイルの名前は残さない
+        self.assertIsInstance(restored.img, np.memmap)
+        self.assertFalse(os.path.exists(payload[1]))
         self.assertEqual(restored.sensor_evidence, obj.sensor_evidence)
         np.testing.assert_array_equal(restored.img, obj.img)
 
@@ -87,14 +73,24 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         self.assertEqual(obj.sensor_evidence['state'], 'unavailable')
         self.assertIn('AttributeError', obj.sensor_evidence['reason'])
 
-    def test_legacy_shared_memory_payloads(self):
+    def test_legacy_transfer_payloads(self):
         for fields in [('full',), ('full', True), (True, 'preview')]:
             obj = imageset.ImageSet()
             obj.img = np.ones((2, 2, 3), dtype=np.float32)
-            payload = imageset.imageset_to_shared_memory(obj)
-            restored = imageset.shared_memory_to_imageset(*payload[:4], *fields)
+            payload = imageset.imageset_to_file(obj)
+            restored = imageset.file_to_imageset(*payload[:4], *fields)
             self.assertIsNone(restored.sensor_evidence)
             self.assertEqual(restored.fidelity, ImageFidelity.PREVIEW if 'preview' in fields else ImageFidelity.FULL)
+
+    def test_in_process_load_makes_no_transfer_file(self):
+        # 書き出し (ImageSet.load) は self.img を直接使う。受け取り手の無い一時ファイルを作らない
+        obj = imageset.ImageSet()
+        tasks = obj.preload('/tmp/example.raf', {}, {})
+        with patch.object(obj, '_load_raw_process') as process, \
+             patch.object(imageset, 'imageset_to_file') as to_file:
+            obj.load(tasks, '/tmp/example.raf', {}, {})
+        process.assert_called_once()
+        to_file.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -4,12 +4,13 @@ import time
 import numpy as np
 import logging
 import io
+import os
+import tempfile
 from copy import deepcopy
 import re
 from functools import partial
 import importlib.metadata
 from PIL import Image as PILImage, ImageOps as PILImageOps, ImageCms
-from multiprocessing import shared_memory
 import base64
 import pyvips
 
@@ -79,39 +80,34 @@ def _is_libraw_enhanced_unsupported_or_io_error(exc):
         LibRawError.IO_ERROR,
     }
 
-def imageset_to_shared_memory(imgset):
+def imageset_to_file(imgset):
     """
-    ImageSetを共有メモリに変換する
+    ImageSetの画素を一時ファイルに書く (別プロセスへの受け渡し)。受け取り側が memmap で開いてすぐ消す。
     """
-    # 共有メモリを作成
-    shm = shared_memory.SharedMemory(create=True, size=imgset.img.nbytes)
-    # 共有メモリに画像を書き込む
-    shared_array = np.ndarray(imgset.img.shape, dtype=imgset.img.dtype, buffer=shm.buf)
-    shared_array[:] = imgset.img[:]
-    # 共有メモリのサイズを返す
+    fd, path = tempfile.mkstemp(prefix="shadewave-img-", suffix=".raw")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            imgset.img.tofile(f)
+    except BaseException:
+        os.unlink(path)
+        raise
     fid = getattr(imgset, "fidelity", ImageFidelity.FULL)
     fid_val = fid.value if isinstance(fid, ImageFidelity) else str(fid)
-    return (imgset.file_path, shm.name, imgset.img.shape, imgset.img.dtype, fid_val,
+    return (imgset.file_path, path, imgset.img.shape, imgset.img.dtype, fid_val,
             getattr(imgset, "sensor_evidence", None))
 
-def shared_memory_to_imageset(file_path, shm_name, shape, dtype, *rest):
+def file_to_imageset(file_path, path, shape, dtype, *rest):
     """
-    共有メモリからImageSetを作成する。
+    imageset_to_file の戻り値からImageSetを作成する。img は memmap (画素は写さない)。
     rest[0]: fidelity 文字列（'preview' / 'full'）。
     旧6タプル (…, fidelity, raw_half_bool) の末尾 bool は無視する。
     旧 (raw_half_bool, fidelity) 順も rest の型で判別して吸収する。
     """
-    # 共有メモリを読み込む
-    shm = shared_memory.SharedMemory(name=shm_name)
-    #
-    shared_array = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
-    # 共有メモリから画像を読み込む
-    img = np.ndarray(shape, dtype=dtype)
-    img[:] = shared_array[:]
-    # 共有メモリを閉じる
-    shm.close()
-    # 共有メモリを削除
-    shm.unlink()
+    # 名前は開いたらすぐ消す。中身は memmap が解放されるまで残り、解放と一緒に消える。
+    try:
+        img = np.memmap(path, dtype=dtype, mode="r+", shape=shape)
+    finally:
+        os.unlink(path)
     field_a = rest[0] if len(rest) > 0 else None
     field_b = rest[1] if len(rest) > 1 else None
     if isinstance(field_a, bool) and isinstance(field_b, str):
@@ -353,7 +349,7 @@ class ImageSet:
 
     def _load_raw_full(self, raw, file_path, exif_data, param):
         file_path, imgset, exif_data, param = self._load_raw_process(raw, file_path, exif_data, param)
-        return (file_path, imageset_to_shared_memory(imgset), exif_data, param, LoadStage.FULL_DECODE)
+        return (file_path, imageset_to_file(imgset), exif_data, param, LoadStage.FULL_DECODE)
                              
     def _load_raw_process(self, raw, file_path, exif_data, param):
         self.sensor_evidence = {"state": "unavailable", "reason": "RAW unpack did not complete"}
@@ -618,8 +614,8 @@ class ImageSet:
         if not isinstance(preload_result, list):
             return
         worker = preload_result[len(preload_result)-1].worker
-        # _load_raw_full は別プロセスへ渡すための共有メモリを作る。ここは self.img をそのまま使うので
-        # 作らない (作ると受け取り手が無く、アプリ終了まで残る)。
+        # _load_raw_full は別プロセスへ渡すための一時ファイルを作る。ここは self.img をそのまま使うので
+        # 作らない (作ると受け取り手が無く、残ってしまう)。
         if worker == "_load_raw_full":
             worker = "_load_raw_process"
         file_cache_system.run_method(self, worker, config._config, None, file_path, exif_data, param)

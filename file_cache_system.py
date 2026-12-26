@@ -10,6 +10,8 @@ import sys
 import multiprocessing
 from collections import OrderedDict
 
+import numpy as np
+
 import imageset
 import config
 import memory_manager
@@ -50,21 +52,21 @@ def _task_callback(file_callbacks, shared_resources, future):
     try:
         # タスクの結果を取得
         if isinstance(future, Future):
-            # サブプロセス実行なら共有メモリから取得
-            file_path, shm, exif_data, param, stage = future.result()
-            imgset = imageset.shared_memory_to_imageset(*shm)
+            # サブプロセス実行なら受け渡しの一時ファイルを開く
+            file_path, payload, exif_data, param, stage = future.result()
+            imgset = imageset.file_to_imageset(*payload)
         else:
             # メインプロセス実行ならメモリから取得
             file_path, imgset, exif_data, param, stage = future
-            # 一部ワーカーは共有メモリタプルを返す (file_path, shm_name, shape, dtype, fidelity)
+            # 一部ワーカーは受け渡しのタプルを返す (file_path, path, shape, dtype, fidelity)
             # その場合は ImageSet に復元する
             try:
                 if isinstance(imgset, tuple) and len(imgset) >= 4:
-                    # imageset.shared_memory_to_imageset は (file_path, shm_name, shape, dtype, ...)
-                    imgset = imageset.shared_memory_to_imageset(*imgset)
+                    # imageset.file_to_imageset は (file_path, path, shape, dtype, ...)
+                    imgset = imageset.file_to_imageset(*imgset)
             except Exception:
                 # 復元失敗しても進めてエラーを記録する
-                logging.exception("FCS: failed to restore ImageSet from shared-memory tuple")
+                logging.exception("FCS: failed to restore ImageSet from transfer tuple")
 
         # Memmap化 (キャッシュ投入前)
         # RAW プレビュー段階は短命（直後にフルデコードで置換される）なので
@@ -75,6 +77,7 @@ def _task_callback(file_callbacks, shared_resources, future):
         if (
             imgset is not None
             and imgset.img is not None
+            and not isinstance(imgset.img, np.memmap)    # 別プロセスから受け取った画像は memmap 済み
             and getattr(imgset, "fidelity", None) != ImageFidelity.PREVIEW
             and imgset.img.nbytes > 32 * 1024 * 1024
         ):
