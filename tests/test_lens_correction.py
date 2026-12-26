@@ -2,7 +2,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -78,6 +78,19 @@ class LensPlanTest(unittest.TestCase):
             self.assertIsNone(_modifier()[1])
             self.assertIsNone(_modifier()[1])
         self.assertEqual(1, len([line for line in logs.output if "想定外" in line]))
+
+    def test_capability_matches_lensfun_without_building_full_fields(self):
+        mod, plan = _modifier()
+        image = np.ones((H, W, 3), np.float32)
+        expected = core.get_lensfun_capability(mod, image)
+        self.assertEqual((True, True, True), expected)
+        self.assertEqual(expected, core.get_lensfun_capability(
+            lens_correction.LensCorrection(mod, plan, fisheye=False), image))
+        # lensfunpy の経路は 1 画素だけ問い合わせる (引数なしは全画面の座標を作る)
+        spy = MagicMock()
+        core.get_lensfun_capability(spy, image)
+        spy.apply_subpixel_distortion.assert_called_once_with(0, 0, 1, 1)
+        spy.apply_geometry_distortion.assert_called_once_with(0, 0, 1, 1)
 
 
 @unittest.skipUnless(backend.native_enabled(), "Metal のレンズ補正がビルドされていない")

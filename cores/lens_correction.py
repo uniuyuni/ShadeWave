@@ -191,17 +191,20 @@ def build_plan(lensfunpy, lens, camera_crop, width, height, focal, aperture, dis
 class LensCorrection:
     """Metal で実行できる補正。lensfunpy の Modifier の呼び出しはそのまま渡す。"""
 
-    def __init__(self, modifier, plan):
+    def __init__(self, modifier, plan, *, fisheye):
         self.modifier = modifier
         self.plan = plan
+        self.fisheye = fisheye
 
     def __getattr__(self, name):
         return getattr(self.__dict__["modifier"], name)
 
     def capability(self):
-        """(周辺減光, 倍率色収差, 歪曲) を補正できるか。歪曲は自動拡大だけでも True (lensfun と同じ)。"""
-        p = self.plan
-        return (p.has_vig, p.tca_model != 0, p.dist_model != 0 or p.scale != 1.0)
+        """(周辺減光, 倍率色収差, 歪曲) を補正できるか。lensfun への問い合わせと同じ答え。
+
+        歪曲は、魚眼でなければ較正が無くても True (lensfun は自動拡大の段を常に持つ)。魚眼は歪曲を直さない。
+        """
+        return (self.plan.has_vig, self.plan.tca_model != 0, not self.fisheye)
 
     def apply(self, img, is_cm, is_sd, is_gd):
         """core.modify_lensfun と同じ戻り値 (画像, cm, sd, gd)。"""
@@ -235,4 +238,4 @@ def wrap_modifier(lensfunpy, modifier, lens, camera_crop, width, height, focal, 
             raise
         logging.warning(f"Lensfun: 係数を作れないので、lensfunpy + cv2 で補正します ({exc})")
         return modifier
-    return modifier if plan is None else LensCorrection(modifier, plan)
+    return modifier if plan is None else LensCorrection(modifier, plan, fisheye=fisheye)

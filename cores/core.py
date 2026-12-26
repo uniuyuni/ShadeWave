@@ -2836,20 +2836,24 @@ def get_lensfun_capability(mod, img):
     """
     if mod is None or img is None:
         return (False, False, False)
+    if isinstance(mod, lens_correction.LensCorrection):
+        return mod.capability()
     is_cm = False
     is_sd = False
     is_gd = False
     try:
+        # lensfunpy の周辺減光は画像全体にしか掛けられない
         tmp = img.copy()
         is_cm = bool(mod.apply_color_modification(tmp))
     except Exception:
         is_cm = False
     try:
-        is_sd = mod.apply_subpixel_distortion() is not None
+        # 座標は 1 画素だけ問い合わせる (引数なしは全画面の座標を作る)
+        is_sd = mod.apply_subpixel_distortion(0, 0, 1, 1) is not None
     except Exception:
         is_sd = False
     try:
-        is_gd = mod.apply_geometry_distortion() is not None
+        is_gd = mod.apply_geometry_distortion(0, 0, 1, 1) is not None
     except Exception:
         is_gd = False
     return (is_cm, is_sd, is_gd)
