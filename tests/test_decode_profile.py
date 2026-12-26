@@ -71,7 +71,7 @@ _EXPECTED_KWARGS = {
 
 
 class _FakeRaw:
-    """decode が呼ぶものだけを持つ。ハイライト段の処理を呼んだら失敗する。"""
+    """decode が呼ぶものだけを持つ (ハイライト段の処理を呼べば AttributeError で失敗する)。"""
     color_matrix_prophoto = np.hstack([np.eye(3), np.zeros((3, 1))]).astype(np.float32)
 
     def __init__(self):
@@ -90,11 +90,6 @@ class _FakeRaw:
     def defringe(self, img, reference_level, **kwargs):
         self.levels.append(reference_level)
         return img
-
-    def detail_preserving_tonemap(self, *args, **kwargs):
-        raise AssertionError("ハイライト段は掛けない")
-
-    enhance_micro_contrast = detail_preserving_tonemap
 
 
 class ProfileDefinitionTest(unittest.TestCase):

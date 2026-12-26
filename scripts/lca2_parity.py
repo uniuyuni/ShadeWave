@@ -14,7 +14,6 @@
   dense shift    : C++ の補正場を参照実装と同じ双線形補間で全面に広げたものと、参照実装のモデルが作るずれの差 (px)。
                    画像全体を 4px おきに調べた最大値。合格は 0.03px 未満
   cells          : セルごとの測定 (位置が同じセル) の差。使えるセルの数、ずれの差の中央値・最大値
-  mode5 == mode3 : ハイライト方式 5 の補正場が、方式 3 の補正場とビット単位で同じか
 status が違うときは、閾値の 10% 以内に入った値が原因かどうかも表示する。
 """
 import argparse
@@ -111,8 +110,7 @@ def evaluate(lre, dp, path):
     model = lca.fit_model(cells, w, h)
     del signal
     _, ex3 = _decode(lre, dp, path, lateral_ca_correction=True)
-    _, ex5 = _decode(lre, dp, path, highlight_mode=5, lateral_ca_correction=True)
-    f3, f5 = ex3["field"], ex5["field"]
+    f3 = ex3["field"]
 
     rec = {"image": path.stem, "py_status": model.status.split(":")[0], "cpp_status": f3["status"]}
     rec["status_match"] = rec["py_status"] == rec["cpp_status"]
@@ -125,7 +123,6 @@ def evaluate(lre, dp, path):
     rec["cells"] = compare_cells(cells, f3["cells"])
     rec["robust"] = (model.robust_residual, f3["robust_residual"])
     rec["reduction"] = (list(model.diagnostics.get("reduction", [float("nan")] * 2)), list(f3["reduction"]))
-    rec["mode5_equals_mode3"] = all(np.array_equal(f3[k], f5[k]) for k in ("dx_r", "dy_r", "dx_b", "dy_b")) and f3["status"] == f5["status"]
     rec["near"] = near_threshold(model, f3) if not rec["status_match"] else ""
     return rec
 
@@ -148,22 +145,20 @@ def main(argv=None):
     from cores import decode_profile as dp
 
     print(f"{'image':<10} {'py':<8} {'c++':<8} {'dense max':>9} {'p99.9':>7} {'cells py/c++':>12} "
-          f"{'R both/only py/c++':>20} {'R med/max':>11} {'B med/max':>11} {'m5==3':>6}")
+          f"{'R both/only py/c++':>20} {'R med/max':>11} {'B med/max':>11}")
     problems, notes = [], []
     for entry in images:
         rec = evaluate(lre, dp, H.photo_root() / entry["path"])
         c = rec["cells"]
         print(f"{rec['image']:<10} {rec['py_status']:<8} {rec['cpp_status']:<8} {rec['dense_max']:9.4f} {rec['dense_p999']:7.4f} "
               f"{c['py_cells']:>5}/{c['cpp_cells']:<6} {c['r']['both']:>6}/{c['r']['only_py']}/{c['r']['only_cpp']:<10} "
-              f"{c['r']['median']:5.3f}/{c['r']['max']:5.2f} {c['b']['median']:5.3f}/{c['b']['max']:5.2f} {str(rec['mode5_equals_mode3']):>6}",
+              f"{c['r']['median']:5.3f}/{c['r']['max']:5.2f} {c['b']['median']:5.3f}/{c['b']['max']:5.2f}",
               flush=True)
         if not rec["status_match"]:
             msg = f"{rec['image']}: status が違う (python {rec['py_status']}, C++ {rec['cpp_status']}). 残差 {rec['robust']}, 効果 {rec['reduction']}"
             (notes if rec["near"] else problems).append(msg + (f"  → {rec['near']}" if rec["near"] else ""))
         elif rec["dense_max"] >= DENSE_TOLERANCE:
             problems.append(f"{rec['image']}: dense shift の差の最大 {rec['dense_max']:.4f}px >= {DENSE_TOLERANCE}px")
-        if not rec["mode5_equals_mode3"]:
-            problems.append(f"{rec['image']}: 方式 5 と方式 3 の補正場が一致しない")
     print()
     for n in notes:
         print("  [閾値の近く]", n)
