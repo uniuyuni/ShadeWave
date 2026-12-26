@@ -2724,13 +2724,21 @@ def setup_lensfun(img_size, exif_data):
     make =  exif_data.get('Make', None)
     model = exif_data.get('Model', None)
     lensmake = exif_data.get('LensMake', None)
-    lensmodel = exif_data.get('LensModel', None)
+    lensmodel = str(exif_data.get('LensModel') or '').strip() or None
+    # LensModel が無い RAW (Pentax の PEF など) は、exiftool がメーカー独自の欄から引いた名前を使う
+    maker_name = None
+    if lensmodel is None:
+        for key in ('Composite:LensID', 'LensID', 'LensType'):
+            value = exif_data.get(key)
+            if isinstance(value, str) and value.strip():
+                maker_name = value.strip()
+                break
     focal_length = _lensfun_number(exif_data.get('FocalLength', None), None)
     aperture = _lensfun_aperture(exif_data)
     distance = _lensfun_number(exif_data.get('SubjectDistance', exif_data.get('SubjectDistanceRange', None)), 100)
 
     logging.info(f"{make}, {model}")
-    logging.info(f"{lensmake}, {lensmodel}")
+    logging.info(f"{lensmake}, {lensmodel or maker_name}")
     logging.info(f"{focal_length}, {aperture}, {distance}")
 
     if focal_length is None or aperture is None:
@@ -2743,19 +2751,24 @@ def setup_lensfun(img_size, exif_data):
     import lensfunpy
     db = _get_lensfun_db()
     cams = db.find_cameras(make, model, loose_search=True)
-    if len(cams) > 0:
-        lens = db.find_lenses(cams[0], lensmake, lensmodel, loose_search=False)
+    if len(cams) == 0:
+        return None
+    lens = db.find_lenses(cams[0], lensmake, lensmodel or maker_name, loose_search=False)
+    # LensModel が無いときは、候補が 1 つに決まらなければ補正しない (名前も無ければマウントの全レンズが返る)
+    if lensmodel is None and len({(found.maker, found.model) for found in lens}) > 1:
+        lens = []
+    if len(lens) == 0:
+        logging.warning(f"Lensfun: レンズを特定できないので補正しません ({lensmodel or maker_name})")
+        return None
 
-    mod = None
-    if len(cams) > 0:
-        lens = db.find_lenses(cams[0], lensmake, lensmodel, loose_search=False)
-
-        if len(lens) > 0:
-            width, height = img_size
-            mod = lensfunpy.Modifier(lens[0], cams[0].crop_factor, width, height)
-            mod.initialize(focal_length, aperture, distance, pixel_format=np.float32)
-            return mod
-
+    options = {}
+    if str(getattr(lens[0], "type", "")).startswith("LensType.FISHEYE"):
+        # 魚眼は投影変換も歪曲補正もせず魚眼のまま (既定は rectilinear への変換で、絵の形が大きく変わる)
+        options = dict(targeom=lens[0].type,
+                       flags=lensfunpy.ModifyFlags.TCA | lensfunpy.ModifyFlags.VIGNETTING)
+    width, height = img_size
+    mod = lensfunpy.Modifier(lens[0], cams[0].crop_factor, width, height)
+    mod.initialize(focal_length, aperture, distance, pixel_format=np.float32, **options)
     return mod
 
 def modify_lensfun(mod, img, is_cm=True, is_sd=True, is_gd=True):

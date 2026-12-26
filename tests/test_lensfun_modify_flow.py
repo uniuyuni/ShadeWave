@@ -76,6 +76,15 @@ class _FakeLensfunDatabase:
         return [object()]
 
 
+class _NamedLensDatabase(_FakeLensfunDatabase):
+    """名前が無ければマウントの全レンズ、あれば名前の合うレンズを返す (lensfun と同じ)。"""
+    lenses = [SimpleNamespace(maker="Voigtländer", model="Nokton 58mm"),
+              SimpleNamespace(maker="Pentax", model="smc PENTAX-DA 18-55mm")]
+
+    def find_lenses(self, camera, lensmake, lensmodel, loose_search=False):
+        return [lens for lens in self.lenses if lensmodel in (None, lens.model)]
+
+
 class LensfunModifyFlowTest(unittest.TestCase):
     def setUp(self):
         _FakeLensfunModifier.initialized = None
@@ -128,6 +137,32 @@ class LensfunModifyFlowTest(unittest.TestCase):
         self.assertEqual(33.0, focal_length)
         self.assertAlmostEqual(2 ** 1.5, aperture)
         self.assertEqual(1.25, distance)
+
+    def _setup_without_lens_model(self, **maker_tags):
+        fake_lensfunpy = SimpleNamespace(Database=_NamedLensDatabase, Modifier=_FakeLensfunModifier)
+        exif_data = {"Make": "PENTAX", "Model": "K-70", "FocalLength": "18.0 mm", "FNumber": 8.0} | maker_tags
+        with patch.dict(sys.modules, {"lensfunpy": fake_lensfunpy}):
+            return core.setup_lensfun((4000, 3000), exif_data)
+
+    def test_setup_lensfun_uses_maker_lens_name_when_lens_model_is_missing(self):
+        for key in ("Composite:LensID", "LensID", "LensType"):
+            with self.subTest(key=key):
+                core._lensfun_db_instance = None
+                mod = self._setup_without_lens_model(**{key: "smc PENTAX-DA 18-55mm"})
+                self.assertEqual("smc PENTAX-DA 18-55mm", mod.lens.model)
+
+    def test_setup_lensfun_does_not_guess_a_lens(self):
+        for tags in ({}, {"LensModel": ""}, {"LensType": "unknown lens"}):
+            with self.subTest(tags=tags):
+                core._lensfun_db_instance = None
+                self.assertIsNone(self._setup_without_lens_model(**tags))
+
+    def test_setup_lensfun_keeps_fisheye_projection(self):
+        exif_data = {"Make": "RICOH IMAGING COMPANY, LTD.", "Model": "PENTAX K-70", "FocalLength": "10.0 mm",
+                     "FNumber": 8.0, "LensType": "smc PENTAX-DA FISH-EYE 10-17mm F3.5-4.5 ED[IF]"}
+        mod = core.setup_lensfun((600, 400), exif_data)
+        self.assertIsNone(mod.apply_geometry_distortion())
+        self.assertIsNotNone(mod.apply_subpixel_distortion())
 
     def test_subpixel_modifier_does_not_mutate_input_when_color_mod_is_off(self):
         height, width = 8, 9
