@@ -58,8 +58,7 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         self.assertEqual(obj.sensor_evidence['signal_metadata']['normalization'], 'actual')
         payload = imageset.imageset_to_file(obj)
         restored = imageset.file_to_imageset(*payload)
-        # 受け取った側は memmap で開き、一時ファイルの名前は残さない
-        self.assertIsInstance(restored.img, np.memmap)
+        # 一時ファイルの名前は残さない (この画像は小さいので通常の配列になる)
         self.assertFalse(os.path.exists(payload[1]))
         self.assertEqual(restored.sensor_evidence, obj.sensor_evidence)
         np.testing.assert_array_equal(restored.img, obj.img)

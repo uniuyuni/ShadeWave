@@ -7,6 +7,10 @@ import tempfile
 import time
 import unittest
 
+import numpy as np
+
+import imageset
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -21,6 +25,21 @@ def run_script(code):
             subprocess.run([sys.executable, str(script)], cwd=ROOT, env=env, stdout=f,
                            stderr=subprocess.DEVNULL, timeout=900)     # 負荷が高いと import だけで数分かかる
         return out.read_text()
+
+
+def transfer(img):
+    obj = imageset.ImageSet()
+    obj.img = img
+    return imageset.file_to_imageset(*imageset.imageset_to_file(obj)).img
+
+
+class SmallImageTest(unittest.TestCase):
+    def test_小さい画像は_memmap_にしない(self):
+        img = np.random.default_rng(0).random((64, 64, 3), dtype=np.float32)
+        got = transfer(img)
+        self.assertNotIsInstance(got, np.memmap)
+        self.assertTrue(got.flags.owndata)
+        np.testing.assert_array_equal(got, img)
 
 
 class KilledParentTest(unittest.TestCase):

@@ -87,7 +87,7 @@ def _task_callback(file_callbacks, shared_resources, future):
             and imgset.img is not None
             and not isinstance(imgset.img, np.memmap)    # 別プロセスから受け取った画像は memmap 済み
             and getattr(imgset, "fidelity", None) != ImageFidelity.PREVIEW
-            and imgset.img.nbytes > 32 * 1024 * 1024
+            and imgset.img.nbytes > imageset.MEMMAP_MIN_BYTES
         ):
             perf_trace.event("fcs.memmap_begin", nbytes=int(imgset.img.nbytes))
             mm, backing = utils.array_to_memmap(imgset.img)
