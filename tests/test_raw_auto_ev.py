@@ -39,6 +39,8 @@ class HighlightProxyCurveTest(unittest.TestCase):
         expect = core.calc_ev_from_image(core.normalize_image(full))[0]
         # 本体は float32 の平均、分割版は float64 の和なので丸めの分だけ違う
         self.assertAlmostEqual(core.calc_raw_auto_ev(img), expect, places=5)
+        # 縦位置 (np.rot90 の view) は走査の向きを入れ替えるが値は同じ
+        self.assertAlmostEqual(core.calc_raw_auto_ev(np.rot90(img)), expect, places=5)
 
 
 if __name__ == "__main__":

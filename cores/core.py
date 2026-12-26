@@ -44,26 +44,50 @@ def calc_ev_from_image(image_data):
 
     return float(ev), float(average_value)
 
+@njit(cache=True)
+def _highlight_proxy_gain(g):
+    """highlight_proxy_curve が画素の最大チャンネル g の画素に掛ける倍率 (float32 で計算する)。"""
+    one = np.float32(1.0)
+    g = max(g, np.float32(1e-6))
+    ac = g * (np.float32(2.51) * g + np.float32(0.03)) / (g * (np.float32(2.43) * g + np.float32(0.59)) + np.float32(0.14))
+    w = min(max((g - np.float32(0.55)) / np.float32(0.35), np.float32(0.0)), one)
+    w = w * w * (np.float32(3.0) - np.float32(2.0) * w)
+    return one + (min(ac / g, one) - one) * w
+
 def highlight_proxy_curve(a):
     """RAW の自動露出の計算にだけ使う明部の圧縮 (旧ハイライト段トーンマップの曲線)。画像には掛けない。
 
     画素の最大チャンネル g が 0.55 以下は恒等、0.90 以上は ACES の比、間は smoothstep で繋ぐ。
     """
-    g = np.maximum(a.max(-1), 1e-6)
-    ac = g * (2.51 * g + 0.03) / (g * (2.43 * g + 0.59) + 0.14)
-    w = np.clip((g - 0.55) / 0.35, 0, 1)
-    w = w * w * (3 - 2 * w)
-    return a * (1 + (np.minimum(ac / g, 1) - 1) * w)[..., None]
+    return a * np.vectorize(_highlight_proxy_gain, otypes=[np.float32])(a.max(-1))[..., None]
+
+@lock_numba
+@njit(parallel=True, cache=True)
+def _kernel_highlight_proxy_stats(img):
+    """highlight_proxy_curve(img) の min / max / 和を、写しを作らずに 1 回の走査で求める。"""
+    h, w = img.shape[:2]
+    lo = np.empty(h, np.float32)
+    hi = np.empty(h, np.float32)
+    total = np.empty(h, np.float64)
+    for y in prange(h):
+        row_lo, row_hi, row_total = np.float32(np.inf), np.float32(-np.inf), 0.0
+        for x in range(w):
+            r, g, b = img[y, x, 0], img[y, x, 1], img[y, x, 2]
+            k = _highlight_proxy_gain(max(r, g, b))
+            r, g, b = r * k, g * k, b * k
+            row_lo = min(row_lo, r, g, b)
+            row_hi = max(row_hi, r, g, b)
+            row_total += np.float64(r) + np.float64(g) + np.float64(b)
+        lo[y], hi[y], total[y] = row_lo, row_hi, row_total
+    return lo.min(), hi.max(), total.sum()
 
 def calc_raw_auto_ev(img):
     """highlight_proxy_curve を掛けた写しを normalize_image して calc_ev_from_image した EV と同じ値を、
-    写しを作らずに 256 行ずつの min / max / 和から求める。
+    写しを作らずに求める。
     """
-    lo, hi, total = np.inf, -np.inf, 0.0
-    for y in range(0, img.shape[0], 256):
-        px = highlight_proxy_curve(img[y:y + 256])
-        lo, hi = min(lo, float(px.min())), max(hi, float(px.max()))
-        total += float(px.sum(dtype=np.float64))
+    # 縦位置の写真は np.rot90 の view なので、メモリの並びに沿って走査する (集計は順番によらない)
+    scan = img.swapaxes(0, 1) if abs(img.strides[0]) < abs(img.strides[1]) else img
+    lo, hi, total = _kernel_highlight_proxy_stats(scan)
     return float(np.log2(0.5 / ((total / img.size - lo) / (hi - lo))))
 
 #--------------------------------------------------
