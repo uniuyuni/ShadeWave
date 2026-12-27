@@ -112,7 +112,7 @@ class ProfileDefinitionTest(unittest.TestCase):
     def test_decode_applies_no_highlight_stage_and_uses_the_mode3_reference(self):
         import libraw_enhanced as lre
         raw = _FakeRaw()
-        with patch.object(lre, "__version__", "0.16.0"):
+        with patch.object(lre, "__version__", "0.18.0"):
             out = D.decode(raw)
         np.testing.assert_array_equal(out, np.ones((2, 2, 3), np.float32))
         self.assertEqual(raw.levels, [1.25])
@@ -120,8 +120,8 @@ class ProfileDefinitionTest(unittest.TestCase):
     def test_old_libraw_enhanced_is_rejected_before_decoding(self):
         import libraw_enhanced as lre
         raw = MagicMock()
-        with patch.object(lre, "__version__", "0.15.1"):
-            with self.assertRaisesRegex(RuntimeError, "0.16.0"):
+        with patch.object(lre, "__version__", "0.17.0"):
+            with self.assertRaisesRegex(RuntimeError, "0.18.0"):
                 D.decode(raw)
         raw.postprocess.assert_not_called()
 
