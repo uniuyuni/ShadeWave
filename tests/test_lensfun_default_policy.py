@@ -189,6 +189,19 @@ class LensfunDefaultPolicyTest(unittest.TestCase):
         self.assertIs(second, expected)
         self.assertEqual(1, modify.call_count)
 
+    def test_a_failed_correction_is_retried(self):
+        effect = LensModifierEffect()
+        param = {"switch_lens_modifier": True, "lens_modifier": True, "original_img_size": (2, 2), "exif_data": {}}
+        efconfig = SimpleNamespace(loading_flag=-1, processor=None, upstream_hash="u",
+                                   image_fidelity=ImageFidelity.FULL.value)
+        with patch("effects.core.setup_lensfun", return_value=object()), \
+                patch("effects.core.get_lensfun_capability", return_value=(True, False, True)), \
+                patch("effects.core.modify_lensfun", side_effect=TypeError("bug")) as modify:
+            for _ in range(2):
+                with self.assertRaises(TypeError):
+                    effect.make_diff(np.ones((2, 2, 3), dtype=np.float32), param, efconfig)
+        self.assertEqual(2, modify.call_count)
+
     def test_lens_modifier_off_clears_capability_and_notifies_once(self):
         calls = []
         effect = LensModifierEffect(lens_modifier_callback=lambda: calls.append("callback"))

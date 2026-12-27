@@ -890,13 +890,12 @@ class LensModifierEffect(Effect):
             combined_hash = hash((param_hash, upstream_key))
             needed = self.hash != combined_hash
             if needed:
-                self.hash = combined_hash
-
                 if self.mod is None:
                     self.mod = core.setup_lensfun(param['original_img_size'], param['exif_data'])
                 params.set_lensfun_capability(param, core.get_lensfun_capability(self.mod, img))
 
                 self.diff, is_cm, is_sd, is_gd = core.modify_lensfun(self.mod, img, cd, apply_sd, gd)
+                self.hash = combined_hash     # 失敗したときは次も計算し直す (前の diff を使い回さない)
                 if apply_sd != sd:
                     is_sd = sd      # チェックボックスはユーザーの指定のまま (外すと指定が保存されてしまう)
 
