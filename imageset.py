@@ -4,11 +4,13 @@ import time
 import numpy as np
 import logging
 import io
+import errno
 import os
 import tempfile
 from copy import deepcopy
 import re
 from functools import partial
+from multiprocessing import shared_memory
 import importlib.metadata
 from PIL import Image as PILImage, ImageOps as PILImageOps, ImageCms
 import base64
@@ -85,17 +87,32 @@ def _is_libraw_enhanced_unsupported_or_io_error(exc):
 # 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
 MEMMAP_MIN_BYTES = 32 * 1024 * 1024
 
-def imageset_to_file(imgset):
-    """
-    ImageSetの画素を一時ファイルに書く (別プロセスへの受け渡し)。受け取り側が memmap で開いてすぐ消す。
-    """
+def _write_transfer_file(img):
     fd, path = tempfile.mkstemp(prefix="shadewave-img-", suffix=".raw")
     try:
         with os.fdopen(fd, "wb") as f:
-            imgset.img.tofile(f)
+            img.tofile(f)
+        # tofile は末尾の書き損じを知らせないことがある。短いファイルは memmap が 0 で埋めて開くので、ここで確かめる
+        if os.path.getsize(path) != img.nbytes:
+            raise OSError(errno.ENOSPC, "受け渡しの一時ファイルが途中で切れた", path)
     except BaseException:
         os.unlink(path)
         raise
+    return path
+
+def imageset_to_file(imgset):
+    """
+    ImageSetの画素を一時ファイルに書く (別プロセスへの受け渡し)。受け取り側が memmap で開いてすぐ消す。
+    一時ファイルに書けないとき (ディスクが一杯など) は共有メモリで渡し、path の代わりにその名前を返す。
+    """
+    try:
+        path = _write_transfer_file(imgset.img)
+    except OSError:
+        logging.exception("受け渡しの一時ファイルに書けないので、共有メモリで渡します: %s", imgset.file_path)
+        shm = shared_memory.SharedMemory(create=True, size=imgset.img.nbytes)
+        np.ndarray(imgset.img.shape, dtype=imgset.img.dtype, buffer=shm.buf)[:] = imgset.img
+        path = shm.name
+        shm.close()
     fid = getattr(imgset, "fidelity", ImageFidelity.FULL)
     fid_val = fid.value if isinstance(fid, ImageFidelity) else str(fid)
     return (imgset.file_path, path, imgset.img.shape, imgset.img.dtype, fid_val,
@@ -109,13 +126,22 @@ def file_to_imageset(file_path, path, shape, dtype, *rest):
     旧6タプル (…, fidelity, raw_half_bool) の末尾 bool は無視する。
     旧 (raw_half_bool, fidelity) 順も rest の型で判別して吸収する。
     """
-    # 名前は開いたらすぐ消す。中身は memmap が解放されるまで残り、解放と一緒に消える。
-    try:
-        img = np.memmap(path, dtype=dtype, mode="r+", shape=shape)
-    finally:
-        os.unlink(path)
-    if img.nbytes <= MEMMAP_MIN_BYTES:
-        img = np.array(img)
+    in_shared_memory = not os.path.isabs(path)     # 一時ファイルに書けなかったときは共有メモリの名前
+    if in_shared_memory:
+        shm = shared_memory.SharedMemory(name=path)
+        try:
+            img = np.array(np.ndarray(shape, dtype=dtype, buffer=shm.buf))
+        finally:
+            shm.close()
+            shm.unlink()
+    else:
+        # 名前は開いたらすぐ消す。中身は memmap が解放されるまで残り、解放と一緒に消える。
+        try:
+            img = np.memmap(path, dtype=dtype, mode="r+", shape=shape)
+        finally:
+            os.unlink(path)
+        if img.nbytes <= MEMMAP_MIN_BYTES:
+            img = np.array(img)
     field_a = rest[0] if len(rest) > 0 else None
     field_b = rest[1] if len(rest) > 1 else None
     if isinstance(field_a, bool) and isinstance(field_b, str):
@@ -138,6 +164,8 @@ def file_to_imageset(file_path, path, shape, dtype, *rest):
     imgset = ImageSet()
     imgset.file_path = file_path
     imgset.img = img
+    # ディスクに書けなかった画像は UI 側でも memmap にしない (書き込み中に一杯になると落ちる)
+    imgset.keep_in_memory = in_shared_memory
     if fidelity_val is not None:
         try:
             imgset.fidelity = ImageFidelity(fidelity_val)

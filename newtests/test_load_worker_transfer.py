@@ -1,16 +1,21 @@
 """読み込みワーカーと UI の間の受け渡し (file_cache_system / imageset)。"""
+import errno
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
-from unittest.mock import patch
+from concurrent.futures import Future
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
+import file_cache_system
 import imageset
+from enums import LoadStage
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -54,6 +59,47 @@ class MemmapImageTest(unittest.TestCase):
         self.assertIsInstance(got, np.memmap)
         self.assertFalse(os.path.exists(path))
         np.testing.assert_array_equal(got, obj.img)
+
+
+class TransferFailureTest(unittest.TestCase):
+    def test_一時ファイルに書けないときは共有メモリで渡す(self):
+        obj = imageset.ImageSet()
+        obj.img = np.random.default_rng(0).random((64, 64, 3), dtype=np.float32)
+
+        def disk_full(fd, mode):
+            os.close(fd)
+            raise OSError(errno.ENOSPC, "disk full")
+
+        # 書き込みがエラーになる場合と、黙って途中で切れる場合
+        for failure in (patch.object(imageset.os, "fdopen", side_effect=disk_full),
+                        patch.object(imageset.os.path, "getsize", return_value=0)):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+                with failure, self.assertLogs(level="ERROR"):
+                    payload = imageset.imageset_to_file(obj)
+                self.assertEqual([], os.listdir(tmp))       # 書きかけは残さない
+                got = imageset.file_to_imageset(*payload)
+            self.assertTrue(got.keep_in_memory)
+            np.testing.assert_array_equal(got.img, obj.img)
+
+    def test_受け渡しの失敗は_UI_に知らせる(self):
+        failed = Future()
+        failed.set_exception(OSError(errno.ENOSPC, "disk full"))
+        executor = MagicMock()
+        executor.submit.return_value = failed
+        imgset = MagicMock()
+        imgset.preload.return_value = [MagicMock(), MagicMock()]     # プレビューとフルデコード
+        preview = imageset.ImageSet()
+        imgset.preview.return_value = ("a.raf", preview, {}, {}, LoadStage.FIRST_PAINTABLE)
+        imgset.preload.return_value[0].worker = "preview"
+        shared = {"cache": {}, "preload_registry": {}, "active_processes": {"a.raf": 0.0},
+                  "executor": executor, "cache_lock": threading.Lock()}
+        calls = []
+        callbacks = {"a.raf": lambda path, got, *rest: calls.append((got.img, rest[-1]))}
+        with self.assertLogs(level="ERROR"):
+            file_cache_system._load_file_thread(shared, "a.raf", {}, {}, imgset, callbacks)
+        self.assertEqual((None, LoadStage.FULL_DECODE), calls[-1])
+        self.assertEqual(2, len(calls))
+        self.assertEqual({}, shared["active_processes"])
 
 
 class KilledParentTest(unittest.TestCase):

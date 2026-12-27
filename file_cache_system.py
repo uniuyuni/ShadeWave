@@ -57,13 +57,16 @@ def _load_pool_context():
 
 # メインプロセスで実行されるコールバック関数
 def _task_callback(file_callbacks, shared_resources, future):
+    # 別プロセスの読み込みや受け渡しの失敗はここでは捕まえない。
+    # 呼び出し側 (_load_file_thread) が UI に読み込み失敗を知らせる (握りつぶすと UI が待ち続ける)。
+    if isinstance(future, Future):
+        # サブプロセス実行なら受け渡しの一時ファイルを開く
+        file_path, payload, exif_data, param, stage = future.result()
+        imgset = imageset.file_to_imageset(*payload)
+
     try:
         # タスクの結果を取得
-        if isinstance(future, Future):
-            # サブプロセス実行なら受け渡しの一時ファイルを開く
-            file_path, payload, exif_data, param, stage = future.result()
-            imgset = imageset.file_to_imageset(*payload)
-        else:
+        if not isinstance(future, Future):
             # メインプロセス実行ならメモリから取得
             file_path, imgset, exif_data, param, stage = future
             # 一部ワーカーは受け渡しのタプルを返す (file_path, path, shape, dtype, fidelity)
@@ -86,6 +89,7 @@ def _task_callback(file_callbacks, shared_resources, future):
             imgset is not None
             and imgset.img is not None
             and not isinstance(imgset.img, np.memmap)    # 別プロセスから受け取った画像は memmap 済み
+            and not getattr(imgset, "keep_in_memory", False)
             and getattr(imgset, "fidelity", None) != ImageFidelity.PREVIEW
             and imgset.img.nbytes > imageset.MEMMAP_MIN_BYTES
         ):
@@ -262,7 +266,7 @@ def _load_file_thread(shared_resources, file_path, exif_data, param, imgset, fil
             del active_processes[file_path]
 
     except Exception as e:
-        logging.error(f"FCS Error preloading {file_path}: {e}")
+        logging.exception(f"FCS Error preloading {file_path}: {e}")
         _notify_load_failed(
             file_path,
             file_callbacks,
