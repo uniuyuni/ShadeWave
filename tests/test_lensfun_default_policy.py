@@ -114,6 +114,22 @@ class LensfunDefaultPolicyTest(unittest.TestCase):
                 self.assertEqual((True, True, True), params.get_lensfun_effective_tuple(param))
         self.assertNotIn("lateral_ca_applied", params.delete_special_param(param))
 
+    def test_nothing_to_apply_after_the_decoder_corrected_lateral_ca_skips_lensfun(self):
+        effect = LensModifierEffect()
+        param = {
+            "switch_lens_modifier": True,
+            "lens_modifier": True,
+            "lateral_ca_applied": True,
+            params.LENSFUN_USER_KEY: (False, True, False),
+        }
+        efconfig = SimpleNamespace(loading_flag=-1, processor=None, upstream_hash="u",
+                                   image_fidelity=ImageFidelity.FULL.value)
+
+        with patch("effects.core.setup_lensfun", side_effect=AssertionError("nothing to apply")):
+            self.assertIsNone(effect.make_diff(np.ones((2, 2, 3), dtype=np.float32), param, efconfig))
+
+        self.assertEqual((False, True, False), params.get_lensfun_effective_tuple(param))
+
     def test_lens_modifier_skips_embedded_preview_fidelity(self):
         effect = LensModifierEffect()
         image = np.ones((2, 2, 3), dtype=np.float32)

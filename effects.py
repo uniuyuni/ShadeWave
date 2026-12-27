@@ -871,7 +871,7 @@ class LensModifierEffect(Effect):
         if (
             switch_lm == False
             or lm == False
-            or (cd == False and sd == False and gd == False)
+            or (cd == False and apply_sd == False and gd == False)
             or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
             or not _full_fidelity_ready_for_lens_modifier(efconfig)
         ):
