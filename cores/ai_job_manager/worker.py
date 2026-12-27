@@ -124,7 +124,6 @@ def _load_exif_for_file(file_path, param_snapshot):
 
 
 def _load_file_image(file_path, param_snapshot):
-    import file_cache_system
     import imageset
 
     exif_data = _load_exif_for_file(file_path, param_snapshot)
@@ -135,26 +134,10 @@ def _load_file_image(file_path, param_snapshot):
     tasks = imgset.preload(file_path, exif_data, param)
     if not tasks:
         raise ValueError(f"unsupported file for AI job: {file_path}")
-    result = file_cache_system.run_method(
-        imgset,
-        tasks[-1].worker,
-        config._config,
-        None,
-        file_path,
-        exif_data,
-        param,
-    )
-    if len(result) >= 5:
-        _, payload, _exif, loaded_param, _stage = result[:5]
-    else:
-        _, payload, _exif, loaded_param = result[:4]
-    if isinstance(payload, tuple):
-        loaded = imageset.file_to_imageset(*payload)
-    else:
-        loaded = payload
-    if loaded is None or getattr(loaded, "img", None) is None:
+    imgset.load(tasks, file_path, exif_data, param)   # param はこの中で書き足される
+    if getattr(imgset, "img", None) is None:
         raise ValueError(f"failed to load file for AI job: {file_path}")
-    return loaded.img, loaded_param
+    return imgset.img, param
 
 
 def ai_job_worker(input_queue, result_queue, stop_event, config_dict, apply_process_nice=True):
