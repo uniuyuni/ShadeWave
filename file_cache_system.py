@@ -270,6 +270,11 @@ def _load_file_thread(shared_resources, file_path, exif_data, param, imgset, fil
 
     except Exception as e:
         logging.exception(f"FCS Error preloading {file_path}: {e}")
+        # プレビューだけがキャッシュに残ると、選び直してもフルデコードが始まらないので捨てる
+        with shared_resources['cache_lock']:
+            entry = cache.get(file_path)
+            if entry is not None and getattr(entry[0], 'fidelity', None) == ImageFidelity.PREVIEW:
+                del cache[file_path]
         _notify_load_failed(
             file_path,
             file_callbacks,

@@ -15,7 +15,7 @@ import numpy as np
 
 import file_cache_system
 import imageset
-from enums import LoadStage
+from enums import ImageFidelity, LoadStage
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -87,16 +87,19 @@ class TransferFailureTest(unittest.TestCase):
             self.assertNotIsInstance(calls[0].img, np.memmap)
             np.testing.assert_array_equal(calls[0].img, obj.img)
 
-    def load_thread(self, *futures, callbacks):
+    def load_thread(self, *futures, callbacks, shared=None, fidelity=ImageFidelity.FULL):
         """プレビューの後に futures のフルデコードが続く読み込みスレッドを動かす。"""
         executor = MagicMock()
         executor.submit.side_effect = futures
         imgset = MagicMock()
         imgset.preload.return_value = [MagicMock(worker="preview")] + [MagicMock()] * len(futures)
         preview = imageset.ImageSet()
+        preview.fidelity = fidelity
         imgset.preview.return_value = ("a.raf", preview, {}, {}, LoadStage.FIRST_PAINTABLE)
-        shared = {"cache": {}, "preload_registry": {}, "active_processes": {"a.raf": 0.0},
-                  "executor": executor, "cache_lock": threading.Lock()}
+        if shared is None:
+            shared = {"cache": {}, "preload_registry": {}, "active_processes": {}, "cache_lock": threading.Lock()}
+        shared["executor"] = executor
+        shared["active_processes"]["a.raf"] = 0.0
         with self.assertLogs(level="ERROR"):
             file_cache_system._load_file_thread(shared, "a.raf", {}, {}, imgset, callbacks)
         self.assertEqual({}, shared["active_processes"])
@@ -113,6 +116,20 @@ class TransferFailureTest(unittest.TestCase):
             self.load_thread(failed, callbacks=callbacks)
             self.assertEqual(2, len(calls))     # プレビューと失敗の通知
             self.assertEqual((None, LoadStage.FULL_DECODE), calls[-1])
+
+    def test_フルデコードに失敗したらプレビューを捨てて_次の選択で読み直す(self):
+        with patch.dict(os.environ, {"PLATYPUS_FORCE_THREAD_LOAD_POOL": "1"}):
+            fcs = file_cache_system.FileCacheSystem()
+        for fidelity, reload in ((ImageFidelity.PREVIEW, True), (ImageFidelity.FULL, False)):
+            with self.subTest(fidelity=fidelity):
+                fcs.cache.clear()
+                failed = Future()
+                failed.set_exception(RuntimeError("decode"))
+                self.load_thread(failed, callbacks={}, shared=fcs.shared_resources, fidelity=fidelity)
+                with patch.object(fcs, "_start_loading_thread") as start:
+                    fcs.register_for_preload("a.raf", {}, None, True)
+                    fcs.get_file("a.raf")
+                self.assertEqual(reload, start.called)
 
     def test_失敗しても残りの受け渡しは受け取る(self):
         failed = Future()
