@@ -94,6 +94,16 @@ _NUMPY_DTYPE_TO_VIPS_FORMAT = {
     np.dtype(np.float64): 'double',
 }
 
+# TIFF は deflate のまま 32x32 のタイルにする。libtiff はタイルを libdeflate で一括圧縮するので、短冊 (行ごとの zlib) より速い。
+# 端のタイルの余り (libvips は前の画素が残ったまま書く) でサイズが増えるので、小さい画像は短冊のままにする。
+_TIFF_TILE_MIN_SIDE = 1024
+
+
+def _tiff_save_options(width, height):
+    if min(width, height) < _TIFF_TILE_MIN_SIDE:
+        return dict(compression='deflate')
+    return dict(compression='deflate', level=1, tile=True, tile_width=32, tile_height=32)
+
 
 def _numpy_to_vips_image(img):
     img = np.ascontiguousarray(img)
@@ -687,8 +697,6 @@ class ExportFile():
         match format:
             case '.JPG' | '.JPEG' | '.HEIF' | '.JXL' | '.PNG':
                 save_options['Q'] = self.quality
-            case '.TIF' | '.TIFF':
-                save_options['compression'] = 'deflate'
 
         # ディレクトリがなかったら作成
         ex_dir = os.path.dirname(self.ex_path)
@@ -715,6 +723,8 @@ class ExportFile():
                 _cleanup_temp_output(tmp_ex_path)
 
         vips_image = _prepare_output_vips_image(img, format, resize_str, sharpen, dithering)
+        if format in ('.TIF', '.TIFF'):
+            save_options = _tiff_save_options(vips_image.width, vips_image.height)
 
         if _export_cancel_requested(cancel_event):
             return False
