@@ -106,8 +106,13 @@ def remove_stale_transfer_files():
     作ったプロセスが生きているもの (動いている別の ShadeWave) は残す。PID の無い名前は持ち主を
     確かめられないので、古いものだけ消す。
     """
-    directory = tempfile.gettempdir()
-    for name in os.listdir(directory):
+    try:
+        directory = tempfile.gettempdir()
+        names = os.listdir(directory)
+    except OSError:     # 掃除の失敗で起動を止めない
+        logging.warning("受け渡しの一時ファイルの置き場を読めません", exc_info=True)
+        return
+    for name in names:
         match = _TRANSFER_NAME_RE.fullmatch(name)
         if not match:
             continue
@@ -233,6 +238,7 @@ class ImageSet:
         self.fidelity = ImageFidelity.FULL
         self.color_space = 'ProPhoto RGB'
         self.sensor_evidence = None
+        self.load_error = None    # RAW のフルデコードに失敗した原因
 
     def _black(self, in_img, black_level):
         in_img[in_img < black_level] = black_level
@@ -421,6 +427,9 @@ class ImageSet:
 
     def _load_raw_full(self, raw, file_path, exif_data, param):
         file_path, imgset, exif_data, param = self._load_raw_process(raw, file_path, exif_data, param)
+        if imgset.img is None:
+            cause = imgset.load_error
+            raise RuntimeError(f"RAW のフルデコードに失敗: {file_path}: {type(cause).__name__}: {cause}") from cause
         return (file_path, imageset_to_file(imgset), exif_data, param, LoadStage.FULL_DECODE)
                              
     def _load_raw_process(self, raw, file_path, exif_data, param):
@@ -535,12 +544,14 @@ class ImageSet:
             self.fidelity = ImageFidelity.FULL
 
         except _LRE_LOAD_ERROR_TYPES as e:
+            self.load_error = e
             if _is_libraw_enhanced_unsupported_or_io_error(e):
                 logging.warning("file is not supported " + file_path)
             else:
                 logging.error(e)
         
         except Exception as e:
+            self.load_error = e
             logging.error(e)
 
         finally:

@@ -3724,6 +3724,17 @@ if __name__ == '__main__':
                 stage,
             )
 
+            if (imgset is None or getattr(imgset, "img", None) is None) and stage == LoadStage.FULL_DECODE \
+                    and getattr(self.imgset, "img", None) is not None \
+                    and self.primary_param.get('_source_file_path') == file_path:
+                # 同じファイルのプレビューを表示中なら消さずに、読み込み中の表示だけ止める
+                logging.warning(f"フル読み込みに失敗したので、プレビューを残します: {file_path}")
+                self.loading = False
+                self._actively_loading = False
+                perf_trace.event("on_fcs_get_file.load_failed", stage=str(stage))
+                perf_trace.flush(reason="load_failed")
+                return
+
             if imgset is None or getattr(imgset, "img", None) is None:
                 logging.error(f"画像データがありません: {file_path} (stage={stage})")
                 self.empty_image()

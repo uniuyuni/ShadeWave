@@ -77,32 +77,71 @@ class TransferFailureTest(unittest.TestCase):
                 with failure, self.assertLogs(level="ERROR"):
                     payload = imageset.imageset_to_file(obj)
                 self.assertEqual([], os.listdir(tmp))       # 書きかけは残さない
-                got = imageset.file_to_imageset(*payload)
-            self.assertTrue(got.keep_in_memory)
-            np.testing.assert_array_equal(got.img, obj.img)
+                done = Future()
+                done.set_result(("a.raf", payload, {}, {}, LoadStage.FULL_DECODE))
+                calls = []
+                with patch.object(imageset, "MEMMAP_MIN_BYTES", 0):     # 大きい画像と同じ扱い
+                    file_cache_system._task_callback(
+                        {"a.raf": lambda path, got, *rest: calls.append(got)},
+                        {"cache": {}, "cache_lock": threading.Lock()}, done)
+            self.assertNotIsInstance(calls[0].img, np.memmap)
+            np.testing.assert_array_equal(calls[0].img, obj.img)
 
-    def test_受け渡しの失敗は_UI_に知らせる(self):
-        failed = Future()
-        failed.set_exception(OSError(errno.ENOSPC, "disk full"))
+    def load_thread(self, *futures, callbacks):
+        """プレビューの後に futures のフルデコードが続く読み込みスレッドを動かす。"""
         executor = MagicMock()
-        executor.submit.return_value = failed
+        executor.submit.side_effect = futures
         imgset = MagicMock()
-        imgset.preload.return_value = [MagicMock(), MagicMock()]     # プレビューとフルデコード
+        imgset.preload.return_value = [MagicMock(worker="preview")] + [MagicMock()] * len(futures)
         preview = imageset.ImageSet()
         imgset.preview.return_value = ("a.raf", preview, {}, {}, LoadStage.FIRST_PAINTABLE)
-        imgset.preload.return_value[0].worker = "preview"
         shared = {"cache": {}, "preload_registry": {}, "active_processes": {"a.raf": 0.0},
                   "executor": executor, "cache_lock": threading.Lock()}
-        calls = []
-        callbacks = {"a.raf": lambda path, got, *rest: calls.append((got.img, rest[-1]))}
         with self.assertLogs(level="ERROR"):
             file_cache_system._load_file_thread(shared, "a.raf", {}, {}, imgset, callbacks)
-        self.assertEqual((None, LoadStage.FULL_DECODE), calls[-1])
-        self.assertEqual(2, len(calls))
         self.assertEqual({}, shared["active_processes"])
+
+    def test_受け渡しの失敗は_UI_に知らせる(self):
+        worker_error = Future()
+        worker_error.set_exception(OSError(errno.ENOSPC, "disk full"))
+        missing = Future()      # 受け取れない (共有メモリが無い)
+        payload = ("a.raf", "shadewave-no-such-shm", (2, 2, 3), np.float32, "full", None)
+        missing.set_result(("a.raf", payload, {}, {}, LoadStage.FULL_DECODE))
+        for failed in (worker_error, missing):
+            calls = []
+            callbacks = {"a.raf": lambda path, got, *rest: calls.append((got.img, rest[-1]))}
+            self.load_thread(failed, callbacks=callbacks)
+            self.assertEqual(2, len(calls))     # プレビューと失敗の通知
+            self.assertEqual((None, LoadStage.FULL_DECODE), calls[-1])
+
+    def test_失敗しても残りの受け渡しは受け取る(self):
+        failed = Future()
+        failed.set_exception(OSError(errno.ENOSPC, "disk full"))
+        obj = imageset.ImageSet()
+        obj.file_path = "a.raf"
+        obj.img = np.zeros((2, 2, 3), np.float32)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+            ok = Future()
+            ok.set_result(("a.raf", imageset.imageset_to_file(obj), {}, {}, LoadStage.FULL_DECODE))
+            self.load_thread(failed, ok, callbacks={})
+            self.assertEqual([], os.listdir(tmp))
+
+    def test_フルデコードの失敗は原因を持つエラーになる(self):
+        obj = imageset.ImageSet()
+        with patch.object(imageset.lre, "imread", side_effect=RuntimeError("broken raw")), \
+                patch.object(imageset, "imageset_to_file") as to_file, self.assertLogs(level="ERROR"), \
+                self.assertRaisesRegex(RuntimeError, "a.raf.*broken raw") as raised:
+            obj._load_raw_full(None, "a.raf", {}, {})
+        self.assertEqual("broken raw", str(raised.exception.__cause__))
+        to_file.assert_not_called()
 
 
 class StaleTransferFileTest(unittest.TestCase):
+    def test_置き場を読めなくても起動は止めない(self):
+        with patch.object(imageset.os, "listdir", side_effect=PermissionError), \
+                self.assertLogs(level="WARNING"):
+            imageset.remove_stale_transfer_files()
+
     def test_持ち主のいない受け渡しファイルだけ消す(self):
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()

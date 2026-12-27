@@ -57,8 +57,7 @@ def _load_pool_context():
 
 # メインプロセスで実行されるコールバック関数
 def _task_callback(file_callbacks, shared_resources, future):
-    # 別プロセスの読み込みや受け渡しの失敗はここでは捕まえない。
-    # 呼び出し側 (_load_file_thread) が UI に読み込み失敗を知らせる (握りつぶすと UI が待ち続ける)。
+    # 失敗は握りつぶさない (UI が待ち続ける)。呼び出し側 (_load_file_thread) が UI に読み込み失敗を知らせる。
     if isinstance(future, Future):
         # サブプロセス実行なら受け渡しの一時ファイルを開く
         file_path, payload, exif_data, param, stage = future.result()
@@ -71,13 +70,9 @@ def _task_callback(file_callbacks, shared_resources, future):
             file_path, imgset, exif_data, param, stage = future
             # 一部ワーカーは受け渡しのタプルを返す (file_path, path, shape, dtype, fidelity)
             # その場合は ImageSet に復元する
-            try:
-                if isinstance(imgset, tuple) and len(imgset) >= 4:
-                    # imageset.file_to_imageset は (file_path, path, shape, dtype, ...)
-                    imgset = imageset.file_to_imageset(*imgset)
-            except Exception:
-                # 復元失敗しても進めてエラーを記録する
-                logging.exception("FCS: failed to restore ImageSet from transfer tuple")
+            if isinstance(imgset, tuple) and len(imgset) >= 4:
+                # imageset.file_to_imageset は (file_path, path, shape, dtype, ...)
+                imgset = imageset.file_to_imageset(*imgset)
 
         # Memmap化 (キャッシュ投入前)
         # RAW プレビュー段階は短命（直後にフルデコードで置換される）なので
@@ -129,7 +124,8 @@ def _task_callback(file_callbacks, shared_resources, future):
             logging.info(f"FCS Callback executed for {file_path}, stage={stage}")
 
     except Exception as e:
-        logging.error(f"FCS: {str(e)}")
+        logging.exception(f"FCS: {str(e)}")
+        raise
 
 # インスタンスメソッド用ラッパー
 def run_method(obj, method_name, copy_config, *args, **kwargs):
@@ -246,8 +242,15 @@ def _load_file_thread(shared_resources, file_path, exif_data, param, imgset, fil
                                 len(preload_registry),
                                 len(cache),
                             )
+                # 途中で失敗しても残りは受け取る (受け渡しの一時ファイルは受け取ると消える)
+                first_error = None
                 for future in futures:
-                    _task_callback(file_callbacks, shared_resources, future)
+                    try:
+                        _task_callback(file_callbacks, shared_resources, future)
+                    except Exception as e:
+                        first_error = first_error or e
+                if first_error is not None:
+                    raise first_error
 
             # キャッシュに登録（すでにキャンセルされていたらスキップ）
             #if file_path in active_processes:
