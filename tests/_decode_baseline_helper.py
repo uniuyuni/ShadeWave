@@ -24,8 +24,8 @@ DEFAULT_BASELINE = ROOT / "tests" / "fixtures" / "local" / "decode_baseline.json
 PHOTO_ROOT_ENV = "SHADEWAVE_PHOTO_ROOT"
 DEFAULT_PHOTO_ROOT = "~/Pictures/Photos"
 
-# ハイライト方式3 で、デコーダーに色収差の後処理と ProPhoto 化まで任せた引数 (アプリは同じ処理を
-# cores/decode_profile.py でデコーダーの外に分けて掛ける)。
+# ハイライト方式3 で、デコーダーに色収差の後処理と ProPhoto 化まで任せた引数 (アプリはデフリンジと ProPhoto 化を
+# cores/decode_profile.py でデコーダーの外に分けて掛け、軸上色収差は掛けない)。デコーダーの回帰の基準なので軸上も入れたまま。
 # enum は JSON に残すため名前で持ち、デコード時に lre の値へ解決する。
 _BASE_KWARGS = {
     "output_color": ("ColorSpace", "ProPhotoRGB"),

@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import patch
 
@@ -18,30 +19,12 @@ class Raw:
         self.sensor_metadata.clear()
 
 
-class FakeSharedMemory:
-    buffers = {}
-    def __init__(self, create=False, size=0, name=None):
-        if create:
-            name = str(len(self.buffers))
-            self.buffers[name] = bytearray(size)
-        self.name = name
-        self.buf = self.buffers[name]
-    def close(self):
-        pass
-    def unlink(self):
-        del self.buffers[self.name]
-
-
 class SensorEvidenceLoadFlowTest(unittest.TestCase):
-    def setUp(self):
-        self.shm_patch = patch.object(imageset.shared_memory, 'SharedMemory', FakeSharedMemory)
-        self.shm_patch.start()
-        self.addCleanup(self.shm_patch.stop)
-
-    def load(self, raw, collect=None):
+    def load(self, raw, collect=None, pixels=None, crop=(3, 2)):
         obj = imageset.ImageSet()
         obj.file_path = '/tmp/example.raw'
-        pixels = np.arange(18, dtype=np.float32).reshape(2, 3, 3)
+        if pixels is None:
+            pixels = np.arange(18, dtype=np.float32).reshape(2, 3, 3)
 
         def decode(r, preprocess):
             if hasattr(r, 'sensor_metadata'):
@@ -56,7 +39,7 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
                    patch.object(imageset.config, 'get_config', side_effect=config),
                    patch.object(imageset.decode_profile, 'decode', side_effect=decode),
                    patch.object(obj, '_override_exif_size_from_raw_geometry'),
-                   patch.object(obj, '_delete_exif_orientation', return_value=(0, 0, 3, 2)),
+                   patch.object(obj, '_delete_exif_orientation', return_value=(0, 0, *crop)),
                    patch.object(obj, '_apply_whitebalance', side_effect=lambda img, *args: img),
                    patch.object(imageset.params, 'set_image_param')]
         if collect:
@@ -65,8 +48,10 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         with ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
-            obj._load_raw_process(None, obj.file_path, {}, {})
-        np.testing.assert_array_equal(obj.img, pixels)
+            self.param = obj._load_raw_process(None, obj.file_path, {}, {})[3]
+        width, height = crop
+        expected = pixels[:height, :width] if width > height else np.rot90(pixels)[-height:, :width]
+        np.testing.assert_array_equal(obj.img, expected)
         self.assertTrue(raw.closed)
         return obj
 
@@ -74,9 +59,26 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         obj = self.load(Raw())
         self.assertEqual(obj.sensor_evidence['native']['geometry']['raw_width'], 2)
         self.assertEqual(obj.sensor_evidence['signal_metadata']['normalization'], 'actual')
-        restored = imageset.shared_memory_to_imageset(*imageset.imageset_to_shared_memory(obj))
+        payload = imageset.imageset_to_file(obj)
+        restored = imageset.file_to_imageset(*payload)
+        # 一時ファイルの名前は残さない (この画像は小さいので通常の配列になる)
+        self.assertFalse(os.path.exists(payload[1]))
         self.assertEqual(restored.sensor_evidence, obj.sensor_evidence)
         np.testing.assert_array_equal(restored.img, obj.img)
+
+    def test_portrait_rotation_matches_rot90_then_crop(self):
+        pixels = np.random.default_rng(0).random((7, 9, 3), dtype=np.float32)
+        obj = self.load(Raw(), pixels=pixels, crop=(4, 6))     # 画像より小さい縦長の切り出し
+        self.assertEqual((6, 4, 3), obj.img.shape)
+        self.assertTrue(obj.img.flags.c_contiguous)
+
+    def test_lateral_ca_applied_follows_the_decoder_status(self):
+        for field, applied in (({'status': 'ok'}, True), ({'status': 'skipped'}, False), (None, False)):
+            with self.subTest(field=field):
+                raw = Raw()
+                raw.lateral_ca_field = field
+                self.load(raw)
+                self.assertIs(applied, self.param['lateral_ca_applied'])
 
     def test_missing_native_metadata_does_not_break_decode(self):
         raw = Raw()
@@ -87,14 +89,24 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         self.assertEqual(obj.sensor_evidence['state'], 'unavailable')
         self.assertIn('AttributeError', obj.sensor_evidence['reason'])
 
-    def test_legacy_shared_memory_payloads(self):
+    def test_legacy_transfer_payloads(self):
         for fields in [('full',), ('full', True), (True, 'preview')]:
             obj = imageset.ImageSet()
             obj.img = np.ones((2, 2, 3), dtype=np.float32)
-            payload = imageset.imageset_to_shared_memory(obj)
-            restored = imageset.shared_memory_to_imageset(*payload[:4], *fields)
+            payload = imageset.imageset_to_file(obj)
+            restored = imageset.file_to_imageset(*payload[:4], *fields)
             self.assertIsNone(restored.sensor_evidence)
             self.assertEqual(restored.fidelity, ImageFidelity.PREVIEW if 'preview' in fields else ImageFidelity.FULL)
+
+    def test_in_process_load_makes_no_transfer_file(self):
+        # 書き出し (ImageSet.load) は self.img を直接使う。受け取り手の無い一時ファイルを作らない
+        obj = imageset.ImageSet()
+        tasks = obj.preload('/tmp/example.raf', {}, {})
+        with patch.object(obj, '_load_raw_process') as process, \
+             patch.object(imageset, 'imageset_to_file') as to_file:
+            obj.load(tasks, '/tmp/example.raf', {}, {})
+        process.assert_called_once()
+        to_file.assert_not_called()
 
 
 if __name__ == '__main__':

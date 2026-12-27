@@ -4,12 +4,15 @@ import time
 import numpy as np
 import logging
 import io
+import errno
+import os
+import tempfile
 from copy import deepcopy
 import re
 from functools import partial
+from multiprocessing import shared_memory
 import importlib.metadata
 from PIL import Image as PILImage, ImageOps as PILImageOps, ImageCms
-from multiprocessing import shared_memory
 import base64
 import pyvips
 
@@ -79,39 +82,107 @@ def _is_libraw_enhanced_unsupported_or_io_error(exc):
         LibRawError.IO_ERROR,
     }
 
-def imageset_to_shared_memory(imgset):
+# これより大きい画素だけ memmap にする。ディスク I/O コストとメモリ常駐コストのトレードオフから 32MB。
+# 24MP データを多数キャッシュする実運用を想定（max_cache_size=100、float32 換算で
+# 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
+MEMMAP_MIN_BYTES = 32 * 1024 * 1024
+
+_TRANSFER_PREFIX = "shadewave-img-"
+# 名前は <prefix><作ったプロセスの PID>-<mkstemp の 8 文字>.raw。PID の無いものは以前の版の名前
+_TRANSFER_NAME_RE = re.compile(_TRANSFER_PREFIX + r"(?:(\d+)-)?[a-z0-9_]{8}\.raw")
+_STALE_UNNAMED_SECONDS = 3600     # 受け渡しは数秒で終わる
+
+def _process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+def remove_stale_transfer_files():
+    """強制終了などで残った受け渡しの一時ファイルを消す (起動時に 1 回)。
+    作ったプロセスが生きているもの (動いている別の ShadeWave) は残す。PID の無い名前は持ち主を
+    確かめられないので、古いものだけ消す。
     """
-    ImageSetを共有メモリに変換する
+    try:
+        directory = tempfile.gettempdir()
+        names = os.listdir(directory)
+    except OSError:     # 掃除の失敗で起動を止めない
+        logging.warning("受け渡しの一時ファイルの置き場を読めません", exc_info=True)
+        return
+    for name in names:
+        match = _TRANSFER_NAME_RE.fullmatch(name)
+        if not match:
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if match.group(1):
+                if _process_alive(int(match.group(1))):
+                    continue
+            elif time.time() - os.path.getmtime(path) < _STALE_UNNAMED_SECONDS:
+                continue
+            os.unlink(path)
+            logging.info("残っていた受け渡しの一時ファイルを消しました: %s", path)
+        except OSError:
+            logging.warning("受け渡しの一時ファイルを消せません: %s", path, exc_info=True)
+
+def _write_transfer_file(img):
+    fd, path = tempfile.mkstemp(prefix=f"{_TRANSFER_PREFIX}{os.getpid()}-", suffix=".raw")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            img.tofile(f)
+        # tofile は末尾の書き損じを知らせないことがある。短いファイルは memmap が 0 で埋めて開くので、ここで確かめる
+        if os.path.getsize(path) != img.nbytes:
+            raise OSError(errno.ENOSPC, "受け渡しの一時ファイルが途中で切れた", path)
+    except BaseException:
+        os.unlink(path)
+        raise
+    return path
+
+def imageset_to_file(imgset):
     """
-    # 共有メモリを作成
-    shm = shared_memory.SharedMemory(create=True, size=imgset.img.nbytes)
-    # 共有メモリに画像を書き込む
-    shared_array = np.ndarray(imgset.img.shape, dtype=imgset.img.dtype, buffer=shm.buf)
-    shared_array[:] = imgset.img[:]
-    # 共有メモリのサイズを返す
+    ImageSetの画素を一時ファイルに書く (別プロセスへの受け渡し)。受け取り側が memmap で開いてすぐ消す。
+    一時ファイルに書けないとき (ディスクが一杯など) は共有メモリで渡し、path の代わりにその名前を返す。
+    """
+    try:
+        path = _write_transfer_file(imgset.img)
+    except OSError:
+        logging.exception("受け渡しの一時ファイルに書けないので、共有メモリで渡します: %s", imgset.file_path)
+        shm = shared_memory.SharedMemory(create=True, size=imgset.img.nbytes)
+        np.ndarray(imgset.img.shape, dtype=imgset.img.dtype, buffer=shm.buf)[:] = imgset.img
+        path = shm.name
+        shm.close()
     fid = getattr(imgset, "fidelity", ImageFidelity.FULL)
     fid_val = fid.value if isinstance(fid, ImageFidelity) else str(fid)
-    return (imgset.file_path, shm.name, imgset.img.shape, imgset.img.dtype, fid_val,
+    return (imgset.file_path, path, imgset.img.shape, imgset.img.dtype, fid_val,
             getattr(imgset, "sensor_evidence", None))
 
-def shared_memory_to_imageset(file_path, shm_name, shape, dtype, *rest):
+def file_to_imageset(file_path, path, shape, dtype, *rest):
     """
-    共有メモリからImageSetを作成する。
+    imageset_to_file の戻り値からImageSetを作成する。img は memmap (画素は写さない)。
+    MEMMAP_MIN_BYTES 以下の画像は通常の配列にする。
     rest[0]: fidelity 文字列（'preview' / 'full'）。
     旧6タプル (…, fidelity, raw_half_bool) の末尾 bool は無視する。
     旧 (raw_half_bool, fidelity) 順も rest の型で判別して吸収する。
     """
-    # 共有メモリを読み込む
-    shm = shared_memory.SharedMemory(name=shm_name)
-    #
-    shared_array = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
-    # 共有メモリから画像を読み込む
-    img = np.ndarray(shape, dtype=dtype)
-    img[:] = shared_array[:]
-    # 共有メモリを閉じる
-    shm.close()
-    # 共有メモリを削除
-    shm.unlink()
+    in_shared_memory = not os.path.isabs(path)     # 一時ファイルに書けなかったときは共有メモリの名前
+    if in_shared_memory:
+        shm = shared_memory.SharedMemory(name=path)
+        try:
+            img = np.array(np.ndarray(shape, dtype=dtype, buffer=shm.buf))
+        finally:
+            shm.close()
+            shm.unlink()
+    else:
+        # 名前は開いたらすぐ消す。中身は memmap が解放されるまで残り、解放と一緒に消える。
+        try:
+            img = np.memmap(path, dtype=dtype, mode="r+", shape=shape)
+        finally:
+            os.unlink(path)
+        if img.nbytes <= MEMMAP_MIN_BYTES:
+            img = np.array(img)
     field_a = rest[0] if len(rest) > 0 else None
     field_b = rest[1] if len(rest) > 1 else None
     if isinstance(field_a, bool) and isinstance(field_b, str):
@@ -134,6 +205,8 @@ def shared_memory_to_imageset(file_path, shm_name, shape, dtype, *rest):
     imgset = ImageSet()
     imgset.file_path = file_path
     imgset.img = img
+    # ディスクに書けなかった画像は UI 側でも memmap にしない (書き込み中に一杯になると落ちる)
+    imgset.keep_in_memory = in_shared_memory
     if fidelity_val is not None:
         try:
             imgset.fidelity = ImageFidelity(fidelity_val)
@@ -165,6 +238,7 @@ class ImageSet:
         self.fidelity = ImageFidelity.FULL
         self.color_space = 'ProPhoto RGB'
         self.sensor_evidence = None
+        self.load_error = None    # RAW のフルデコードに失敗した原因
 
     def _black(self, in_img, black_level):
         in_img[in_img < black_level] = black_level
@@ -353,7 +427,10 @@ class ImageSet:
 
     def _load_raw_full(self, raw, file_path, exif_data, param):
         file_path, imgset, exif_data, param = self._load_raw_process(raw, file_path, exif_data, param)
-        return (file_path, imageset_to_shared_memory(imgset), exif_data, param, LoadStage.FULL_DECODE)
+        if imgset.img is None:
+            cause = imgset.load_error
+            raise RuntimeError(f"RAW のフルデコードに失敗: {file_path}: {type(cause).__name__}: {cause}") from cause
+        return (file_path, imageset_to_file(imgset), exif_data, param, LoadStage.FULL_DECODE)
                              
     def _load_raw_process(self, raw, file_path, exif_data, param):
         self.sensor_evidence = {"state": "unavailable", "reason": "RAW unpack did not complete"}
@@ -373,8 +450,8 @@ class ImageSet:
             # AI demosaicフラグ
             ai_demosaic = config.get_config('ai_demosaic')
             if ai_demosaic:
-                # preprocess=True はモザイクまでで返るので、軸上色収差・デフリンジは掛からない
-                logging.warning("AI Demosaic is ENABLED: axial CA cleanup / defringe are not applied.")
+                # preprocess=True はモザイクまでで返るので、デフリンジは掛からない
+                logging.warning("AI Demosaic is ENABLED: defringe is not applied.")
 
             # デモザイク、AI demosaicするときは preprocessだけ
             img_array = decode_profile.decode(raw, preprocess=ai_demosaic)
@@ -417,7 +494,7 @@ class ImageSet:
                 # RawImage に公開 API が無いので内部の wrapper (旧復元) を直接呼ぶ。V10L はこの経路では使えない。
                 img_array = raw._wrapper.recover_highlights(np.ascontiguousarray(img_array, np.float32))  # threshold=-1 で自動
 
-                img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto)
+                img_array = decode_profile.apply_profile_stage(img_array, raw.color_matrix_prophoto, inplace=True)
 
             # クロップとexifデータの回転
             top, left, width, height = self._delete_exif_orientation(exif_data)
@@ -428,9 +505,9 @@ class ImageSet:
             if cwidth > cheight:
                 img_array = img_array[:cheight, :cwidth]
             else:
-                # 回転させる
-                img_array = np.rot90(img_array)
-                img_array = img_array[-cheight:, :cwidth]
+                # 回転させる。np.rot90 の view のまま後段に渡すと並びに沿わない走査になって遅いので、ここで連続配列にする。
+                # np.rot90(img)[-cheight:, :cwidth] と同じ画素を、切り出してから cv2 で回して 1 回の写しで作る
+                img_array = cv2.rotate(img_array[:cwidth, :cheight], cv2.ROTATE_90_COUNTERCLOCKWISE)
             
             # ホワイトバランス定義
             img_array = self._apply_whitebalance(img_array, raw, exif_data, param)
@@ -442,15 +519,17 @@ class ImageSet:
                 Ev = 0.75 * core.calc_raw_auto_ev(img_array)
                 
                 # ここで補正
-                print(f"img_array range: [{img_array.min():.4f}, {img_array.max():.4f}]")
-                img_array = core.adjust_exposure(img_array, Ev)
+                img_array *= 2.0 ** Ev   # core.adjust_exposure と同じ式を写しを作らずに
                 #img_array = core.apply_level_adjustment(img_array, 10)
-                print(f"img_array range: [{img_array.min():.4f}, {img_array.max():.4f}]")
 
             param['rgb_or_raw'] = 'raw'
             param['auto_exposure'] = -Ev # 補正は逆方向
             # RAW のフルデコードはシーン基準 (1.0 を超える HDR を持つ) なので出力段のハイライト肩の対象。
             param['scene_referred'] = True
+            # デコーダーが倍率色収差を推定して補正したか (推定が skipped / failed、または走らない経路は False)。
+            # True の画像には lensfun の TCA を重ねて掛けない
+            lca_field = getattr(raw, 'lateral_ca_field', None)
+            param['lateral_ca_applied'] = bool(lca_field) and lca_field.get('status') == 'ok'
             
             # 情報の設定
             params.set_image_param(param, img_array)
@@ -460,17 +539,19 @@ class ImageSet:
             # 正方形にする
             #img_array = core.adjust_shape_to_square(img_array)
 
-            # 描画用に設定
-            self.img = np.array(img_array)
+            # 描画用に設定 (既に連続配列なら写しを作らない)
+            self.img = np.ascontiguousarray(img_array)
             self.fidelity = ImageFidelity.FULL
 
         except _LRE_LOAD_ERROR_TYPES as e:
+            self.load_error = e
             if _is_libraw_enhanced_unsupported_or_io_error(e):
                 logging.warning("file is not supported " + file_path)
             else:
                 logging.error(e)
         
         except Exception as e:
+            self.load_error = e
             logging.error(e)
 
         finally:
@@ -620,4 +701,9 @@ class ImageSet:
     def load(self, preload_result, file_path, exif_data, param):
         if not isinstance(preload_result, list):
             return
-        file_cache_system.run_method(self, preload_result[len(preload_result)-1].worker, config._config, None, file_path, exif_data, param)
+        worker = preload_result[len(preload_result)-1].worker
+        # _load_raw_full は別プロセスへ渡すための一時ファイルを作る。ここは self.img をそのまま使うので
+        # 作らない (作ると受け取り手が無く、残ってしまう)。
+        if worker == "_load_raw_full":
+            worker = "_load_raw_process"
+        file_cache_system.run_method(self, worker, config._config, None, file_path, exif_data, param)

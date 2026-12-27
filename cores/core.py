@@ -20,6 +20,7 @@ import base64
 from effect_backends import colour_functions_adapter as colour_functions
 import cores.sigmoid as sigmoid
 import cores.dng_temperature as dng_temperature
+import cores.lens_correction as lens_correction
 import utils.utils as utils
 import params
 import config
@@ -85,7 +86,7 @@ def calc_raw_auto_ev(img):
     """highlight_proxy_curve を掛けた写しを normalize_image して calc_ev_from_image した EV と同じ値を、
     写しを作らずに求める。
     """
-    # 縦位置の写真は np.rot90 の view なので、メモリの並びに沿って走査する (集計は順番によらない)
+    # np.rot90 などの view はメモリの並びに沿って走査する (集計は順番によらない)
     scan = img.swapaxes(0, 1) if abs(img.strides[0]) < abs(img.strides[1]) else img
     lo, hi, total = _kernel_highlight_proxy_stats(scan)
     return float(np.log2(0.5 / ((total / img.size - lo) / (hi - lo))))
@@ -2769,13 +2770,26 @@ def setup_lensfun(img_size, exif_data):
     width, height = img_size
     mod = lensfunpy.Modifier(lens[0], cams[0].crop_factor, width, height)
     mod.initialize(focal_length, aperture, distance, pixel_format=np.float32, **options)
-    return mod
+    # macOS は係数だけ lensfun から取って Metal で実行する (使えないときは mod のまま = lensfunpy + cv2)
+    return lens_correction.wrap_modifier(lensfunpy, mod, lens[0], cams[0].crop_factor, width, height,
+                                         focal_length, aperture, distance, fisheye=bool(options))
 
 def modify_lensfun(mod, img, is_cm=True, is_sd=True, is_gd=True):
 
     if mod is None:
         logging.warning("Lensfun is not initialized")
         return (img, False, False, False)
+
+    if isinstance(mod, lens_correction.LensCorrection):
+        if not mod.metal_failed:
+            try:
+                return mod.apply(img, is_cm, is_sd, is_gd)
+            except lens_correction.RUNTIME_ERRORS as exc:
+                if lens_correction.backend.metal_strict():
+                    raise
+                logging.warning(f"Lensfun: Metal の補正に失敗したので、lensfunpy + cv2 で補正します ({exc})")
+                mod.metal_failed = True
+        mod = mod.modifier
 
     modimg = img.copy()
     
@@ -2824,20 +2838,24 @@ def get_lensfun_capability(mod, img):
     """
     if mod is None or img is None:
         return (False, False, False)
+    if isinstance(mod, lens_correction.LensCorrection):
+        return mod.capability()
     is_cm = False
     is_sd = False
     is_gd = False
     try:
+        # lensfunpy の周辺減光は画像全体にしか掛けられない
         tmp = img.copy()
         is_cm = bool(mod.apply_color_modification(tmp))
     except Exception:
         is_cm = False
     try:
-        is_sd = mod.apply_subpixel_distortion() is not None
+        # 座標は 1 画素だけ問い合わせる (引数なしは全画面の座標を作る)
+        is_sd = mod.apply_subpixel_distortion(0, 0, 1, 1) is not None
     except Exception:
         is_sd = False
     try:
-        is_gd = mod.apply_geometry_distortion() is not None
+        is_gd = mod.apply_geometry_distortion(0, 0, 1, 1) is not None
     except Exception:
         is_gd = False
     return (is_cm, is_sd, is_gd)

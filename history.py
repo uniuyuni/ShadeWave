@@ -68,7 +68,11 @@ class Operation:
         for key in ef_dict.keys():
             val = param.get(key, ef_dict[key])
             self.backup[key] = self._copy_history_value(val)
-        
+        # プレビュー段階で読み飛ばした重い結果の名前も控える (リセットの取り消しで pmck から戻せるように)。
+        # 無いときは None を控え、やり直しで名前が残らないようにする。
+        for key in params.HEAVY_RUNTIME_KEYS:
+            self.backup[key] = param.get(key)
+
         return (self.lv, self.effect_list)
 
     def _get_effect_param_dict(self, effects, param, subname=None):
@@ -102,6 +106,13 @@ class Operation:
         for key in ef_dict.keys():
             val = param.get(key, ef_dict[key])
             self.update[key] = self._copy_history_value(val)
+        for key in params.HEAVY_RUNTIME_KEYS:
+            # 変わった操作 (リセット) だけに持たせる。他の操作の取り消しで古い名前を戻さない。
+            if self.backup.get(key) != param.get(key):
+                self.update[key] = param.get(key)
+            else:
+                self.backup.pop(key, None)
+                self.update.pop(key, None)
 
         # 差分を作成
         keys = list(self.backup.keys())
@@ -240,7 +251,11 @@ class Operation:
             return True
 
     def _restore_missing_runtime_special(self, target, runtime_special):
+        # 読み飛ばした重い結果の名前は、戻す先の控えにあるものだけを使う
+        # (今の名前を足すと、リセットのやり直しで消した結果がよみがえる)。
         for key, value in runtime_special.items():
+            if key in params.HEAVY_RUNTIME_KEYS:
+                continue
             if key not in target:
                 target[key] = value
 

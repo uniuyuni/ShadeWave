@@ -319,6 +319,25 @@ class AIJobManagerTest(unittest.TestCase):
         self.assertEqual(AIJobStatus.RUNNING.value, result_queue.items[0]["status"])
         self.assertEqual(AIJobStatus.STALE.value, result_queue.items[1]["status"])
 
+    def test_load_file_image_reads_raw_without_a_transfer_file(self):
+        import imageset
+
+        image = np.ones((2, 4, 3), dtype=np.float32)
+
+        def load_raw(imgset, raw, file_path, exif_data, param):
+            imgset.img = image
+            param["rgb_or_raw"] = "raw"
+            return (file_path, imgset, exif_data, param)
+
+        with (
+            patch.object(imageset.ImageSet, "_load_raw_process", load_raw),
+            patch.object(imageset, "imageset_to_file", side_effect=AssertionError("transfer file written")),
+        ):
+            loaded, param = ai_job_worker_mod._load_file_image("/tmp/a.raf", {"exif_data": {"ImageSize": "4x2"}})
+
+        self.assertIs(image, loaded)
+        self.assertEqual("raw", param["rgb_or_raw"])
+
     def test_pmck_merge_rejects_stale_or_disabled_targets(self):
         raw = np.ones((2, 2, 3), dtype=np.float32)
         with tempfile.TemporaryDirectory() as tmp:

@@ -34,6 +34,25 @@ class ExportTiffSharpenFlowTest(unittest.TestCase):
             source = f.read()
 
         self.assertNotIn("save_options['bitdepth']", source)
+        self.assertIn("save_options = _tiff_save_options(vips_image.width, vips_image.height)", source)
+
+    def test_tiff_save_options_write_deflate_bit_identical(self):
+        import numpy as np
+        import tifffile
+
+        rng = np.random.default_rng(0)
+        # (高さ, 幅, タイルの幅)。幅はタイルで割り切れない値。短辺が 1024 未満なら短冊 (タイルの幅 0)
+        for height, width, tile in ((1025, 1041, 32), (67, 101, 0)):
+            img = rng.integers(0, 65536, (height, width, 3), dtype=np.uint16)
+            with self.subTest(size=(width, height)), tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "a.tif")
+                export._numpy_to_vips_image(img).write_to_file(path, **export._tiff_save_options(width, height))
+                with tifffile.TiffFile(path) as f:
+                    page = f.pages[0]
+                    self.assertEqual(int(page.compression), 8)    # deflate
+                    self.assertEqual(int(page.predictor), 2)      # horizontal
+                    self.assertEqual(page.tilewidth, tile)
+                    np.testing.assert_array_equal(page.asarray(), img)
 
     def test_exr_export_keeps_float32_values(self):
         import numpy as np

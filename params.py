@@ -33,6 +33,47 @@ HEAVY_PRIMARY_PARAM_KEYS = (
     'heavy_saved_at_fidelity',
 )
 
+# プレビュー段階の読み込みで読み飛ばした重い結果の名前 (ランタイム専用)。
+# 名前が残っている結果は、フル解像への切り替えで pmck から戻し、プレビュー段階の保存では pmck の値を引き継ぐ。
+# 効果のリセットや色合わせの元画像の選び直しで名前を外し、古い結果をよみがえらせない。
+HEAVY_DEFERRED_KEY = '_heavy_deferred_keys'
+# 履歴の取り消し・やり直しで、控えの値どおりに戻すランタイムのキー (None は「無い」)
+HEAVY_RUNTIME_KEYS = (HEAVY_DEFERRED_KEY,)
+# 名前 → 一緒に引き継ぐ pmck のキー
+_HEAVY_PAYLOAD_GROUPS = {
+    'ai_noise_reduction_result': (
+        'ai_noise_reduction_result',
+        'ai_noise_reduction_content_key',
+        'ai_noise_reduction_source_signature',
+    ),
+    'inpaint_diff_list': ('inpaint_diff_list',),
+    'patchmatch_inpaint_diff_list': ('patchmatch_inpaint_diff_list',),
+    'color_match_source_image': ('color_match_source_image',),
+}
+
+
+def _has_payload(v) -> bool:
+    return v is not None and not (isinstance(v, (list, tuple)) and len(v) == 0)
+
+
+def _deferred_heavy_names(pp: dict) -> tuple:
+    """pmck の primary から、フル解像で保存された重い結果の名前を返す。"""
+    if pp.get('heavy_saved_at_fidelity') != ImageFidelity.FULL.value:
+        return ()
+    return tuple(name for name in _HEAVY_PAYLOAD_GROUPS if _has_payload(pp.get(name)))
+
+
+def discard_deferred_heavy(param: dict, keys) -> None:
+    """ユーザーが書き換えた重い結果を、pmck から戻す対象から外す。"""
+    names = param.get(HEAVY_DEFERRED_KEY)
+    if not names:
+        return
+    keys = set(keys)
+    left = tuple(n for n in names if n not in keys)
+    # _ai_noise_reduction_result_deferred (プレビュー段階で推論を止める印) は残す。
+    # フル解像への切り替えで merge_heavy_from_pmck が外す。
+    param[HEAVY_DEFERRED_KEY] = left or None
+
 
 def _param2_has_substantive_heavy_payload(param2: dict) -> bool:
     """本当に重いペイロードがあるときだけ（マーカー単体は False）。"""
@@ -50,6 +91,8 @@ def _param2_has_substantive_heavy_payload(param2: dict) -> bool:
 
 # レンズ3: lensfun 実効（color/subpixel/geometry）の書き戻しは SPECIAL、.pmck の primary には出さない。
 # lensfun_user は「ユーザー3つ」だけ。RAW の TCA は LibRaw 側を優先するため、Subpixel はデフォルト OFF。
+# Subpixel が ON でも、デコーダーが倍率色収差を推定して補正した画像 (lateral_ca_applied) には lensfun の TCA を
+# 掛けない (二重補正になる)。推定が skipped / failed の画像と、RAW 以外には掛ける。ユーザーの指定値は変えない。
 # .pmck に積むのは「ユーザー指定がデフォルトと異なる」場合。
 LENSFUN_USER_KEY = "lensfun_user"
 DEFAULT_LENSFUN_USER = (True, False, True)
@@ -229,6 +272,7 @@ SPECIAL_PARAM = [
     '_mask1_restore_view_after_submit',
     '_source_file_path',
     '_ai_noise_reduction_result_deferred',
+    HEAVY_DEFERRED_KEY,
     # セッション中のみ（フル/プレビュー・_serialize 重い判定用）。.pmck primary には出さない
     "image_fidelity",
     # レンズ3のユーザー意図。メモリ・copy_special 用。pmck へは serialize が (T,T,T) 以外のときだけ明示的に書く
@@ -260,6 +304,8 @@ SPECIAL_PARAM = [
     'auto_exposure',
     # 出力段のハイライト肩の対象 (シーン基準) かどうか。読み込み時に imageset が決める (保存しない)。
     'scene_referred',
+    # RAW のデコーダーが倍率色収差を補正したか。読み込み時に imageset が決める (保存しない)。
+    'lateral_ca_applied',
 ]
 
 DO_NOT_COPY_SPECIAL_PARAM = {
@@ -720,6 +766,11 @@ def deserialize(ser, param, mask_editor2, load_heavy=True, scene_referred=None):
     if not load_heavy:
         if pp.get("ai_noise_reduction_result") is not None:
             param["_ai_noise_reduction_result_deferred"] = True
+        deferred = _deferred_heavy_names(pp)
+        if deferred:
+            param[HEAVY_DEFERRED_KEY] = deferred
+        else:
+            param.pop(HEAVY_DEFERRED_KEY, None)
         for k in HEAVY_PRIMARY_PARAM_KEYS:
             pp.pop(k, None)
     param.update(pp)
@@ -771,21 +822,46 @@ def merge_heavy_from_pmck(file_path, param, mask_editor2, cached_dict=None):
     pp = d.get('primary_param')
     if not pp or pp.get('heavy_saved_at_fidelity') != ImageFidelity.FULL.value:
         return
-    for k in (
-        'ai_noise_reduction_result',
-        'ai_noise_reduction_content_key',
-        'ai_noise_reduction_source_signature',
-        'inpaint_diff_list',
-        'patchmatch_inpaint_diff_list',
-        'color_match_source_image',
-    ):
-        if k in pp:
-            param[k] = pp[k]
+    # プレビュー段階でリセット・選び直した結果は戻さない (名前が外れている)。
+    names = set(param.pop(HEAVY_DEFERRED_KEY, None) or ())
+    for name in names:
+        for k in _HEAVY_PAYLOAD_GROUPS[name]:
+            if k in pp:
+                param[k] = pp[k]
     param.pop('_ai_noise_reduction_result_deferred', None)
-    _ai_noise_reduction_load(param)
-    _inpaint_load(param, 'inpaint_diff_list')
-    _inpaint_load(param, 'patchmatch_inpaint_diff_list')
-    _color_match_source_load(param)
+    if 'ai_noise_reduction_result' in names:
+        _ai_noise_reduction_load(param)
+    for k in ('inpaint_diff_list', 'patchmatch_inpaint_diff_list'):
+        if k in names:
+            _inpaint_load(param, k)
+    if 'color_match_source_image' in names:
+        _color_match_source_load(param)
+
+def _carry_deferred_heavy(file_path, param, primary):
+    """プレビュー段階の保存で、読み飛ばしたままの重い結果を今の pmck から引き継ぐ。
+
+    serialize はフル解像でないと重い結果を書かないので、そのままだとフルデコード前に
+    写真を切り替えるだけで AI ノイズ除去などの結果が pmck から消える。
+    引き継ぐのは同じ画像の pmck にある値だけ。重い結果をフル解像で書くときと同じく、
+    実質の編集が残っているときに限る。
+    """
+    names = param.get(HEAVY_DEFERRED_KEY)
+    if not names or param.get("image_fidelity") == ImageFidelity.FULL.value:
+        return
+    src = param.get('_source_file_path')
+    if src is not None and src != file_path:
+        return
+    if not _param2_effective_user_substance_remaining(primary):
+        return
+    old = (pmck_store.read_image(file_path) or {}).get('primary_param') or {}
+    names = [n for n in names if n in _deferred_heavy_names(old)]
+    for name in names:
+        for k in _HEAVY_PAYLOAD_GROUPS[name]:
+            if k in old:
+                primary[k] = old[k]
+    if names:
+        primary['heavy_saved_at_fidelity'] = ImageFidelity.FULL.value
+
 
 def save_json(file_path, param, mask_editor2, raw_sidecar_rating: int = 0):
     if file_path is None:
@@ -802,6 +878,8 @@ def save_json(file_path, param, mask_editor2, raw_sidecar_rating: int = 0):
         pmck_store.delete_image(file_path)
         return False
     ser = serialize(param, mask_editor2, file_path=file_path)
+    if ser is not None:
+        _carry_deferred_heavy(file_path, param, ser['primary_param'])
     if is_raw:
         if raw_r > 0:
             if ser is None:

@@ -10,6 +10,8 @@ import sys
 import multiprocessing
 from collections import OrderedDict
 
+import numpy as np
+
 import imageset
 import config
 import memory_manager
@@ -23,6 +25,14 @@ def _load_stall_warn_seconds():
         return max(0.0, float(os.getenv("PLATYPUS_LOAD_STALL_WARN_SECONDS", "15")))
     except ValueError:
         return 15.0
+
+
+def exit_with_parent():
+    """読み込みワーカーの initializer。UI のプロセスが強制終了されたら、ワーカーも終わる。
+    ProcessPoolExecutor のワーカーは親が消えても次の仕事を待ち続け、持っている資源が解放されない。
+    """
+    parent = multiprocessing.parent_process()
+    threading.Thread(target=lambda: (parent.join(), os._exit(0)), daemon=True).start()
 
 
 # warm-up用のダミー関数（pickle化可能なトップレベル関数）
@@ -47,24 +57,22 @@ def _load_pool_context():
 
 # メインプロセスで実行されるコールバック関数
 def _task_callback(file_callbacks, shared_resources, future):
+    # 失敗は握りつぶさない (UI が待ち続ける)。呼び出し側 (_load_file_thread) が UI に読み込み失敗を知らせる。
+    if isinstance(future, Future):
+        # サブプロセス実行なら受け渡しの一時ファイルを開く
+        file_path, payload, exif_data, param, stage = future.result()
+        imgset = imageset.file_to_imageset(*payload)
+
     try:
         # タスクの結果を取得
-        if isinstance(future, Future):
-            # サブプロセス実行なら共有メモリから取得
-            file_path, shm, exif_data, param, stage = future.result()
-            imgset = imageset.shared_memory_to_imageset(*shm)
-        else:
+        if not isinstance(future, Future):
             # メインプロセス実行ならメモリから取得
             file_path, imgset, exif_data, param, stage = future
-            # 一部ワーカーは共有メモリタプルを返す (file_path, shm_name, shape, dtype, fidelity)
+            # 一部ワーカーは受け渡しのタプルを返す (file_path, path, shape, dtype, fidelity)
             # その場合は ImageSet に復元する
-            try:
-                if isinstance(imgset, tuple) and len(imgset) >= 4:
-                    # imageset.shared_memory_to_imageset は (file_path, shm_name, shape, dtype, ...)
-                    imgset = imageset.shared_memory_to_imageset(*imgset)
-            except Exception:
-                # 復元失敗しても進めてエラーを記録する
-                logging.exception("FCS: failed to restore ImageSet from shared-memory tuple")
+            if isinstance(imgset, tuple) and len(imgset) >= 4:
+                # imageset.file_to_imageset は (file_path, path, shape, dtype, ...)
+                imgset = imageset.file_to_imageset(*imgset)
 
         # Memmap化 (キャッシュ投入前)
         # RAW プレビュー段階は短命（直後にフルデコードで置換される）なので
@@ -75,8 +83,10 @@ def _task_callback(file_callbacks, shared_resources, future):
         if (
             imgset is not None
             and imgset.img is not None
+            and not isinstance(imgset.img, np.memmap)    # 別プロセスから受け取った画像は memmap 済み
+            and not getattr(imgset, "keep_in_memory", False)
             and getattr(imgset, "fidelity", None) != ImageFidelity.PREVIEW
-            and imgset.img.nbytes > 32 * 1024 * 1024
+            and imgset.img.nbytes > imageset.MEMMAP_MIN_BYTES
         ):
             perf_trace.event("fcs.memmap_begin", nbytes=int(imgset.img.nbytes))
             mm, backing = utils.array_to_memmap(imgset.img)
@@ -100,6 +110,9 @@ def _task_callback(file_callbacks, shared_resources, future):
                 except Exception:
                     # Historyを引き継げないと当該ファイルの undo/redo 履歴が失われるため記録する
                     logging.exception("FCS: failed to carry over existing history for %s", file_path)
+            else:
+                # 読み込みの失敗で捨てたプレビューの履歴を引き継ぐ
+                current_history = shared_resources.setdefault('evicted_history', {}).pop(file_path, None)
 
             shared_resources['cache'][file_path] = (imgset, exif_data, param.copy(), current_history)
 
@@ -114,7 +127,8 @@ def _task_callback(file_callbacks, shared_resources, future):
             logging.info(f"FCS Callback executed for {file_path}, stage={stage}")
 
     except Exception as e:
-        logging.error(f"FCS: {str(e)}")
+        logging.exception(f"FCS: {str(e)}")
+        raise
 
 # インスタンスメソッド用ラッパー
 def run_method(obj, method_name, copy_config, *args, **kwargs):
@@ -231,8 +245,15 @@ def _load_file_thread(shared_resources, file_path, exif_data, param, imgset, fil
                                 len(preload_registry),
                                 len(cache),
                             )
+                # 途中で失敗しても残りは受け取る (受け渡しの一時ファイルは受け取ると消える)
+                first_error = None
                 for future in futures:
-                    _task_callback(file_callbacks, shared_resources, future)
+                    try:
+                        _task_callback(file_callbacks, shared_resources, future)
+                    except Exception as e:
+                        first_error = first_error or e
+                if first_error is not None:
+                    raise first_error
 
             # キャッシュに登録（すでにキャンセルされていたらスキップ）
             #if file_path in active_processes:
@@ -251,7 +272,13 @@ def _load_file_thread(shared_resources, file_path, exif_data, param, imgset, fil
             del active_processes[file_path]
 
     except Exception as e:
-        logging.error(f"FCS Error preloading {file_path}: {e}")
+        logging.exception(f"FCS Error preloading {file_path}: {e}")
+        # プレビューだけがキャッシュに残ると、選び直してもフルデコードが始まらないので捨てる
+        with shared_resources['cache_lock']:
+            entry = cache.get(file_path)
+            if entry is not None and getattr(entry[0], 'fidelity', None) == ImageFidelity.PREVIEW:
+                del cache[file_path]
+                shared_resources.setdefault('evicted_history', {})[file_path] = entry[3]
         _notify_load_failed(
             file_path,
             file_callbacks,
@@ -282,7 +309,7 @@ class FileCacheSystem:
         else:
             mp_context = _load_pool_context()
             ppe_kwargs = {"mp_context": mp_context} if mp_context is not None else {}
-            self.ppe = ProcessPoolExecutor(max_workers=1, **ppe_kwargs)
+            self.ppe = ProcessPoolExecutor(max_workers=1, initializer=exit_with_parent, **ppe_kwargs)
             self._use_process_pool = True
             if mp_context is not None:
                 start_method = mp_context.get_start_method()
@@ -616,6 +643,7 @@ class FileCacheSystem:
         with self.cache_lock:
             if file_path in self.cache:
                 del self.cache[file_path]
+            self.shared_resources.get('evicted_history', {}).pop(file_path, None)
 
 
     def delete_file(self, file_path):
@@ -642,7 +670,7 @@ class FileCacheSystem:
         # キャッシュからkeep_files以外の全てのアイテムを削除
         # キー一覧はロック内でスナップショットし、削除自体は delete_cache 側でロックする
         with self.cache_lock:
-            keys_snapshot = list(self.cache.keys())
+            keys_snapshot = list(self.cache.keys()) + list(self.shared_resources.get('evicted_history', {}))
         for file_path in keys_snapshot:
             if file_path not in keep_files:
                 self.delete_cache(self.cache, file_path)

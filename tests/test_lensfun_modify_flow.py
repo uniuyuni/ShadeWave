@@ -89,6 +89,10 @@ class LensfunModifyFlowTest(unittest.TestCase):
     def setUp(self):
         _FakeLensfunModifier.initialized = None
         core._lensfun_db_instance = None
+        # 偽の lensfun なので、Metal の係数は作らせない
+        metal = patch.object(core.lens_correction.backend, "native_enabled", return_value=False)
+        metal.start()
+        self.addCleanup(metal.stop)
 
     def test_setup_lensfun_normalizes_exiftool_display_values(self):
         fake_lensfunpy = SimpleNamespace(

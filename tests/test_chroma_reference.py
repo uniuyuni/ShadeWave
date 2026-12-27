@@ -1,13 +1,12 @@
 """設計書 docs/chroma-correction-v2-design.md §3 / §5 (段階 c) のゴールテスト。
 
-軸上色収差の除去 (ca_axial_cleanup) とデフリンジ (defringe) に、正規化の固定基準
+デフリンジ (defringe) に、正規化の固定基準
 (reference_level / edge_reference) を渡せるようにした。「こうなっていれば OK」で判定する。
 
 速いテスト (常に実行。合成画像):
   - 基準を渡さない・0 以下なら、今までと同じ出力 (ビット単位)
   - 基準に画像自身の最大値を渡すと、渡さないときとビット単位で同じ出力 (配線の確認。CPU と GPU)
   - 基準を渡すと、離れた場所の明るい画素 1 つが、ほかの場所の結果を変えない。渡さないと変わる
-    (CPU はビット単位。GPU の軸上色収差は Metal の箱形フィルタの丸め (1e-5 未満) まで許す)
 
 重いテスト (SHADEWAVE_RUN_DECODE_BASELINE=1 のときだけ。実写の RAF が必要):
   - 実写 (_DSF6101) でも、基準に画像自身の最大値・輪郭の最大値を渡すと渡さないときとビット単位で同じ
@@ -38,17 +37,13 @@ except ImportError:         # pragma: no cover
 
 RESULTS = ROOT / "tests" / "results" / "chroma_reference"
 
-_AXIAL = dict(radius=D.AXIAL_CA_STAGE.radius, epsilon=D.AXIAL_CA_STAGE.epsilon, strength=D.AXIAL_CA_STAGE.strength)
 _DEFRINGE = dict(radius=D.DEFRINGE_STAGE.radius, strength=D.DEFRINGE_STAGE.strength,
                  defringe_green=D.DEFRINGE_STAGE.defringe_green,
                  edge_threshold=D.DEFRINGE_STAGE.edge_threshold,
                  chroma_threshold=D.DEFRINGE_STAGE.chroma_threshold,
                  green_strength=D.DEFRINGE_STAGE.green_strength)
 
-# 「ほかの場所の結果が変わらない」の許容。デフリンジは CPU・GPU ともビット単位 (0)。軸上色収差は、
-# 合成画像の CPU はビット単位、GPU は Metal の箱形フィルタの丸め (実測 1.8e-7)、4000 万画素の実写は
-# 積分画像の丸め (実測 CPU 1.2e-7、GPU 1.8e-6) まで許す。基準なしで起きる変化 (実測 0.1 以上) とは桁が違う。
-_GPU_ROUNDING = 1e-5
+# 「ほかの場所の結果が変わらない」はビット単位 (CPU・GPU とも)。
 # 基準なしだと変わる、の判定 (これより大きく変わる画素が MIN_CHANGED 個以上)
 _VISIBLE_CHANGE = 1e-3
 _MIN_CHANGED = 100
@@ -114,12 +109,9 @@ class ReferenceSyntheticTest(unittest.TestCase):
     def test_基準が0以下なら基準を渡さないときと同じ(self):
         for label, w in self._backends():
             with self.subTest(backend=label):
-                base_a = _quiet(w.ca_axial_cleanup, self.img, **_AXIAL)
-                base_d = _quiet(w.defringe, base_a, **_DEFRINGE)
+                base_d = _quiet(w.defringe, self.img, **_DEFRINGE)
                 for ref in (0.0, -1.0):
-                    got_a = _quiet(w.ca_axial_cleanup, self.img, reference_level=ref, **_AXIAL)
-                    got_d = _quiet(w.defringe, base_a, reference_level=ref, edge_reference=ref, **_DEFRINGE)
-                    self.assertTrue(np.array_equal(got_a, base_a))
+                    got_d = _quiet(w.defringe, self.img, reference_level=ref, edge_reference=ref, **_DEFRINGE)
                     self.assertTrue(np.array_equal(got_d, base_d))
 
     def test_基準に画像自身の最大値を渡すと渡さないときとビット単位で同じ(self):
@@ -128,34 +120,23 @@ class ReferenceSyntheticTest(unittest.TestCase):
         self.assertGreaterEqual(self.max_g, 0.75)
         for label, w in self._backends():
             with self.subTest(backend=label):
-                base_a = _quiet(w.ca_axial_cleanup, self.img, **_AXIAL)
-                got_a = _quiet(w.ca_axial_cleanup, self.img, reference_level=self.max_g, **_AXIAL)
-                self.assertTrue(np.array_equal(got_a, base_a))
-                self.assertGreater(_changed(base_a, self.img), 0, "軸上色収差が何もしない画像では確かめにならない")
-                base_d = _quiet(w.defringe, base_a, **_DEFRINGE)
-                edge = sobel_max_of_guide(base_a, self.max_g)
-                got_d = _quiet(w.defringe, base_a, reference_level=self.max_g, edge_reference=edge, **_DEFRINGE)
+                base_d = _quiet(w.defringe, self.img, **_DEFRINGE)
+                edge = sobel_max_of_guide(self.img, self.max_g)
+                got_d = _quiet(w.defringe, self.img, reference_level=self.max_g, edge_reference=edge, **_DEFRINGE)
                 self.assertTrue(np.array_equal(got_d, base_d))
-                self.assertGreater(_changed(base_d, base_a), 0, "デフリンジが何もしない画像では確かめにならない")
+                self.assertGreater(_changed(base_d, self.img), 0, "デフリンジが何もしない画像では確かめにならない")
 
     def test_基準を渡すと離れた明るい画素1つに左右されない(self):
         far = (slice(150, None), slice(150, None))      # (0,0) から 150px 以上離れた範囲 (フィルタの届く範囲の外)
         bright = self.img.copy()
         bright[0, 0] = 50.0
         for label, w in self._backends():
-            tol_axial = 0.0 if label == "cpu" else _GPU_ROUNDING
             with self.subTest(backend=label):
                 # 基準あり
-                a_ref = _quiet(w.ca_axial_cleanup, self.img, reference_level=1.0, **_AXIAL)
-                a_ref_b = _quiet(w.ca_axial_cleanup, bright, reference_level=1.0, **_AXIAL)
-                self.assertEqual(_changed(a_ref[far], a_ref_b[far], tol_axial), 0)
                 d_ref = _quiet(w.defringe, self.img, reference_level=1.0, edge_reference=1.5, **_DEFRINGE)
                 d_ref_b = _quiet(w.defringe, bright, reference_level=1.0, edge_reference=1.5, **_DEFRINGE)
                 self.assertEqual(_changed(d_ref[far], d_ref_b[far]), 0)
                 # 基準なし (今の方式): 離れた場所まで変わる。問題の再現
-                a_def = _quiet(w.ca_axial_cleanup, self.img, **_AXIAL)
-                a_def_b = _quiet(w.ca_axial_cleanup, bright, **_AXIAL)
-                self.assertGreaterEqual(_changed(a_def[far], a_def_b[far], _VISIBLE_CHANGE), _MIN_CHANGED)
                 d_def = _quiet(w.defringe, self.img, **_DEFRINGE)
                 d_def_b = _quiet(w.defringe, bright, **_DEFRINGE)
                 self.assertGreaterEqual(_changed(d_def[far], d_def_b[far], _VISIBLE_CHANGE), _MIN_CHANGED)
@@ -218,14 +199,11 @@ class ReferenceRealImageTest(unittest.TestCase):
         for label, gpu in (("gpu", True), ("cpu", False)):
             with self.subTest(backend=label):
                 w = _wrapper(gpu)
-                base_a = _quiet(w.ca_axial_cleanup, img, **_AXIAL)
-                got_a = _quiet(w.ca_axial_cleanup, img, reference_level=max_g, **_AXIAL)
-                self.assertTrue(np.array_equal(got_a, base_a))
-                base_d = _quiet(w.defringe, base_a, **_DEFRINGE)
-                edge = sobel_max_of_guide(base_a, max_g)
-                got_d = _quiet(w.defringe, base_a, reference_level=max_g, edge_reference=edge, **_DEFRINGE)
+                base_d = _quiet(w.defringe, img, **_DEFRINGE)
+                edge = sobel_max_of_guide(img, max_g)
+                got_d = _quiet(w.defringe, img, reference_level=max_g, edge_reference=edge, **_DEFRINGE)
                 self.assertTrue(np.array_equal(got_d, base_d))
-                self.assertGreater(_changed(base_d, base_a), 1000)
+                self.assertGreater(_changed(base_d, img), 1000)
 
     def test_色収差の後処理は固定の基準を渡している(self):
         """ライブラリの高水準 API (RawImage) を通る apply_chroma_stages の出力が、固定の基準
@@ -241,11 +219,10 @@ class ReferenceRealImageTest(unittest.TestCase):
                 level = D.sensor_saturation_level(raw)
                 got = D.apply_chroma_stages(raw, img)
         w = _wrapper(True)
-        axial = _quiet(w.ca_axial_cleanup, img, reference_level=level, **_AXIAL)
-        expected = _quiet(w.defringe, axial, reference_level=level,
+        expected = _quiet(w.defringe, img, reference_level=level,
                           edge_reference=D.DEFRINGE_STAGE.edge_reference, **_DEFRINGE)
         self.assertTrue(np.array_equal(got, expected))
-        legacy = _quiet(w.defringe, _quiet(w.ca_axial_cleanup, img, **_AXIAL), **_DEFRINGE)
+        legacy = _quiet(w.defringe, img, **_DEFRINGE)
         self.assertGreater(_changed(got, legacy), 1000)
 
     def test_デコーダーが使った基準と_sensor_saturation_level_が全画像で同じ(self):
@@ -255,7 +232,7 @@ class ReferenceRealImageTest(unittest.TestCase):
         import libraw_enhanced as lre
         if not H.DEFAULT_MANIFEST.is_file():
             self.skipTest("画像一覧が無い")
-        kwargs = {**D.postprocess_kwargs(lre), "axial_ca_correction": True, "defringe": True, "defringe_green": True}
+        kwargs = {**D.postprocess_kwargs(lre), "defringe": True, "defringe_green": True}
         seen = 0
         for im in H.load_manifest():
             path = H.photo_root() / im["path"]
@@ -283,14 +260,6 @@ class ReferenceRealImageTest(unittest.TestCase):
         for label, gpu in (("cpu", False), ("gpu", True)):
             with self.subTest(backend=label):
                 w = _wrapper(gpu)
-                a0 = _quiet(w.ca_axial_cleanup, img, reference_level=level, **_AXIAL)
-                a1 = _quiet(w.ca_axial_cleanup, bright, reference_level=level, **_AXIAL)
-                # 4000 万画素の積分画像 (SAT) は 1 画素の変化で全体の丸めが動くので、軸上色収差は両方で丸めまで許す。
-                # PV3 はトーンマップが無く値が 1 を超える。丸め (float32) は値の大きさに比例するので許容を
-                # 1e-5 * max(1, |値|) にする。値が 1 を超える所では固定の 1e-5 より実際に緩い
-                # (固定の 1e-5 では CPU の差は 2.4e-7 で通り、GPU だけ float の丸めで 4 画素が超える)。
-                tol_axial = _GPU_ROUNDING * np.maximum(1, np.abs(a0[far]))
-                self.assertEqual(_changed(a0[far], a1[far], tol_axial), 0)
                 d0 = _quiet(w.defringe, img, reference_level=level, edge_reference=edge, **_DEFRINGE)
                 d1 = _quiet(w.defringe, bright, reference_level=level, edge_reference=edge, **_DEFRINGE)
                 self.assertEqual(_changed(d0[far], d1[far]), 0)
@@ -307,21 +276,19 @@ class ReferenceRealImageTest(unittest.TestCase):
         edge = D.DEFRINGE_STAGE.edge_reference
         w = _wrapper(True)
 
-        def stages(x, ref):
+        def stage(x, ref):
             if ref:
-                a = _quiet(w.ca_axial_cleanup, x, reference_level=level, **_AXIAL)
-                return a, _quiet(w.defringe, a, reference_level=level, edge_reference=edge, **_DEFRINGE)
-            a = _quiet(w.ca_axial_cleanup, x, **_AXIAL)
-            return a, _quiet(w.defringe, a, **_DEFRINGE)
+                return _quiet(w.defringe, x, reference_level=level, edge_reference=edge, **_DEFRINGE)
+            return _quiet(w.defringe, x, **_DEFRINGE)
 
         ring = _ring_around_lights(img, 0.5)
         self.assertGreater(int(ring.sum()), 100000)
         before = purple_excess(img, ring)
-        a_ref, d_ref = stages(img, True)
-        a_def, d_def = stages(img, False)
+        d_ref = stage(img, True)
+        d_def = stage(img, False)
         after_ref = purple_excess(d_ref, ring)
         after_def = purple_excess(d_def, ring)
-        self.assertGreater(_changed(d_ref, a_ref), 10000, "デフリンジが光源のまわりに効いていない")
+        self.assertGreater(_changed(d_ref, img), 10000, "デフリンジが光源のまわりに効いていない")
         self.assertLessEqual(after_ref[0], 0.75 * before[0], f"紫の縁の減りが足りない: {before} -> {after_ref}")
 
         # PV3 の信号は 1 を超える (この画像の最大の G は約 3) ので、固定の倍率では gate が 0 にならない
@@ -330,14 +297,14 @@ class ReferenceRealImageTest(unittest.TestCase):
         self.assertLess(float(dim[..., 1].max()), 0.55)     # 旧方式では scene_highlight_gate = 0
         ring_dim = _ring_around_lights(dim, 0.5 * k)       # 明るい版の輪と同じ画素になる光源のしきい値
         dim_before = purple_excess(dim, ring_dim)
-        da_ref, dd_ref = stages(dim, True)
-        da_def, dd_def = stages(dim, False)
+        dd_ref = stage(dim, True)
+        dd_def = stage(dim, False)
         dim_ref = purple_excess(dd_ref, ring_dim)
         dim_def = purple_excess(dd_def, ring_dim)
         self.assertLessEqual(dim_ref[0], dim_def[0] * 1.0 + 1e-6, f"暗い版: 基準ありのほうが紫が多い {dim_ref} vs {dim_def}")
-        self.assertGreaterEqual(_changed(dd_ref, da_ref), _changed(dd_def, da_def))
+        self.assertGreaterEqual(_changed(dd_ref, dim), _changed(dd_def, dim))
 
-        self._save_crops(img, a_ref, d_ref, d_def, ring)
+        self._save_crops(img, d_ref, d_def, ring)
         RESULTS.mkdir(parents=True, exist_ok=True)
         with open(RESULTS / "night_metrics.txt", "w", encoding="utf-8") as f:
             f.write(f"saturation reference (level): {level:.6f}  edge_reference: {edge}\n")
@@ -346,10 +313,10 @@ class ReferenceRealImageTest(unittest.TestCase):
             f.write(f"purple excess after defringe, default:           {after_def}\n")
             f.write(f"purple excess after defringe, with references:   {after_ref}\n")
             f.write(f"dim x{k:.4f} (max G {float(dim[..., 1].max()):.3f}): input {dim_before}  default {dim_def}  refs {dim_ref}\n")
-            f.write(f"dim changed px: default {_changed(dd_def, da_def)}  refs {_changed(dd_ref, da_ref)}\n")
+            f.write(f"dim changed px: default {_changed(dd_def, dim)}  refs {_changed(dd_ref, dim)}\n")
 
     @staticmethod
-    def _save_crops(img, axial, with_ref, default, ring, count=4, half=96, zoom=3):
+    def _save_crops(img, with_ref, default, ring, count=4, half=96, zoom=3):
         """リング内の紫が多い場所を選び、入力 | 基準なし | 基準あり を横に並べた画像を保存する (表示用に 1/2.2 乗)。"""
         from PIL import Image
         from scipy import ndimage as ndi
@@ -363,7 +330,7 @@ class ReferenceRealImageTest(unittest.TestCase):
             y, x = np.unravel_index(int(np.argmax(score)), score.shape)
             score[max(0, y - half): y + half, max(0, x - half): x + half] = 0
             tiles = []
-            for im in (axial, default, with_ref):
+            for im in (img, default, with_ref):
                 c = np.clip(im[y - half: y + half, x - half: x + half], 0, 1) ** (1 / 2.2)
                 tiles.append(Image.fromarray((c * 255 + 0.5).astype(np.uint8)).resize((2 * half * zoom,) * 2, Image.NEAREST))
             sheet = Image.new("RGB", (len(tiles) * 2 * half * zoom + 8 * (len(tiles) - 1), 2 * half * zoom), (255, 255, 255))

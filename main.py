@@ -247,6 +247,7 @@ import numpy as np
 import cv2
 
 import file_cache_system
+import imageset
 import memory_manager
 import preview_frame_gate
 import preview_display_post
@@ -3090,7 +3091,9 @@ if __name__ == '__main__':
             # 全体Resetでは crop_rect などの編集内容は維持しない。
             temp_param = {}
             params.copy_special_param(temp_param, self.primary_param)
-            
+            # 全体 Reset で消した重い結果は、pmck から戻さない (取り消しでは履歴の控えから戻る)。
+            params.discard_deferred_heavy(temp_param, params.HEAVY_PRIMARY_PARAM_KEYS)
+
             self.primary_param.clear()
             self.primary_param.update(temp_param)
             
@@ -3252,6 +3255,7 @@ if __name__ == '__main__':
 
             for key, value in default_params.items():
                 current_param[key] = value.copy() if isinstance(value, list) else value
+            params.discard_deferred_heavy(current_param, default_params)
 
             for effect_name in effect_list:
                 current_effects[lv][effect_name].set2widget(self, current_param)
@@ -3723,6 +3727,17 @@ if __name__ == '__main__':
                 stage,
             )
 
+            if (imgset is None or getattr(imgset, "img", None) is None) and stage == LoadStage.FULL_DECODE \
+                    and getattr(self.imgset, "img", None) is not None \
+                    and self.primary_param.get('_source_file_path') == file_path:
+                # 同じファイルのプレビューを表示中なら消さずに、読み込み中の表示だけ止める
+                logging.warning(f"フル読み込みに失敗したので、プレビューを残します: {file_path}")
+                self.loading = False
+                self._actively_loading = False
+                perf_trace.event("on_fcs_get_file.load_failed", stage=str(stage))
+                perf_trace.flush(reason="load_failed")
+                return
+
             if imgset is None or getattr(imgset, "img", None) is None:
                 logging.error(f"画像データがありません: {file_path} (stage={stage})")
                 self.empty_image()
@@ -3836,6 +3851,7 @@ if __name__ == '__main__':
                     self.primary_param['auto_exposure'] = param['auto_exposure']
                     # プレビュー段 (表示基準) から RAW フルデコード (シーン基準) へ切り替わるので、肩の対象フラグも更新する。
                     self.primary_param['scene_referred'] = param.get('scene_referred', True)
+                    self.primary_param['lateral_ca_applied'] = param.get('lateral_ca_applied', False)
                     # プレビュー段階で入った original_img_size / img_size のままだと
                     # フル解像バッファとずれて crop_image が空領域になり黒画面になる。
                     # FULL_DECODEは履歴外で来るため、ユーザー編集値 crop_rect 自体は上書きしない。
@@ -5448,6 +5464,7 @@ if __name__ == '__main__':
 
             self.begin_history_effect_ctrl(0, 'color_match')
             self.primary_param['color_match_source_image'] = arr
+            params.discard_deferred_heavy(self.primary_param, ('color_match_source_image',))
             self.apply_effects_lv(0, 'color_match')
             self.end_history_effect_ctrl(0, 'color_match')
             self.save_current_sidecar()
@@ -5877,6 +5894,7 @@ if __name__ == '__main__':
     cache_system = None
     try:
         # メインプロセスでマネージャーを作成
+        imageset.remove_stale_transfer_files()
         cache_system = file_cache_system.FileCacheSystem(max_cache_size=100, max_concurrent_loads=20)
 
         # ここでシステムを使用...
