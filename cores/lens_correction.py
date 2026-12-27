@@ -5,8 +5,8 @@
   構造体の並びは liblensfun 0.3.4 のものなので、ほかの版では使わない。
 - 作った座標と周辺減光は、数点を lensfunpy の結果と照合する。合わなければ使わない。
 
-使えないとき (Metal が無い、版が違う、知らないモデル、照合が合わない) は None を返し、
-呼び出し側は lensfunpy + cv2 の経路で補正する。
+使えないときは lensfunpy + cv2 の経路で補正する。版が違う、知らないモデル、DB に無い、照合が合わないときは
+build_plan が None を返し、Metal が無いときは wrap_modifier が modifier をそのまま返す。
 """
 import ctypes as C
 import glob
@@ -28,6 +28,11 @@ _LF_MODIFY_TCA = 0x01
 _LF_MODIFY_DISTORTION = 0x08
 _LF_RECTILINEAR = 1
 _LF_PF_F32 = 3
+_LF_NO_ERROR = 0
+_LF_NO_DATABASE = 2     # lf_db_load: システム / ユーザーの DB が無い (同梱の DB だけで足りる)
+
+# Metal の経路で実行時に起こりうる失敗。これ以外 (引数の型や形の誤りなど) は不具合なので握りつぶさない
+RUNTIME_ERRORS = (RuntimeError, MemoryError, OSError)
 
 
 class _LfLens(C.Structure):     # lensfun.h の lfLens の先頭部分 (0.3.4)
@@ -53,9 +58,11 @@ def _load_native(lensfunpy):
     try:
         root = os.path.dirname(lensfunpy.__file__)
         # wheel は .dylibs、PyInstaller の .app は __dot__dylibs
-        dylib = (glob.glob(os.path.join(root, ".dylibs", "liblensfun*.dylib"))
-                 + glob.glob(os.path.join(root, "__dot__dylibs", "liblensfun*.dylib")))[0]
-        lib = C.CDLL(dylib)
+        dylibs = (glob.glob(os.path.join(root, ".dylibs", "liblensfun*.dylib"))
+                  + glob.glob(os.path.join(root, "__dot__dylibs", "liblensfun*.dylib")))
+        if not dylibs:
+            raise OSError(f"liblensfun が {root} に無い")
+        lib = C.CDLL(dylibs[0])
         V = C.c_void_p
         lib.lf_db_new.restype = V
         lib.lf_db_load.argtypes = [V]
@@ -73,8 +80,12 @@ def _load_native(lensfunpy):
         # lensfunpy.Database() と同じ順に読む (同梱の DB の後にシステム / ユーザーの DB。後から読んだ方が勝つ)
         db = lib.lf_db_new()
         for path in sorted(glob.glob(os.path.join(root, "db_files", "*.xml"))):
-            lib.lf_db_load_file(db, os.fsencode(path))
-        lib.lf_db_load(db)
+            code = lib.lf_db_load_file(db, os.fsencode(path))
+            if code != _LF_NO_ERROR:
+                raise OSError(f"DB を読めない (lfError {code}): {path}")
+        code = lib.lf_db_load(db)
+        if code not in (_LF_NO_ERROR, _LF_NO_DATABASE):
+            raise OSError(f"システムの DB を読めない (lfError {code})")
         pointers = lib.lf_db_get_lenses(db)
         lenses = []
         i = 0
@@ -84,7 +95,7 @@ def _load_native(lensfunpy):
             lenses.append((struct.Model.decode("utf-8", "replace"), pointers[i]))
             i += 1
         _native = (lib, lenses)
-    except Exception as exc:
+    except (OSError, AttributeError) as exc:    # AttributeError は dylib に関数が無いとき
         logging.warning(f"Lensfun: liblensfun を直接読めないので、lensfunpy + cv2 で補正します ({exc})")
         _native = False
     return _native
@@ -113,6 +124,9 @@ def _mismatch(plan, modifier, gain):
     for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (w // 2, 0), (w // 4, h // 3)):
         ref = modifier.apply_subpixel_geometry_distortion(x, y, 1, 1)
         if ref is None:
+            # lensfun が座標を作らないときは、座標を動かさない plan だけを認める
+            if not (plan.scale == 1.0 and plan.dist_model == 0 and plan.tca_model == 0):
+                worst = float("inf")
             break
         mine = model.source_coords(plan, x, y)
         worst = max(worst, float(np.max(np.abs(mine - ref[0, 0]))) / _COORD_TOLERANCE_PX)
@@ -182,7 +196,10 @@ def build_plan(lensfunpy, lens, camera_crop, width, height, focal, aperture, dis
             best = (error, plan)
         if error <= 0.1:
             break
-    if best is None or best[0] > 1.0:
+    if best is None:
+        logging.warning(f"Lensfun: 直接読んだ DB にレンズが無いので、lensfunpy + cv2 で補正します ({lens.model})")
+        return None
+    if best[0] > 1.0:
         logging.warning(f"Lensfun: 係数が lensfun の結果と合わないので、lensfunpy + cv2 で補正します ({lens.model})")
         return None
     return best[1]
@@ -234,7 +251,7 @@ def wrap_modifier(lensfunpy, modifier, lens, camera_crop, width, height, focal, 
     try:
         plan = build_plan(lensfunpy, lens, camera_crop, width, height, focal, aperture, distance, modifier,
                           fisheye=fisheye)
-    except Exception as exc:
+    except RUNTIME_ERRORS as exc:
         if backend.metal_strict():
             raise
         logging.warning(f"Lensfun: 係数を作れないので、lensfunpy + cv2 で補正します ({exc})")
