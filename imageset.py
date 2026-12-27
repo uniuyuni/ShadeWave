@@ -87,8 +87,44 @@ def _is_libraw_enhanced_unsupported_or_io_error(exc):
 # 1 枚 288MB のため、閾値を高くすると数 GB 級の RAM を消費し得る）。
 MEMMAP_MIN_BYTES = 32 * 1024 * 1024
 
+_TRANSFER_PREFIX = "shadewave-img-"
+# 名前は <prefix><作ったプロセスの PID>-<mkstemp の 8 文字>.raw。PID の無いものは以前の版の名前
+_TRANSFER_NAME_RE = re.compile(_TRANSFER_PREFIX + r"(?:(\d+)-)?[a-z0-9_]{8}\.raw")
+_STALE_UNNAMED_SECONDS = 3600     # 受け渡しは数秒で終わる
+
+def _process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+def remove_stale_transfer_files():
+    """強制終了などで残った受け渡しの一時ファイルを消す (起動時に 1 回)。
+    作ったプロセスが生きているもの (動いている別の ShadeWave) は残す。PID の無い名前は持ち主を
+    確かめられないので、古いものだけ消す。
+    """
+    directory = tempfile.gettempdir()
+    for name in os.listdir(directory):
+        match = _TRANSFER_NAME_RE.fullmatch(name)
+        if not match:
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if match.group(1):
+                if _process_alive(int(match.group(1))):
+                    continue
+            elif time.time() - os.path.getmtime(path) < _STALE_UNNAMED_SECONDS:
+                continue
+            os.unlink(path)
+            logging.info("残っていた受け渡しの一時ファイルを消しました: %s", path)
+        except OSError:
+            logging.warning("受け渡しの一時ファイルを消せません: %s", path, exc_info=True)
+
 def _write_transfer_file(img):
-    fd, path = tempfile.mkstemp(prefix="shadewave-img-", suffix=".raw")
+    fd, path = tempfile.mkstemp(prefix=f"{_TRANSFER_PREFIX}{os.getpid()}-", suffix=".raw")
     try:
         with os.fdopen(fd, "wb") as f:
             img.tofile(f)

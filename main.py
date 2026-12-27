@@ -247,6 +247,7 @@ import numpy as np
 import cv2
 
 import file_cache_system
+import imageset
 import memory_manager
 import preview_frame_gate
 import preview_display_post
@@ -5878,6 +5879,7 @@ if __name__ == '__main__':
     cache_system = None
     try:
         # メインプロセスでマネージャーを作成
+        imageset.remove_stale_transfer_files()
         cache_system = file_cache_system.FileCacheSystem(max_cache_size=100, max_concurrent_loads=20)
 
         # ここでシステムを使用...

@@ -102,6 +102,29 @@ class TransferFailureTest(unittest.TestCase):
         self.assertEqual({}, shared["active_processes"])
 
 
+class StaleTransferFileTest(unittest.TestCase):
+    def test_持ち主のいない受け渡しファイルだけ消す(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        removed = [f"shadewave-img-{dead.pid}-abcd1234.raw", "shadewave-img-old_0000.raw"]
+        kept = [f"shadewave-img-{os.getpid()}-abcd1234.raw",    # 生きているプロセスのもの
+                "shadewave-img-new_0000.raw",                   # PID が無く、新しい
+                "shadewave-img-notours.raw", "other-old_0000.raw"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tempfile, "tempdir", tmp):
+            for name in removed + kept:
+                pathlib.Path(tmp, name).touch()
+            for name in removed[1:] + kept[2:]:
+                os.utime(os.path.join(tmp, name), (0, 0))
+            imageset.remove_stale_transfer_files()
+            self.assertEqual(sorted(kept), sorted(os.listdir(tmp)))
+            # 実際に作る名前も持ち主が分かる形
+            obj = imageset.ImageSet()
+            obj.img = np.zeros((2, 2, 3), np.float32)
+            path = imageset.imageset_to_file(obj)[1]
+            self.assertRegex(os.path.basename(path), imageset._TRANSFER_NAME_RE)
+            self.assertIn(f"-{os.getpid()}-", path)
+
+
 class KilledParentTest(unittest.TestCase):
     def test_UIが強制終了されたら読み込みワーカーも終わる(self):
         out = run_script(
