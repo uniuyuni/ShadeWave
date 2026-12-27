@@ -3091,7 +3091,9 @@ if __name__ == '__main__':
             # 全体Resetでは crop_rect などの編集内容は維持しない。
             temp_param = {}
             params.copy_special_param(temp_param, self.primary_param)
-            
+            # 全体 Reset で消した重い結果は、pmck から戻さない (取り消しでは履歴の控えから戻る)。
+            params.discard_deferred_heavy(temp_param, params.HEAVY_PRIMARY_PARAM_KEYS)
+
             self.primary_param.clear()
             self.primary_param.update(temp_param)
             
@@ -3253,6 +3255,7 @@ if __name__ == '__main__':
 
             for key, value in default_params.items():
                 current_param[key] = value.copy() if isinstance(value, list) else value
+            params.discard_deferred_heavy(current_param, default_params)
 
             for effect_name in effect_list:
                 current_effects[lv][effect_name].set2widget(self, current_param)
@@ -5461,6 +5464,7 @@ if __name__ == '__main__':
 
             self.begin_history_effect_ctrl(0, 'color_match')
             self.primary_param['color_match_source_image'] = arr
+            params.discard_deferred_heavy(self.primary_param, ('color_match_source_image',))
             self.apply_effects_lv(0, 'color_match')
             self.end_history_effect_ctrl(0, 'color_match')
             self.save_current_sidecar()
