@@ -207,9 +207,11 @@ def _icc_curve_encoding(icc_profile):
     return ('linear',)
 
 
-def _encode_profile_transfer(linear, icc_profile):
+def _encode_profile_transfer(linear, icc_profile, encoding=None):
+    """encoding は _icc_curve_encoding(icc_profile) の結果。帯ごとに呼ぶ側が 1 回だけ求めて渡す。"""
     linear = np.asarray(linear, dtype=np.float32)
-    encoding = _icc_curve_encoding(icc_profile)
+    if encoding is None:
+        encoding = _icc_curve_encoding(icc_profile)
     kind = encoding[0]
 
     if kind == 'linear':
@@ -428,7 +430,9 @@ def _convert_export_color(img, format, icc_profile, scene_referred=False):
             if matrix is not None:
                 img = hue_clip.hue_preserving_clip_linear(img, matrix, inplace=True)
         # 前の段で作った配列なので、同じ場所に書き戻す。clip はここじゃないとダメ
-        img = _map_bands(lambda band: np.clip(_encode_profile_transfer(band, icc_profile), 0, 1), img, out=img)
+        encoding = _icc_curve_encoding(icc_profile)     # ICC ファイルを読むので帯の外で
+        img = _map_bands(lambda band: np.clip(_encode_profile_transfer(band, icc_profile, encoding), 0, 1),
+                         img, out=img)
     return img
 
 
