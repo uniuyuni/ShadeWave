@@ -72,10 +72,12 @@ _EXPECTED_KWARGS = {
 
 class _FakeRaw:
     """decode が呼ぶものだけを持つ (ハイライト段の処理を呼べば AttributeError で失敗する)。"""
-    color_matrix_prophoto = np.hstack([np.eye(3), np.zeros((3, 1))]).astype(np.float32)
+    # 単位行列でない値にして、decode が色の行列を渡し忘れたら分かるようにする
+    color_matrix_prophoto = np.array([[2, 0, 0, 0.5], [0, 3, 0, 0], [0, 0, 4, 0]], np.float32)
 
     def __init__(self):
         self.levels = []
+        self.matrices = []
 
     def postprocess(self, **kwargs):
         return np.ones((2, 2, 3), np.float32)
@@ -83,9 +85,12 @@ class _FakeRaw:
     def highlight_stage_saturation_level(self, mode):
         return {3: 1.25}.get(mode, -1.0)
 
-    def defringe(self, img, reference_level, **kwargs):
+    def defringe(self, img, reference_level, color_matrix=None, **kwargs):
         self.levels.append(reference_level)
-        return img
+        self.matrices.append(color_matrix)
+        if color_matrix is None:
+            return img
+        return img @ color_matrix[:, :3].T + color_matrix[:, 3]
 
 
 class ProfileDefinitionTest(unittest.TestCase):
@@ -114,8 +119,10 @@ class ProfileDefinitionTest(unittest.TestCase):
         raw = _FakeRaw()
         with patch.object(lre, "__version__", "0.18.0"):
             out = D.decode(raw)
-        np.testing.assert_array_equal(out, np.ones((2, 2, 3), np.float32))
+        np.testing.assert_array_equal(out, np.full((2, 2, 3), (2.5, 3.0, 4.0), np.float32))
         self.assertEqual(raw.levels, [1.25])
+        self.assertEqual(1, len(raw.matrices))
+        np.testing.assert_array_equal(raw.matrices[0], raw.color_matrix_prophoto)
 
     def test_old_libraw_enhanced_is_rejected_before_decoding(self):
         import libraw_enhanced as lre

@@ -20,10 +20,11 @@ class Raw:
 
 
 class SensorEvidenceLoadFlowTest(unittest.TestCase):
-    def load(self, raw, collect=None):
+    def load(self, raw, collect=None, pixels=None, crop=(3, 2)):
         obj = imageset.ImageSet()
         obj.file_path = '/tmp/example.raw'
-        pixels = np.arange(18, dtype=np.float32).reshape(2, 3, 3)
+        if pixels is None:
+            pixels = np.arange(18, dtype=np.float32).reshape(2, 3, 3)
 
         def decode(r, preprocess):
             if hasattr(r, 'sensor_metadata'):
@@ -38,7 +39,7 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
                    patch.object(imageset.config, 'get_config', side_effect=config),
                    patch.object(imageset.decode_profile, 'decode', side_effect=decode),
                    patch.object(obj, '_override_exif_size_from_raw_geometry'),
-                   patch.object(obj, '_delete_exif_orientation', return_value=(0, 0, 3, 2)),
+                   patch.object(obj, '_delete_exif_orientation', return_value=(0, 0, *crop)),
                    patch.object(obj, '_apply_whitebalance', side_effect=lambda img, *args: img),
                    patch.object(imageset.params, 'set_image_param')]
         if collect:
@@ -47,8 +48,10 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         with ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
-            obj._load_raw_process(None, obj.file_path, {}, {})
-        np.testing.assert_array_equal(obj.img, pixels)
+            self.param = obj._load_raw_process(None, obj.file_path, {}, {})[3]
+        width, height = crop
+        expected = pixels[:height, :width] if width > height else np.rot90(pixels)[-height:, :width]
+        np.testing.assert_array_equal(obj.img, expected)
         self.assertTrue(raw.closed)
         return obj
 
@@ -62,6 +65,20 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         self.assertFalse(os.path.exists(payload[1]))
         self.assertEqual(restored.sensor_evidence, obj.sensor_evidence)
         np.testing.assert_array_equal(restored.img, obj.img)
+
+    def test_portrait_rotation_matches_rot90_then_crop(self):
+        pixels = np.random.default_rng(0).random((7, 9, 3), dtype=np.float32)
+        obj = self.load(Raw(), pixels=pixels, crop=(4, 6))     # 画像より小さい縦長の切り出し
+        self.assertEqual((6, 4, 3), obj.img.shape)
+        self.assertTrue(obj.img.flags.c_contiguous)
+
+    def test_lateral_ca_applied_follows_the_decoder_status(self):
+        for field, applied in (({'status': 'ok'}, True), ({'status': 'skipped'}, False), (None, False)):
+            with self.subTest(field=field):
+                raw = Raw()
+                raw.lateral_ca_field = field
+                self.load(raw)
+                self.assertIs(applied, self.param['lateral_ca_applied'])
 
     def test_missing_native_metadata_does_not_break_decode(self):
         raw = Raw()
