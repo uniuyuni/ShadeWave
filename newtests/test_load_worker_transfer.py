@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -40,6 +41,19 @@ class SmallImageTest(unittest.TestCase):
         self.assertNotIsInstance(got, np.memmap)
         self.assertTrue(got.flags.owndata)
         np.testing.assert_array_equal(got, img)
+
+
+class MemmapImageTest(unittest.TestCase):
+    def test_大きい画像は_memmap_で受け取り_一時ファイルは残さない(self):
+        obj = imageset.ImageSet()
+        obj.img = np.random.default_rng(0).random((64, 64, 3), dtype=np.float32)
+        payload = imageset.imageset_to_file(obj)
+        path = payload[1]
+        with patch.object(imageset, "MEMMAP_MIN_BYTES", 0):
+            got = imageset.file_to_imageset(*payload).img
+        self.assertIsInstance(got, np.memmap)
+        self.assertFalse(os.path.exists(path))
+        np.testing.assert_array_equal(got, obj.img)
 
 
 class KilledParentTest(unittest.TestCase):
