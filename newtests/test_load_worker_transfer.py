@@ -95,6 +95,7 @@ class TransferFailureTest(unittest.TestCase):
         imgset.preload.return_value = [MagicMock(worker="preview")] + [MagicMock()] * len(futures)
         preview = imageset.ImageSet()
         preview.fidelity = fidelity
+        preview.img = np.zeros((2, 2, 3), np.float32)
         imgset.preview.return_value = ("a.raf", preview, {}, {}, LoadStage.FIRST_PAINTABLE)
         if shared is None:
             shared = {"cache": {}, "preload_registry": {}, "active_processes": {}, "cache_lock": threading.Lock()}
@@ -130,6 +131,26 @@ class TransferFailureTest(unittest.TestCase):
                     fcs.register_for_preload("a.raf", {}, None, True)
                     fcs.get_file("a.raf")
                 self.assertEqual(reload, start.called)
+
+    def test_捨てたプレビューの履歴は次の読み込みに引き継ぐ(self):
+        with patch.dict(os.environ, {"PLATYPUS_FORCE_THREAD_LOAD_POOL": "1"}):
+            fcs = file_cache_system.FileCacheSystem()
+        history, got = object(), []
+
+        def preview_shown(path, imgset, exif, param, current_history, stage):
+            if imgset.img is None:      # 失敗の通知
+                return
+            got.append(current_history)
+            fcs.set_history(path, history)      # UI が履歴を作ってキャッシュに持たせる
+
+        for _ in range(2):
+            failed = Future()
+            failed.set_exception(RuntimeError("decode"))
+            self.load_thread(failed, callbacks={"a.raf": preview_shown}, shared=fcs.shared_resources,
+                             fidelity=ImageFidelity.PREVIEW)
+        self.assertEqual([None, history], got)
+        fcs.delete_file("a.raf")        # ファイルを消したら履歴も持たない
+        self.assertEqual({}, fcs.shared_resources["evicted_history"])
 
     def test_失敗しても残りの受け渡しは受け取る(self):
         failed = Future()

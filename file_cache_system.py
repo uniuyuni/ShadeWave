@@ -110,6 +110,9 @@ def _task_callback(file_callbacks, shared_resources, future):
                 except Exception:
                     # Historyを引き継げないと当該ファイルの undo/redo 履歴が失われるため記録する
                     logging.exception("FCS: failed to carry over existing history for %s", file_path)
+            else:
+                # 読み込みの失敗で捨てたプレビューの履歴を引き継ぐ
+                current_history = shared_resources.setdefault('evicted_history', {}).pop(file_path, None)
 
             shared_resources['cache'][file_path] = (imgset, exif_data, param.copy(), current_history)
 
@@ -275,6 +278,7 @@ def _load_file_thread(shared_resources, file_path, exif_data, param, imgset, fil
             entry = cache.get(file_path)
             if entry is not None and getattr(entry[0], 'fidelity', None) == ImageFidelity.PREVIEW:
                 del cache[file_path]
+                shared_resources.setdefault('evicted_history', {})[file_path] = entry[3]
         _notify_load_failed(
             file_path,
             file_callbacks,
@@ -639,6 +643,7 @@ class FileCacheSystem:
         with self.cache_lock:
             if file_path in self.cache:
                 del self.cache[file_path]
+            self.shared_resources.get('evicted_history', {}).pop(file_path, None)
 
 
     def delete_file(self, file_path):
@@ -665,7 +670,7 @@ class FileCacheSystem:
         # キャッシュからkeep_files以外の全てのアイテムを削除
         # キー一覧はロック内でスナップショットし、削除自体は delete_cache 側でロックする
         with self.cache_lock:
-            keys_snapshot = list(self.cache.keys())
+            keys_snapshot = list(self.cache.keys()) + list(self.shared_resources.get('evicted_history', {}))
         for file_path in keys_snapshot:
             if file_path not in keep_files:
                 self.delete_cache(self.cache, file_path)
