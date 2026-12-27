@@ -345,7 +345,7 @@ _BAND_PIXELS = 1 << 18
 
 def _map_bands(func, img, out=None):
     """画素ごとに独立な変換 func を、画素の帯に分けて並列に掛ける。結果は float32 の out (省略時は新しい配列)。
-    行列の積 (BLAS) は分割すると丸めが一括と変わるので、ここには通さない。
+    行列の積 (BLAS) は平らな (N, 3) を分割すると丸めが一括と変わりうるので、ここには通さない。
     """
     flat = img.reshape(-1, 3)
     if out is None:

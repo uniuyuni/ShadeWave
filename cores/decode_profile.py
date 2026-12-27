@@ -85,7 +85,7 @@ def apply_chroma_stages(raw, img_cam, color_matrix=None):
     デコーダーがデコード中に掛けるのと同じ値・同じ実装・同じ固定の基準 (画面の中の1画素や、
     画面が暗いことに左右されないように。設計書 docs/chroma-correction-v2-design.md §3)。
     color_matrix (3x4) を渡すと、デフリンジの直後に同じ呼び出しの中で掛ける
-    (apply_profile_stage とビット一致、作業用の写しが要らない)。
+    (apply_profile_stage との差は 1 ulp 以内、作業用の写しが要らない)。
     """
     d = DEFRINGE_STAGE
     return raw.defringe(
@@ -106,7 +106,8 @@ def apply_profile_stage(img_cam, matrix, *, inplace=False):
     """プロファイル段。カメラ RGB (線形) に 3x4 行列 (カメラ → ProPhoto) を掛ける。
 
     クリップしない。float32 のまま行列積で処理する。inplace=True は img_cam (float32) を書き換えて返す。
-    行列積は行ごとに独立なので、256 行ずつに分けても結果は同じ (作業用の写しがその分で済む)。
+    (H, W, 3) の行列積は行 (W 画素) ごとに別々に計算されるので、行の方向に 256 行ずつ分けても結果は同じ
+    (作業用の写しがその分で済む)。(N, 3) に平らにしてから分けると、丸めが変わりうる (export._map_bands)。
     """
     m = np.asarray(matrix, dtype=np.float32)
     img = img_cam.astype(np.float32, copy=False)

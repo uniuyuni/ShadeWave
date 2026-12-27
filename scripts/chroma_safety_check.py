@@ -63,7 +63,7 @@ _PROPHOTO_TO_SRGB = np.array([[2.0365, -0.7376, -0.2993], [-0.2257, 1.2232, 0.00
 # ---- デコード ---------------------------------------------------------------
 
 def defringe_stage(dp, raw, img_cam, level):
-    """dp.apply_chroma_stages と同じ (固定の基準 level を外から渡す)。引数は同じ。"""
+    """dp.apply_chroma_stages と同じ定数で掛ける。固定の基準 level は外から渡し、color_matrix は渡さない。"""
     d = dp.DEFRINGE_STAGE
     return raw.defringe(img_cam, radius=d.radius, strength=d.strength, defringe_green=d.defringe_green,
                         edge_threshold=d.edge_threshold, chroma_threshold=d.chroma_threshold,
