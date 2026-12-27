@@ -195,6 +195,7 @@ class LensCorrection:
         self.modifier = modifier
         self.plan = plan
         self.fisheye = fisheye
+        self.metal_failed = False   # 一度失敗したら以降は lensfunpy + cv2 (core.modify_lensfun)
 
     def __getattr__(self, name):
         return getattr(self.__dict__["modifier"], name)

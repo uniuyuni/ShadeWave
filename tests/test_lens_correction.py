@@ -93,6 +93,21 @@ class LensPlanTest(unittest.TestCase):
         spy.apply_geometry_distortion.assert_called_once_with(0, 0, 1, 1)
 
 
+class LensCorrectionFallbackTest(unittest.TestCase):
+    def test_a_metal_failure_falls_back_to_lensfunpy_and_is_not_retried(self):
+        mod, plan = _modifier()
+        engine = lens_correction.LensCorrection(mod, plan, fisheye=False)
+        img = np.random.default_rng(3).random((H, W, 3), np.float32)
+        expected, *expected_flags = core.modify_lensfun(mod, img, True, True, True)
+        with patch.object(backend, "apply", side_effect=RuntimeError("metal")) as metal, \
+                patch.object(backend, "metal_strict", return_value=False):
+            for _ in range(2):
+                out, *flags = core.modify_lensfun(engine, img, True, True, True)
+                np.testing.assert_array_equal(out, expected)
+                self.assertEqual(expected_flags, flags)
+        self.assertEqual(1, metal.call_count)
+
+
 @unittest.skipUnless(backend.native_enabled(), "Metal のレンズ補正がビルドされていない")
 class LensCorrectionMetalTest(unittest.TestCase):
     def _sample_points(self):

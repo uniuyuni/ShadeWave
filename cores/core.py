@@ -2781,13 +2781,15 @@ def modify_lensfun(mod, img, is_cm=True, is_sd=True, is_gd=True):
         return (img, False, False, False)
 
     if isinstance(mod, lens_correction.LensCorrection):
-        try:
-            return mod.apply(img, is_cm, is_sd, is_gd)
-        except Exception as exc:
-            if lens_correction.backend.metal_strict():
-                raise
-            logging.warning(f"Lensfun: Metal の補正に失敗したので、lensfunpy + cv2 で補正します ({exc})")
-            mod = mod.modifier
+        if not mod.metal_failed:
+            try:
+                return mod.apply(img, is_cm, is_sd, is_gd)
+            except Exception as exc:
+                if lens_correction.backend.metal_strict():
+                    raise
+                logging.warning(f"Lensfun: Metal の補正に失敗したので、lensfunpy + cv2 で補正します ({exc})")
+                mod.metal_failed = True
+        mod = mod.modifier
 
     modimg = img.copy()
     
