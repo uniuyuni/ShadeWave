@@ -207,6 +207,7 @@ if __name__ == '__main__':
     from widgets.effect_selector import EffectSelector
     from widgets.export_dialog import ExportDialog, ExportConfirmDialog
     from widgets.sort_filter_dialog import SortFilterDialog
+    from widgets.hot_pixel_dialog import HotPixelDialog
     import widgets.collapsible_box
     import widgets.compact_switch
     import widgets.modern_checkbox
@@ -550,6 +551,7 @@ if __name__ == '__main__':
             KVClock.schedule_interval(self._check_memory_pressure, 5.0)
 
             self._export_cancel_event = threading.Event()
+            self._hot_pixel_dialog = None
             self._export_thread = None
             self._clamping_preview_window = False
             self._preview_min_w = 0
@@ -4484,6 +4486,11 @@ if __name__ == '__main__':
         def on_sort_filter_press(self):
             dialog = SortFilterDialog(viewer=self.ids['viewer'])
             dialog.open()
+
+        def on_hot_pixel_press(self):
+            if self._hot_pixel_dialog is None:
+                self._hot_pixel_dialog = HotPixelDialog()
+            self._hot_pixel_dialog.open()
 
         def on_export_press(self):
             self.save_current_sidecar()
