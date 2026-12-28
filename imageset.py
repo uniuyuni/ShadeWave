@@ -28,7 +28,7 @@ import params
 from cores.dcp_profile import DCPReader, DCPProcessor
 import cores.bit_depth_expansion as bit_depth_expansion
 import cores.core as core
-from cores import decode_profile, sensor_evidence
+from cores import decode_profile, hot_pixel_table, sensor_evidence
 import cores.icc_profile as icc_profile
 from effect_backends import colour_functions_adapter as colour_functions
 import cores.color as color
@@ -454,7 +454,9 @@ class ImageSet:
                 logging.warning("AI Demosaic is ENABLED: defringe is not applied.")
 
             # デモザイク、AI demosaicするときは preprocessだけ
-            img_array = decode_profile.decode(raw, preprocess=ai_demosaic)
+            # AI demosaic の経路は修復の記録を返せず自動露出を合わせられないので、修復しない
+            hot_pixels = None if ai_demosaic else hot_pixel_table.lookup(exif_data, raw)
+            img_array = decode_profile.decode(raw, preprocess=ai_demosaic, hot_pixels=hot_pixels)
             try:
                 self.sensor_evidence["signal_metadata"] = deepcopy(raw.signal_metadata)
             except Exception as exc:
