@@ -504,6 +504,11 @@ class ImageSet:
             # サイズを整える（フル解像）
             cheight = height
             cwidth = width
+            # ホットピクセルを直しても自動露出の明るさは直す前と同じにする
+            unrepaired = None
+            if hot_pixels is not None:
+                rows, cols = (cheight, cwidth) if cwidth > cheight else (cwidth, cheight)
+                unrepaired = decode_profile.unrepaired_pixels(raw, rows, cols)
             if cwidth > cheight:
                 img_array = img_array[:cheight, :cwidth]
             else:
@@ -518,7 +523,7 @@ class ImageSet:
             Ev = 0
             if config.get_config('raw_auto_exposure') == True:
                 
-                Ev = 0.75 * core.calc_raw_auto_ev(img_array)
+                Ev = 0.75 * core.calc_raw_auto_ev(img_array, unrepaired)
                 
                 # ここで補正
                 img_array *= 2.0 ** Ev   # core.adjust_exposure と同じ式を写しを作らずに

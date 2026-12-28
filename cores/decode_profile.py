@@ -119,6 +119,26 @@ def apply_profile_stage(img_cam, matrix, *, inplace=False):
     return out
 
 
+def unrepaired_pixels(raw, rows, cols):
+    """decode が修復した画素の周りの、直す前の値の画素 (K, 1, 3)。修復が無ければ None。
+
+    libraw_enhanced が返す小さな切り出しに decode と同じ後処理を掛け、出力の範囲 (rows, cols) の内側だけを返す。
+    自動露出の上下端を直す前と同じにするために使う (core.calc_raw_auto_ev)。
+    """
+    patches = raw.unrepaired_patches
+    if patches is None:
+        return None
+    found = []
+    for patch, (y0, x0), (y, x) in zip(patches["rgb"], patches["origins"], patches["pixels"]):
+        img = apply_chroma_stages(raw, patch.copy(), color_matrix=raw.color_matrix_prophoto)
+        # 修復の影響が及ぶ画素だけ (切り出しの端は後処理の窓が足りない)
+        part = img[max(y - y0 - 12, 0):max(min(y - y0 + 13, rows - y0), 0),
+                   max(x - x0 - 12, 0):max(min(x - x0 + 13, cols - x0), 0)]
+        found.append(part.reshape(-1, 1, 3))
+    pixels = np.concatenate(found)
+    return pixels if len(pixels) else None
+
+
 def decode(raw, *, preprocess=False, hot_pixels=None):
     """raw.postprocess を実行し、ProPhoto 線形の float32 を返す (通常経路)。
 
