@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -123,6 +124,19 @@ class ProfileDefinitionTest(unittest.TestCase):
         self.assertEqual(raw.levels, [1.25])
         self.assertEqual(1, len(raw.matrices))
         np.testing.assert_array_equal(raw.matrices[0], raw.color_matrix_prophoto)
+
+    def test_unrepaired_pixels_keeps_the_area_around_each_repair_inside_the_output(self):
+        raw = _FakeRaw()
+        self.assertIsNone(D.unrepaired_pixels(SimpleNamespace(unrepaired_patches=None), 100, 100))
+        rgb = np.zeros((2, 49, 49, 3), np.float32)
+        rgb[0, 24, 24] = 1.0
+        # 1 枚目は画像の内側の修復点、2 枚目は出力の範囲 (100, 80) の外の修復点
+        raw.unrepaired_patches = {"rgb": rgb, "origins": [[26, 36], [26, 51]], "pixels": [[50, 60], [50, 95]]}
+        pixels = D.unrepaired_pixels(raw, 100, 80)
+        self.assertEqual(pixels.shape, (25 * 25, 1, 3))
+        np.testing.assert_array_equal(pixels[12 * 25 + 12, 0], (2.5, 3.0, 4.0))  # decode と同じ行列を通す
+        np.testing.assert_array_equal(rgb[0, 24, 24], 1.0)  # 切り出しは書き換えない
+        self.assertEqual(D.unrepaired_pixels(raw, 40, 80).shape, (2 * 25, 1, 3))  # 出力の下端で切る
 
     def test_old_libraw_enhanced_is_rejected_before_decoding(self):
         import libraw_enhanced as lre

@@ -123,8 +123,11 @@ def save_tables(directory, tables):
                 read_table(path)
             except ValueError:
                 os.replace(path, path.with_suffix(".json.broken"))
-        temporary = path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(table, ensure_ascii=False))
+        temporary = path.with_suffix(f".json.{os.getpid()}.tmp")  # 画面とスクリプトが同時に書いても混ざらない
+        with open(temporary, "w", encoding="utf-8") as file:
+            json.dump(table, file, ensure_ascii=False)
+            file.flush()
+            os.fsync(file.fileno())
         os.replace(temporary, path)
         saved.append(path)
     return saved
