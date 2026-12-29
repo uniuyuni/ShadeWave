@@ -12,11 +12,17 @@
 
 | 対象 | 確認値 | 正本 |
 |---|---|---|
-| ShadeWaveアプリ | 3.23.0 | `define.py` の `VERSION` |
+| ShadeWaveアプリ | 3.23.1 | `define.py` の `VERSION` |
 | libraw_enhanced | 0.14.5 | `external/libraw_enhanced/libraw_enhanced/_version.py` |
 | pixi workspace | 0.1.0 | `pixi.toml`。アプリ版とは別 |
 
 3.23.0 で RAW デコードを PV3 だけにした (libraw_enhanced 0.16.0 以上が必要。それより古いと現像はエラー)。RAW読込時のセンサー情報取得・保持を追加。ハイライト復元の画像処理候補は引き続き試作段階。詳細は個別statusへ記載。
+
+## 2026-12-29 引っ越し後の不具合 2 件 (ブランチ claude/project-thread-vlw604)
+
+- SAM3 で落ちる: 新しい環境の torch 2.16.0 が同梱 libomp を別に読み、環境の libomp と二重になって `OMP: Error #15` で abort (旧環境は torch 2.12.1 で 1 本)。`scripts/unify_libomp.sh` を追加し setup.sh から呼ぶ。今の環境への適用と SAM3 の実行確認はユーザーの許可待ち。`KMP_DUPLICATE_LIB_OK=TRUE` は結果が壊れうるので不採用。
+- レンズ補正: EXIF「Carl Zeiss」と lensfun DB「Zeiss」の不一致でレンズ不明になりチェックが全部外れていた (引っ越し前からの挙動)。型名で探し直す。実効値の表示をユーザー指定として保存しないよう修正。
+- 新環境には pytest が無い (`PYTHONPATH=.:tests pixi run python -m unittest <module>` で実行)。
 
 ## 個別作業
 

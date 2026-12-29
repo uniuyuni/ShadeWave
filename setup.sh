@@ -356,6 +356,9 @@ pixi run install-radiance-codec
 pixi run build-denoise-native
 pixi run install-effect-backends
 
+# torch が同梱する libomp を環境の libomp へのリンクにする (2 本あると SAM3 の実行で落ちる)
+bash scripts/unify_libomp.sh
+
 if valid_icc_profiles; then
   echo "ICC profiles are already valid; skipping download."
 else

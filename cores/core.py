@@ -2760,6 +2760,12 @@ def setup_lensfun(img_size, exif_data):
     if len(cams) == 0:
         return None
     lens = db.find_lenses(cams[0], lensmake, lensmodel or maker_name, loose_search=False)
+    # EXIF のレンズメーカー名は DB の表記と違うことがある (EXIF 'Carl Zeiss' / DB 'Zeiss')。
+    # そのときは型名だけで探し直し、候補が 1 つに決まる場合だけ使う
+    if len(lens) == 0 and lensmake and lensmodel:
+        found = db.find_lenses(cams[0], None, lensmodel, loose_search=False)
+        if len({(x.maker, x.model) for x in found}) == 1:
+            lens = found
     # LensModel が無いときは、候補が 1 つに決まらなければ補正しない (名前も無ければマウントの全レンズが返る)
     if lensmodel is None and len({(found.maker, found.model) for found in lens}) > 1:
         lens = []

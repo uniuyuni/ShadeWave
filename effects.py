@@ -851,12 +851,15 @@ class LensModifierEffect(Effect):
         nsd = widget.ids["checkbox_subpixel_distortion"].active
         ngd = widget.ids["checkbox_geometry_distortion"].active
         param['switch_lens_modifier'] = nsw
-        t = (bool(ncm), bool(nsd), bool(ngd))
+        shown = (bool(ncm), bool(nsd), bool(ngd))
+        # チェックボックスには実効値 (補正できない項目はオフ) が出ている。ユーザーが変えた項目だけを指定に反映する
+        t = tuple(n if n != e else u for n, e, u in zip(
+            shown, params.get_lensfun_effective_tuple(param), params.get_lensfun_user_tuple(param)))
         if t == params.DEFAULT_LENSFUN_USER:
             param.pop(params.LENSFUN_USER_KEY, None)
         else:
             param[params.LENSFUN_USER_KEY] = t
-        params.set_lensfun_effective_tuple(param, t)
+        params.set_lensfun_effective_tuple(param, shown)
 
     def delete_default_param(self, param):
         params.collapse_default_lensfun_user(param)
