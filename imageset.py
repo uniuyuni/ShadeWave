@@ -522,7 +522,10 @@ class ImageSet:
                 if hot_pixels is not None:
                     rows, cols = (cheight, cwidth) if cwidth > cheight else (cwidth, cheight)
                     unrepaired = decode_profile.unrepaired_pixels(raw, rows, cols)
-                Ev = 0.75 * core.calc_raw_auto_ev(img_array, unrepaired)
+                # 太陽を明るくする処理でも画面全体の明るさを変えない (回転済みなら decode の向きの view を渡す)
+                sensor_view = img_array if cwidth > cheight else np.rot90(img_array, -1)
+                with decode_profile.without_sun_glow(raw, sensor_view):
+                    Ev = 0.75 * core.calc_raw_auto_ev(img_array, unrepaired)
                 
                 # ここで補正
                 img_array *= 2.0 ** Ev   # core.adjust_exposure と同じ式を写しを作らずに

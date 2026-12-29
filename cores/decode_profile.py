@@ -5,6 +5,7 @@ libraw_enhanced は信号だけ (カメラ RGB・ハイライト方式 3 = V10L 
 ShadeWave 側で掛ける。ShadeWave 側のハイライト段 (トーンマップ) は無い。軸上色収差の補正は掛けない。
 経緯は docs/decode-pv2-design.md (PV1・PV2 は削除済み)。
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
@@ -137,6 +138,29 @@ def unrepaired_pixels(raw, rows, cols):
         found.append(part.reshape(-1, 1, 3))
     pixels = np.concatenate(found)
     return pixels if len(pixels) else None
+
+
+@contextmanager
+def without_sun_glow(raw, img):
+    """with の間だけ、decode が明るくした太陽のまわりを明るくする前の画素に戻す (img を書き換える)。
+
+    自動露出を太陽の処理の有無によらず同じにするために使う (core.calc_raw_auto_ev は最大値を使う)。
+    img は decode の出力と同じ向きの画像 (右と下は切り落としてあってよい)。太陽の処理が無ければ何もしない。
+    """
+    before = getattr(raw, "pre_sun_glow", None)   # libraw_enhanced 0.20.0 から
+    if before is None:
+        yield
+        return
+    y, x = before["origin"]
+    # defringe は入力を書き換えることがあるので写しを渡す
+    plain = apply_chroma_stages(raw, before["rgb"].copy(), color_matrix=raw.color_matrix_prophoto)
+    region = img[y:y + plain.shape[0], x:x + plain.shape[1]]
+    lit = region.copy()
+    region[...] = plain[:region.shape[0], :region.shape[1]]
+    try:
+        yield
+    finally:
+        region[...] = lit
 
 
 def decode(raw, *, preprocess=False, hot_pixels=None):

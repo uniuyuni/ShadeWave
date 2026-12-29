@@ -9,7 +9,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from cores import core
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from cores import core, decode_profile
 
 
 def _aces_ratio(g):
@@ -41,6 +44,29 @@ class HighlightProxyCurveTest(unittest.TestCase):
         self.assertAlmostEqual(core.calc_raw_auto_ev(img), expect, places=5)
         # 縦位置 (np.rot90 の view) は走査の向きを入れ替えるが値は同じ
         self.assertAlmostEqual(core.calc_raw_auto_ev(np.rot90(img)), expect, places=5)
+
+
+class SunGlowTest(unittest.TestCase):
+    def test_auto_ev_ignores_the_brightened_sun_and_the_image_keeps_it(self):
+        plain = np.random.default_rng(0).random((40, 60, 3), dtype=np.float32)   # decode の向き
+        lit = plain.copy()
+        lit[5:25, 40:60] += 20.0
+        raw = SimpleNamespace(color_matrix_prophoto=None,
+                              pre_sun_glow={"origin": (2, 38), "rgb": plain[2:30, 38:60].copy()})
+        for crop_rows, crop_cols, turns in ((40, 60, 0), (40, 60, 1), (20, 50, 1)):   # 横位置、縦位置、切り落としあり
+            img = np.ascontiguousarray(np.rot90(lit[:crop_rows, :crop_cols], turns))
+            kept = img.copy()
+            with patch.object(decode_profile, "apply_chroma_stages", lambda raw, x, color_matrix: x):
+                with decode_profile.without_sun_glow(raw, np.rot90(img, -turns)):
+                    ev = core.calc_raw_auto_ev(img)
+            self.assertAlmostEqual(ev, core.calc_raw_auto_ev(plain[:crop_rows, :crop_cols]), places=6)
+            np.testing.assert_array_equal(img, kept)
+
+    def test_nothing_happens_without_a_sun(self):
+        for raw in (SimpleNamespace(pre_sun_glow=None), SimpleNamespace()):   # 後者は古い libraw_enhanced
+            img = np.ones((4, 4, 3), np.float32)
+            with decode_profile.without_sun_glow(raw, img):
+                np.testing.assert_array_equal(img, 1.0)
 
 
 if __name__ == "__main__":
