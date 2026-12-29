@@ -1,0 +1,51 @@
+<HotPixelDialog>:
+    pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+    size_hint: None, None
+    ref_width: 420
+    ref_height: 230
+
+    BoxLayout:
+        orientation: 'vertical'
+        ref_layout_padding: 8
+        ref_layout_spacing: 6
+
+        Label:
+            size_hint_y: None
+            ref_height: 45
+            font_size: '9pt'
+            text_size: self.size
+            halign: 'left'
+            valign: 'top'
+            text: 'Hot pixel tables, one per camera body. Use a folder with 5 or more photos from 2 or more days, or one lens-cap frame (its ISO and exposure time matter).'
+
+        Label:
+            font_size: '9pt'
+            text_size: self.size
+            halign: 'left'
+            valign: 'top'
+            text: root.status
+
+        BoxLayout:
+            orientation: 'horizontal'
+            size_hint_y: None
+            ref_height: 25
+            ref_layout_spacing: 5
+
+            Button:
+                text: 'Folder...'
+                disabled: root.running
+                on_press: root.choose_folder()
+
+            Button:
+                text: 'Dark frame...'
+                disabled: root.running
+                on_press: root.choose_dark_frame()
+
+            Button:
+                text: 'Cancel'
+                disabled: not root.running
+                on_press: root.cancel()
+
+            Button:
+                text: 'Close'
+                on_press: root.dismiss()

@@ -124,6 +124,7 @@ _UNGROUPED_ALIAS_PRIORITY: dict[str, tuple[str, ...]] = {
     "RelativeExposure": ("RAF:RelativeExposure",),
     "ResolutionUnit": ("IFD0:ResolutionUnit", "JFIF:ResolutionUnit", "SubIFD:ResolutionUnit", "IFD1:ResolutionUnit", "IFD2:ResolutionUnit", "Photoshop:ResolutionUnit", "XMP-tiff:ResolutionUnit"),
     "Saturation": ("ExifIFD:Saturation", "FujiFilm:Saturation", "XMP-crs:Saturation"),
+    "InternalSerialNumber": ("FujiFilm:InternalSerialNumber", "Pentax:InternalSerialNumber"),
     "SerialNumber": ("ExifIFD:SerialNumber", "Pentax:SerialNumber", "XMP-aux:SerialNumber", "XMP-exif:SerialNumber"),
     "VignettingCorrParams": ("SR2SubIFD:VignettingCorrParams",),
     "WB_GRGBLevels": ("RAF:WB_GRGBLevels",),

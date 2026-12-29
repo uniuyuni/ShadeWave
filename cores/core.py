@@ -82,13 +82,18 @@ def _kernel_highlight_proxy_stats(img):
         lo[y], hi[y], total[y] = row_lo, row_hi, row_total
     return lo.min(), hi.max(), total.sum()
 
-def calc_raw_auto_ev(img):
+def calc_raw_auto_ev(img, extremes=None):
     """highlight_proxy_curve を掛けた写しを normalize_image して calc_ev_from_image した EV と同じ値を、
     写しを作らずに求める。
+
+    extremes (K, 1, 3) は上下端にだけ含める画素 (平均には入れない)。
     """
     # np.rot90 などの view はメモリの並びに沿って走査する (集計は順番によらない)
     scan = img.swapaxes(0, 1) if abs(img.strides[0]) < abs(img.strides[1]) else img
     lo, hi, total = _kernel_highlight_proxy_stats(scan)
+    if extremes is not None:
+        extra_lo, extra_hi, _ = _kernel_highlight_proxy_stats(extremes)
+        lo, hi = min(lo, extra_lo), max(hi, extra_hi)
     return float(np.log2(0.5 / ((total / img.size - lo) / (hi - lo))))
 
 #--------------------------------------------------
