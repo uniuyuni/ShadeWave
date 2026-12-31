@@ -24,4 +24,5 @@ __all__ = [
     "lut_adapter",
     "lens_blur_adapter",
     "hls_adjust_adapter",
+    "bokeh_character_adapter",
 ]

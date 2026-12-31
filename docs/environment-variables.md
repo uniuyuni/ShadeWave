@@ -101,6 +101,8 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_COLOR_SEPARATION_STRICT` | 無効 | Color Separation native失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_FILM_GRAIN_BACKEND` | `auto` | Film Grain backend。`reference`, `python`, `off` などでreference実装へ戻せる。 |
 | `PLATYPUS_FILM_GRAIN_STRICT` | 無効 | Film Grain native失敗時にfallbackせず例外を投げる。 |
+| `PLATYPUS_BOKEH_CHARACTER_BACKEND` | `auto` | ボケ質 (Bokeh character) backend。`reference`, `python`, `off` などで CPU の参照実装へ戻せる。 |
+| `PLATYPUS_BOKEH_CHARACTER_METAL_STRICT` | 無効 | ボケ質の Metal 失敗時に fallback せず例外を投げる。 |
 | `PLATYPUS_LUT_BACKEND` | `auto` | 3D LUT backend。`metal`, `reference`(`python`/`numpy`) などでNumPy参照実装へ戻せる。 |
 | `PLATYPUS_LUT_METAL_STRICT` | 無効 | LUT Metal失敗時にfallbackせず例外を投げる。 |
 

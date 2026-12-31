@@ -2248,6 +2248,39 @@
                                         id: label_bokeh_refine_info
                                         text: ""
 
+                                ParamSlider:
+                                    id: slider_bokeh_ring_finish
+                                    text: "Bokeh rings"
+                                    min: 0
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'bokeh_character')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'bokeh_character')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'bokeh_character')
+
+                                ParamSlider:
+                                    id: slider_bokeh_character
+                                    text: "Bokeh soft"
+                                    min: -100
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'bokeh_character')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'bokeh_character')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'bokeh_character')
+
+                                ParamSlider:
+                                    id: slider_bokeh_character_ball
+                                    text: "Ball soft"
+                                    min: -100
+                                    max: 100
+                                    value: 0
+                                    step: 1
+                                    on_slider: root.apply_effects_lv(0, 'bokeh_character')
+                                    on_before_edit: root.begin_history_effect_ctrl(0, 'bokeh_character')
+                                    on_after_edit: root.end_history_effect_ctrl(0, 'bokeh_character')
+
                                 ParamBoxLayout:
                                     ParamLabel:
                                         text: "Diffraction"

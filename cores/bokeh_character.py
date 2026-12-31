@@ -1,0 +1,124 @@
+"""ボケ質 (Bokeh character): ボケを柔らかく / 硬くし、玉ボケに残る輪を仕上げる。Kivy 非依存。
+
+入力は float32 ProPhoto リニアの元画像 (crop・幾何変換の前)。
+
+  analyze()       画素ごとのボケ半径と玉ボケの一覧。写真 1 枚で 1 分以上かかる
+  render()        解析結果を使った描き直し。強さを動かしたときはこれだけを再実行する
+  get_analysis()  キャッシュ付きの解析
+
+解析はディスクにも残す。強さを変えるたびに ASYNC ワーカーのプロセスが作り直され、書き出しも別のプロセスで動くため、
+メモリだけのキャッシュでは同じ写真を何度も解析してしまう。
+"""
+import logging
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from cores import defocus_map, faint_balls
+from cores.bokeh_refine import image_fingerprint
+from effect_backends import bokeh_character_adapter as backend
+from effect_backends.bokeh_character_reference import ball_mask
+
+# 解析の組み合わせ方を変えたら上げる (推定そのものの変更は defocus_map.ALGORITHM_VERSION)
+ANALYSIS_VERSION = 1
+
+_CACHE_DIR = Path(tempfile.gettempdir()) / "shadewave_bokeh_character"
+_CACHE_FILES = 8                       # 1 枚あたり約 11 MB
+_last = {"key": None, "analysis": None}
+
+
+@dataclass(frozen=True)
+class Analysis:
+    r_norm: np.ndarray                 # (h, w) ボケ半径 / 元画像の長辺
+    balls: np.ndarray                  # (N, 3) x, y, r [元画像 px]
+
+
+def analyze(img):
+    seeds = faint_balls.find_seed_balls(img)
+    # AI 深度は使わない。ワーカーからは見えず、有無で書き出しとプレビューの結果が変わってしまう
+    r_norm = defocus_map.estimate_defocus(img, balls=seeds[:, :3]).r_norm
+    faint = faint_balls.find_faint_balls(img, seeds, defocus_map.radius_px(r_norm, img.shape))
+    return Analysis(r_norm, np.vstack([seeds[:, :3], faint[:, :3]]).astype(np.float32))
+
+
+def render(img, analysis, other=0.0, ball=0.0, rings=0.0):
+    """描き直し。入力は変えずに新しい画像を返す。
+
+    other, ball  -100〜100。正で柔らかく、負で硬く。ball は玉ボケの範囲、other はそれ以外のボケ
+    rings        0〜100。玉ボケに残る輪をならす強さ
+    """
+    radius, balls = defocus_map.radius_px(analysis.r_norm, img.shape), analysis.balls
+    other, ball, rings = (float(v) / 100.0 for v in (other, ball, rings))
+    out = img
+    if rings > 0:
+        out = backend.flatten_ball_rings(out, balls, rings, radius=radius)
+    if other == 0 and ball == 0:
+        return out if out is not img else img.copy()
+
+    where = ball_mask(img.shape, np.column_stack([balls, np.ones(len(balls), np.float32)]))
+    # 玉ボケとその他で向きが違うときは両方をかける。硬くした縁をぼかさないよう、柔らかくするほうを先にする
+    if max(other, ball) > 0:
+        out = backend.soften_behind_lines(out, radius, max(other, 0.0), balls=balls, ball=where, ball_amount=max(ball, 0.0))
+    if min(other, ball) < 0:
+        out = backend.harden_bokeh(out, radius, max(-other, 0.0), ball=where, ball_amount=max(-ball, 0.0))
+    return out
+
+
+# ---- キャッシュ
+
+def _cache_file(key):
+    shape, dtype, digest = key
+    return _CACHE_DIR / f"{shape[1]}x{shape[0]}_{digest}_{defocus_map.ALGORITHM_VERSION}.{ANALYSIS_VERSION}.npz"
+
+
+def _load(path):
+    try:
+        with np.load(path) as z:
+            analysis = Analysis(z["r_norm"], z["balls"])
+        os.utime(path)                 # 最近使ったものから残す
+        return analysis
+    except FileNotFoundError:
+        return None
+    except Exception:
+        logging.warning("bokeh_character: 解析キャッシュを読めないため計算し直します: %s", path, exc_info=True)
+        return None
+
+
+def _save(path, analysis):
+    """読み込み中のプロセスに書きかけを見せないよう、別名で書いてから置き換える。"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(f"{path.name}.{os.getpid()}.part")
+        with open(part, "wb") as f:
+            np.savez(f, r_norm=analysis.r_norm, balls=analysis.balls)
+        os.replace(part, path)
+        files = sorted(path.parent.glob("*.npz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[_CACHE_FILES:]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        logging.warning("bokeh_character: 解析キャッシュを保存できません", exc_info=True)
+
+
+def get_analysis(img):
+    key = image_fingerprint(img)
+    if _last["key"] == key:
+        return _last["analysis"]
+    path = _cache_file(key)
+    analysis = _load(path)
+    if analysis is None:
+        analysis = analyze(img)
+        _save(path, analysis)
+    _last.update(key=key, analysis=analysis)
+    return analysis
+
+
+def clear_cache():
+    """メモリのキャッシュだけを消す。"""
+    _last.update(key=None, analysis=None)
+
+
+def apply_bokeh_character(img, other=0.0, ball=0.0, rings=0.0):
+    return render(img, get_analysis(img), other, ball, rings)

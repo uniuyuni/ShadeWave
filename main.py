@@ -1834,7 +1834,7 @@ if __name__ == '__main__':
                                 effective_allow_stale,
                             )
                         pipeline_t0 = time.perf_counter()
-                        img, self.crop_image = pipeline.process_pipeline(self.imgset.img, self.crop_image, self.is_zoomed, self.zoom_ratio, config.get_config('preview_width'), config.get_config('preview_height'), self.click_x, self.click_y, self.primary_effects, self.primary_param, self.ids['mask_editor2'], self.processor, frame_version, current_tab=current_tab, loading_flag=pipeline_loading_flag(self.imgset), is_drag=effective_is_drag, center_pos=center_pos, mask2_active=mask2_on, ai_image_cache=self.ai_image_cache, drag_quality=use_half_res)
+                        img, self.crop_image = pipeline.process_pipeline(self.imgset.img, self.crop_image, self.is_zoomed, self.zoom_ratio, config.get_config('preview_width'), config.get_config('preview_height'), self.click_x, self.click_y, self.primary_effects, self.primary_param, self.ids['mask_editor2'], self.processor, frame_version, current_tab=current_tab, loading_flag=pipeline_loading_flag(self.imgset), is_drag=effective_is_drag, center_pos=center_pos, mask2_active=mask2_on, ai_image_cache=self.ai_image_cache, drag_quality=use_half_res, slider_dragging=drag_quality)
                         self._drag_half_res_governor.observe(effective_drag_quality, use_half_res, (time.perf_counter() - pipeline_t0) * 1000.0)
                         self._refresh_mask1_editors()
                         # depth はパイプラインのマスク描画中にキャッシュされるため、

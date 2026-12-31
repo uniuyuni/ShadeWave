@@ -956,7 +956,7 @@ def _stable_lv0_hash_component(effect_name, effect, param, efconfig):
     return getattr(effect, 'hash', None)
 
 
-def process_pipeline(img, crop_image, is_zoomed, zoom_ratio, texture_width, texture_height, click_x, click_y, primary_effects, primary_param, mask_editor2, processor, pipeline_version, current_tab, loading_flag=-1, is_drag=False, center_pos=None, mask2_active=False, ai_image_cache=None, drag_quality=False):
+def process_pipeline(img, crop_image, is_zoomed, zoom_ratio, texture_width, texture_height, click_x, click_y, primary_effects, primary_param, mask_editor2, processor, pipeline_version, current_tab, loading_flag=-1, is_drag=False, center_pos=None, mask2_active=False, ai_image_cache=None, drag_quality=False, slider_dragging=False):
     pipeline_drag_preview = bool(is_drag) and not preview_full_render_enabled(current_tab)
     timing = _new_pipeline_timing(is_drag)
     if timing is not None:
@@ -999,6 +999,7 @@ def process_pipeline(img, crop_image, is_zoomed, zoom_ratio, texture_width, text
     # スライダードラッグ中の half-res プレビュー。Ge タブ(クロップ/ジオメトリ編集)と
     # mask2 full-preview では座標系リスクを避けるため常に無効。テクスチャサイズや
     # primary_param の disp_info には一切触れず、lv1-lv2 の内部だけで完結させる。
+    efconfig.slider_dragging = bool(slider_dragging)
     efconfig.drag_half_res = (
         bool(drag_quality)
         and not pipeline_drag_preview

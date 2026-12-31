@@ -33,6 +33,8 @@ class EnvironmentVariablesDocTest(unittest.TestCase):
             "PLATYPUS_DRAG_HALF_RES",
             "PLATYPUS_DRAG_HALF_RES_BUDGET_MS",
             "PLATYPUS_BOKEH_REFINE_DEBUG_DIR",
+            "PLATYPUS_BOKEH_CHARACTER_BACKEND",
+            "PLATYPUS_BOKEH_CHARACTER_METAL_STRICT",
             "NAGI_INPAINT2_MODELS",
             "DASHSCOPE_API_KEY",
         ]

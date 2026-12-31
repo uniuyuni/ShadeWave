@@ -12,7 +12,7 @@
 
 | 対象 | 確認値 | 正本 |
 |---|---|---|
-| ShadeWaveアプリ | 3.23.1 | `define.py` の `VERSION` |
+| ShadeWaveアプリ | 3.24.0 | `define.py` の `VERSION` |
 | libraw_enhanced | 0.14.5 | `external/libraw_enhanced/libraw_enhanced/_version.py` |
 | pixi workspace | 0.1.0 | `pixi.toml`。アプリ版とは別 |
 
@@ -28,6 +28,7 @@
 
 - [RAWハイライト復元](status/RAWハイライト復元.md)：試作・検証中、本番未統合。具体的な次の1タスクは個別statusへ記載。
 - [玉ボケの年輪とレモン型補正](~/Prototype/bokeh-rings-20261112/STATUS.md)（2026-12-03 に試作・元データとともに Prototype へ移動）：年輪除去は試作（flat15）をユーザーが採用、本番未統合。レモン型は未着手。具体的な次の1タスクは個別statusへ記載。
+- [ボケ質](status/ボケ質.md)：試作を 3.24.0 で本体へ組み込み (ボケ・玉ボケの柔らかく / 硬く、輪の仕上げ)。環境を作り直したら `pixi run install-effect-backends` で Metal の部品もビルドされる。
 - [nagi_NR改善](~/Projects/nagi_denoise/STATUS.md)（nagi_denoise リポジトリへ移動済み。本体から切り離して開発）：最終画質の仕様書 v2 (軽量版、spec/QUALITY_SPEC.md) を作成。AI グループでの検証体制は 11/20 までに決める。本番の重みは未変更。
 
 ## 共通の引継ぎ方針

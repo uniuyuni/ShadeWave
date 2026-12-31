@@ -25,6 +25,7 @@ import cores.watercolor as watercolor
 import cores.highlight_shoulder as highlight_shoulder
 import cores.capture_sharpening as capture_sharpening
 import cores.bokeh_refine as bokeh_refine
+import cores.bokeh_character as bokeh_character
 from effect_backends import lens_character_adapter as lens_character
 import cores.flare_removal as flare_removal
 from cores.fringe_removal import remove_chromatic_aberration
@@ -458,6 +459,8 @@ class EffectConfig():
         # 直接読む効果は、この係数をスケールに掛けて縮小画像と整合させる。
         self.drag_half_res = False
         self.preview_res_scale = 1.0
+        # スライダーを動かしている最中のフレーム。離したときに必ず描き直されるので、数十秒かかる効果は計算を待てる
+        self.slider_dragging = False
 
     def __getstate__(self):
         """ASYNC ワーカー(別プロセス)へ pickle する際の自動仕分け。
@@ -1046,6 +1049,57 @@ class PSFRestorationEffect(Effect):
         if needed or self.diff is None:
             self.hash = combined_hash
             self.diff = psf_restoration.restore_diffraction(img, N, pitch, strength, ai_demosaic=ai_demosaic)
+        return self.diff
+
+
+# ボケ質（ボケを柔らかく / 硬く、玉ボケに残る輪の仕上げ）
+class BokehCharacterEffect(Effect):
+    param_bindings = (
+        SwitchBinding('switch_details', True, "switch_details"),
+        SliderBinding('bokeh_character', 0, "slider_bokeh_character"),
+        SliderBinding('bokeh_character_ball', 0, "slider_bokeh_character_ball"),
+        SliderBinding('bokeh_ring_finish', 0, "slider_bokeh_ring_finish"),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.execution_mode = ExecutionMode.ASYNC
+        self.keep_async_result = True
+
+    def make_diff(self, img, param, efconfig):
+        from enums import PipelineStatus
+
+        switch_details = self._get_param(param, 'switch_details')
+        amounts = tuple(float(self._get_param(param, key))
+                        for key in ('bokeh_character', 'bokeh_character_ball', 'bokeh_ring_finish'))
+        if (
+            switch_details == False
+            or not any(amounts)
+            or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
+            or not _full_fidelity_ready_for_lens_modifier(efconfig)
+        ):
+            if efconfig.processor is not None:
+                efconfig.processor.cancel_effect(self.__class__.__name__)
+            self.diff = None
+            self.hash = None
+            return self.diff
+
+        # 値が変わるたびに投げると、そのつどワーカーが作り直され、1 分以上かかる解析が終わらない。離すまで前の結果を見せる
+        if getattr(efconfig, 'slider_dragging', False):
+            if self.diff is None and efconfig.layer_status is not None:
+                efconfig.layer_status = PipelineStatus.PREVIEW
+            return self.diff
+
+        param_hash = _param_key(amounts)
+
+        handled, result = self.try_async_execution(img, param, efconfig, param_hash)
+        if handled:
+            return result
+
+        needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
+        if needed:
+            self.hash = combined_hash
+            self.diff = bokeh_character.apply_bokeh_character(core.type_convert(img, np.ndarray), *amounts)
         return self.diff
 
 
@@ -7824,6 +7878,8 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0['ai_noise_reduction'] = AINoiseReductonEffect(ai_job_manager=ai_job_manager)
     lv0['bokeh_refine'] = BokehRefineEffect()
     lv0['psf_restoration'] = PSFRestorationEffect()
+    # シャープより前に置き、シャープや色収差を動かしてもボケの解析をやり直さないようにする
+    lv0['bokeh_character'] = BokehCharacterEffect()
     lv0['remove_chromatic_aberration'] = RemoveChromaticAberrationEffect()
     lv0['capture_sharpening'] = CaptureSharpeningEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)
