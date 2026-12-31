@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import effects
 from _bokeh_synth_helper import Layer, render
+from test_ball_rings import scene
 from cores import bokeh_character as bc
 from enums import EffectMode, ImageFidelity, PipelineStatus
 from widgets import switch_reset_map
@@ -90,8 +91,8 @@ class BokehCharacterEffectTest(unittest.TestCase):
         analyze.assert_called_once()
 
     def test_preview_and_export_are_identical(self):
-        a = self.make(make_efconfig(EffectMode.PREVIEW), bokeh_character=60, bokeh_ring_finish=50)
-        b = self.make(make_efconfig(EffectMode.EXPORT), bokeh_character=60, bokeh_ring_finish=50)
+        a = self.make(make_efconfig(EffectMode.PREVIEW), bokeh_character=60, bokeh_character_ball=-40)
+        b = self.make(make_efconfig(EffectMode.EXPORT), bokeh_character=60, bokeh_character_ball=-40)
         np.testing.assert_array_equal(a, b)
 
     def test_dragging_waits_for_release(self):
@@ -105,6 +106,30 @@ class BokehCharacterEffectTest(unittest.TestCase):
         processor.submit_task.assert_not_called()
         eff.make_diff(self.img, {"bokeh_character": 30}, make_efconfig(EffectMode.PREVIEW, processor))
         processor.submit_task.assert_called_once()
+
+    def test_refine_waits_for_release(self):
+        processor = mock.Mock()
+        processor.get_result.return_value = None
+        eff, param = effects.BokehRefineEffect(), {"bokeh_refine": True, "bokeh_refine_texture": 40}
+        self.assertIsNone(eff.make_diff(self.img, param, make_efconfig(EffectMode.PREVIEW, processor, dragging=True)))
+        processor.submit_task.assert_not_called()
+        eff.make_diff(self.img, param, make_efconfig(EffectMode.PREVIEW, processor))
+        processor.submit_task.assert_called_once()
+
+    def test_refine_removes_rings_of_overlapping_balls_and_shares_the_analysis(self):
+        """bokeh_refine だけでは残る輪が減り、続けて柔らかくするときに解析し直さない。"""
+        (img, balls), (truth, _) = scene(2.0), scene(0.0)
+        analysis = bc.Analysis(np.full((30, 42), 16 / 420, np.float32), balls)
+        error = lambda a: float(np.sqrt(np.mean((a - truth) ** 2)))
+
+        bc.clear_cache()
+        with mock.patch.object(bc, "analyze", return_value=analysis) as analyze:
+            out, _ = bc.remove_rings(img, 100)
+            self.assertLess(error(out), 0.6 * error(img))
+            self.assertLess(error(out), error(bc.refine_bokeh(img, 100)))
+            bc.clear_cache()           # 続きは別のワーカー
+            bc.get_analysis(out)
+        analyze.assert_called_once()
 
     def test_order_and_reset(self):
         keys = list(effects.create_effects()[0])

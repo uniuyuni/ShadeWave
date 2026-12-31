@@ -654,6 +654,18 @@ class Effect():
             return True, combined_hash
         return False, combined_hash
 
+    def hold_while_dragging(self, efconfig):
+        """スライダーを動かしている間は True。計算を始めず、前の結果 (self.diff) を見せたまま離すのを待つ。
+
+        値が変わるたびに投げると、そのつどワーカーが作り直され、1 分以上かかる解析が終わらない。
+        """
+        if not getattr(efconfig, 'slider_dragging', False):
+            return False
+        if self.diff is None and efconfig.layer_status is not None:
+            from enums import PipelineStatus
+            efconfig.layer_status = PipelineStatus.PREVIEW
+        return True
+
     def reeffect(self):
         self.diff = None
         self.hash = None
@@ -961,6 +973,9 @@ class BokehRefineEffect(Effect):
             self.hash = None
             return self.diff
 
+        if self.hold_while_dragging(efconfig):
+            return self.diff
+
         param_hash = _param_key(float(strength))
 
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
@@ -971,10 +986,10 @@ class BokehRefineEffect(Effect):
         if needed:
             self.hash = combined_hash
             src = core.type_convert(img, np.ndarray)
-            out, ana = bokeh_refine.refine_bokeh(src, strength, return_analysis=True)
+            out, ana = bokeh_character.remove_rings(src, strength)
             self.last_summary = bokeh_refine.summary_text(ana)
             # 補正する玉ボケが無ければ何もしない（diff なし）
-            self.diff = out if ana.active else None
+            self.diff = None if np.array_equal(out, src) else out
         return self.diff
 
 
@@ -1052,13 +1067,12 @@ class PSFRestorationEffect(Effect):
         return self.diff
 
 
-# ボケ質（ボケを柔らかく / 硬く、玉ボケに残る輪の仕上げ）
+# ボケ質（ボケを柔らかく / 硬く）
 class BokehCharacterEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_details', True, "switch_details"),
         SliderBinding('bokeh_character', 0, "slider_bokeh_character"),
         SliderBinding('bokeh_character_ball', 0, "slider_bokeh_character_ball"),
-        SliderBinding('bokeh_ring_finish', 0, "slider_bokeh_ring_finish"),
     )
 
     def __init__(self, **kwargs):
@@ -1067,11 +1081,9 @@ class BokehCharacterEffect(Effect):
         self.keep_async_result = True
 
     def make_diff(self, img, param, efconfig):
-        from enums import PipelineStatus
-
         switch_details = self._get_param(param, 'switch_details')
         amounts = tuple(float(self._get_param(param, key))
-                        for key in ('bokeh_character', 'bokeh_character_ball', 'bokeh_ring_finish'))
+                        for key in ('bokeh_character', 'bokeh_character_ball'))
         if (
             switch_details == False
             or not any(amounts)
@@ -1084,10 +1096,7 @@ class BokehCharacterEffect(Effect):
             self.hash = None
             return self.diff
 
-        # 値が変わるたびに投げると、そのつどワーカーが作り直され、1 分以上かかる解析が終わらない。離すまで前の結果を見せる
-        if getattr(efconfig, 'slider_dragging', False):
-            if self.diff is None and efconfig.layer_status is not None:
-                efconfig.layer_status = PipelineStatus.PREVIEW
+        if self.hold_while_dragging(efconfig):
             return self.diff
 
         param_hash = _param_key(amounts)

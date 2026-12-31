@@ -1,12 +1,13 @@
-"""ボケ質 (Bokeh character): ボケを柔らかく / 硬くし、玉ボケに残る輪を仕上げる。Kivy 非依存。
+"""ボケ質 (Bokeh character): ボケを柔らかく / 硬くし、玉ボケの輪を除く。Kivy 非依存。
 
 入力は float32 ProPhoto リニアの元画像 (crop・幾何変換の前)。
 
   analyze()       画素ごとのボケ半径と玉ボケの一覧。写真 1 枚で 1 分以上かかる
   render()        解析結果を使った描き直し。強さを動かしたときはこれだけを再実行する
   get_analysis()  キャッシュ付きの解析
+  remove_rings()  輪の除去。本体の bokeh_refine に、重なった玉に強い flatten_ball_rings を続ける
 
-解析はディスクにも残す。強さを変えるたびに ASYNC ワーカーのプロセスが作り直され、書き出しも別のプロセスで動くため、
+解析はディスクにも残す。計算中に強さを変えると ASYNC ワーカーのプロセスが作り直され、書き出しもワーカーとは別のプロセスで動くため、
 メモリだけのキャッシュでは同じ写真を何度も解析してしまう。
 """
 import logging
@@ -18,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from cores import defocus_map, faint_balls
-from cores.bokeh_refine import image_fingerprint
+from cores.bokeh_refine import image_fingerprint, refine_bokeh
 from effect_backends import bokeh_character_adapter as backend
 from effect_backends.bokeh_character_reference import ball_mask
 
@@ -44,21 +45,18 @@ def analyze(img):
     return Analysis(r_norm, np.vstack([seeds[:, :3], faint[:, :3]]).astype(np.float32))
 
 
-def render(img, analysis, other=0.0, ball=0.0, rings=0.0):
-    """描き直し。入力は変えずに新しい画像を返す。
+def render(img, analysis, other=0.0, ball=0.0):
+    """柔らかく / 硬くする。入力は変えずに新しい画像を返す。
 
     other, ball  -100〜100。正で柔らかく、負で硬く。ball は玉ボケの範囲、other はそれ以外のボケ
-    rings        0〜100。玉ボケに残る輪をならす強さ
     """
-    radius, balls = defocus_map.radius_px(analysis.r_norm, img.shape), analysis.balls
-    other, ball, rings = (float(v) / 100.0 for v in (other, ball, rings))
-    out = img
-    if rings > 0:
-        out = backend.flatten_ball_rings(out, balls, rings, radius=radius)
+    other, ball = float(other) / 100.0, float(ball) / 100.0
     if other == 0 and ball == 0:
-        return out if out is not img else img.copy()
+        return img.copy()
 
+    radius, balls = defocus_map.radius_px(analysis.r_norm, img.shape), analysis.balls
     where = ball_mask(img.shape, np.column_stack([balls, np.ones(len(balls), np.float32)]))
+    out = img
     # 玉ボケとその他で向きが違うときは両方をかける。硬くした縁をぼかさないよう、柔らかくするほうを先にする
     if max(other, ball) > 0:
         out = backend.soften_behind_lines(out, radius, max(other, 0.0), balls=balls, ball=where, ball_amount=max(ball, 0.0))
@@ -106,11 +104,10 @@ def get_analysis(img):
     key = image_fingerprint(img)
     if _last["key"] == key:
         return _last["analysis"]
-    path = _cache_file(key)
-    analysis = _load(path)
+    analysis = _load(_cache_file(key))
     if analysis is None:
         analysis = analyze(img)
-        _save(path, analysis)
+        _save(_cache_file(key), analysis)
     _last.update(key=key, analysis=analysis)
     return analysis
 
@@ -120,5 +117,19 @@ def clear_cache():
     _last.update(key=None, analysis=None)
 
 
-def apply_bokeh_character(img, other=0.0, ball=0.0, rings=0.0):
-    return render(img, get_analysis(img), other, ball, rings)
+def remove_rings(img, strength=100.0):
+    """玉ボケの輪を除く。戻り値は (画像, bokeh_refine の解析)。strength は 0〜100。
+
+    bokeh_refine は離れて写った玉に、flatten_ball_rings は重なった玉に強いので、順に両方をかける。
+    """
+    out, refined = refine_bokeh(img, strength, return_analysis=True)
+    analysis = get_analysis(img)
+    out = backend.flatten_ball_rings(out, analysis.balls, min(float(strength) / 100.0, 1.0),
+                                     radius=defocus_map.radius_px(analysis.r_norm, img.shape))
+    # 輪を除いても玉の位置とボケの大きさは変わらない。続けて柔らかくするときに解析し直さないよう、結果の画像にも結びつける
+    _save(_cache_file(image_fingerprint(out)), analysis)
+    return out, refined
+
+
+def apply_bokeh_character(img, other=0.0, ball=0.0):
+    return render(img, get_analysis(img), other, ball)
