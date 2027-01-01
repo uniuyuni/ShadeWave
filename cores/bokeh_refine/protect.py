@@ -6,6 +6,7 @@
 import math, os
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, cv2
+from . import native
 from .util import Yf
 
 _KC = {}
@@ -40,9 +41,13 @@ def _line_map(Y, p):
         r = np.abs(cv2.filter2D(L, -1, _kern(np.pi * i / p.nth, p.sv, p.su), borderType=cv2.BORDER_REPLICATE))
         up = r > best; best[up] = r[up]; ang[up] = i
     sc = float(np.median(best[best > 0])) + 1e-9; loc = np.zeros_like(best)
-    for i in range(p.nth):      # その画素自身の同じ方位の短い核の応答: 長い核はとても明るい曲がった縁のまわりにも割線状に反応する
-        sel = ang == i
-        if sel.any(): loc[sel] = np.abs(cv2.filter2D(L, -1, _kern(np.pi * i / p.nth, p.sv, p.su_loc), borderType=cv2.BORDER_REPLICATE))[sel]
+    # その画素自身の同じ方位の短い核の応答: 長い核はとても明るい曲がった縁のまわりにも割線状に反応する
+    short = [_kern(np.pi * i / p.nth, p.sv, p.su_loc) for i in range(p.nth)]
+    if native.enabled(): loc = np.abs(native.dirconv(L, ang, np.stack(short)))
+    else:
+        for i in range(p.nth):
+            sel = ang == i
+            if sel.any(): loc[sel] = np.abs(cv2.filter2D(L, -1, short[i], borderType=cv2.BORDER_REPLICATE))[sel]
     loc /= float(np.median(loc)) + 1e-9
     best = np.where(loc >= p.t_loc, best, 0)
     return best / sc, ang
@@ -62,9 +67,12 @@ def _ball_mask(Y, ox, oy, R, p, others):
         b_ = (slice(ya, yb), slice(xa, xb))
         qx, qy = xx[b_] - bx, yy[b_] - by; qn = np.maximum(np.hypot(qx, qy), 1e-6); tan[b_] |= (qn < e) & (np.abs(np.cos(th[b_]) * qx + np.sin(th[b_]) * qy) / qn < p.rad_cos)
     tv = np.zeros(tan.shape, np.float32); lw = (S > p.t_lo).astype(np.float32); tf = tan.astype(np.float32) * lw      # 線に沿った投票: 輪は全長で接線、筋は 1 点の近くだけ
-    for i in range(p.nth):
-        sel = ang == i
-        if sel.any(): k = _line_k(np.pi * i / p.nth, p.su_v); tv[sel] = (cv2.filter2D(tf, -1, k, borderType=cv2.BORDER_REPLICATE) / np.maximum(cv2.filter2D(lw, -1, k, borderType=cv2.BORDER_REPLICATE), 1e-3))[sel]
+    along = [_line_k(np.pi * i / p.nth, p.su_v) for i in range(p.nth)]
+    if native.enabled(): nu, de = native.dirconv(tf, ang, np.stack(along), lw); tv = nu / np.maximum(de, 1e-3)
+    else:
+        for i in range(p.nth):
+            sel = ang == i
+            if sel.any(): tv[sel] = (cv2.filter2D(tf, -1, along[i], borderType=cv2.BORDER_REPLICATE) / np.maximum(cv2.filter2D(lw, -1, along[i], borderType=cv2.BORDER_REPLICATE), 1e-3))[sel]
     nt = tv < p.tan_vote
     hi = (S > p.t_hi) & nt; lo = ((S > p.t_lo) & nt).astype(np.uint8)
     n, lab, stt, _ = cv2.connectedComponentsWithStats(lo, connectivity=8); keep = np.zeros(lo.shape, bool)

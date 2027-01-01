@@ -1,3 +1,4 @@
+import glob
 import os
 
 from setuptools import Extension, setup
@@ -32,6 +33,28 @@ def _openmp_paths():
 _openmp_include_dirs, _openmp_library_dirs = _openmp_paths()
 _openmp_compile_args = ["-O3", "-Xpreprocessor", "-fopenmp"] if _openmp_include_dirs else ["-O3"]
 _openmp_link_args = ["-lomp"] if _openmp_include_dirs else []
+
+
+def _bokeh_refine_extensions():
+    """玉ボケ補正の C++ 版。OpenCV の静的ライブラリ (scripts/build_opencv_static.sh) が無ければ作らない (Python 版で動く)。"""
+    opencv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".pixi", "opencv-install")
+    libs = [os.path.join(opencv, "lib", f"libopencv_{name}.a") for name in ("imgproc", "geometry", "flann", "core")]
+    libs = [path for path in libs if os.path.exists(path)]
+    if not libs:
+        print("effect_backends: skip _bokeh_refine_cpu (run scripts/build_opencv_static.sh first)")
+        return []
+    third_party = sorted(glob.glob(os.path.join(opencv, "lib", "opencv*", "3rdparty", "*.a")))
+    return [
+        Extension(
+            "effect_backends._bokeh_refine_cpu",
+            ["bokeh_refine_module.cpp", *(f"bokeh_refine_{part}.cpp" for part in ("flat", "gates", "ring", "protect", "detect"))],
+            include_dirs=[os.path.join(opencv, "include", "opencv5")],
+            language="c++",
+            # Python 版とビット一致させるため、積和を融合せず、sin と cos もまとめない
+            extra_compile_args=["-std=c++17", "-O2", "-ffp-contract=off", "-fno-builtin"],
+            extra_link_args=[*libs, *third_party, "-framework", "Accelerate", "-Wl,-dead_strip"],
+        )
+    ]
 
 
 setup(
@@ -261,5 +284,6 @@ setup(
             extra_compile_args=["-O3", "-std=c++17", "-fobjc-arc"],
             extra_link_args=["-framework", "Metal", "-framework", "Foundation"],
         ),
+        *_bokeh_refine_extensions(),
     ],
 )

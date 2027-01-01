@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.spatial import cKDTree
 
-from . import arcband, cache, detect, flatten, gates, geometry, overlap, protect, ring
+from . import arcband, cache, detect, flatten, gates, geometry, native, overlap, protect, ring
 from .config import DEFAULT_CONFIG
 from .util import Yf, noise_model
 
@@ -65,6 +65,8 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
     c = DEFAULT_CONFIG if config is None else config
     log = log or (lambda s: None)
     img = np.ascontiguousarray(img, dtype=np.float32)
+    # 重い計算は C++ 版があればそちらで行う（値は同じ）
+    fl, ga, ri = (native,) * 3 if native.enabled() else (flatten, gates, ring)
     rep = dict(t={}); tm = time.perf_counter
     def lap(k, t0): rep['t'][k] = round(tm() - t0, 1); log(f'  {k}: {rep["t"][k]}s')
     # 1-2. 検出
@@ -72,7 +74,7 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
     t0 = tm(); new = overlap.find_overlapped(img, discs, c.overlap); lap('overlap', t0)
     rep.update(discs=len(discs), discs_ok=sum(1 for d in discs if not d.reasons), new=len(new))
     # 3. 段階 1
-    t0 = tm(); f3, done3, sk, info3 = flatten.stage1(img, discs, c.flat, extra=new); f3 = f3.astype(np.float32); lap('flat3', t0)
+    t0 = tm(); f3, done3, sk, info3 = fl.stage1(img, discs, c.flat, extra=new); f3 = f3.astype(np.float32); lap('flat3', t0)
     pipk = info3['pipk']; trust_ = info3['trust'] if trust == 'auto' else bool(trust)
     rep.update(pipk=tuple(float(x) for x in pipk), trust_auto=bool(info3['trust']), trust=trust_)
     st = {id(d): 'done' for d, _ in done3}; st.update({id(d): w for d, w in sk})
@@ -83,9 +85,9 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
     out8, done8 = flatten.add_independent(f3, tg_a + weak, alld + weak, pipk, trust_, c.flat, c.weak.arc_min); lap('flat8', t0)
     ball_all = balls3 + [dict(cx=d.cx, cy=d.cy, R=d.radius, c5=i['c5']) for d, i in done8]
     # 4. 取り消し
-    t0 = tm(); vset = gates.veto_balls(img, ball_all, c.veto, c.veto.evidence); nveto = len(vset)
+    t0 = tm(); vset = ga.veto_balls(img, ball_all, c.veto, c.veto.evidence); nveto = len(vset)
     ki = [i for i in range(len(ball_all)) if i not in vset]
-    z1, hp1 = gates.stage1_features(img, [ball_all[i] for i in ki], [(d.cx, d.cy, d.radius) for d in discs if not d.reasons]); rj = gates.stage1_reject([ball_all[i] for i in ki], z1, hp1, c.stage1)
+    z1, hp1 = ga.stage1_features(img, [ball_all[i] for i in ki], [(d.cx, d.cy, d.radius) for d in discs if not d.reasons]); rj = gates.stage1_reject([ball_all[i] for i in ki], z1, hp1, c.stage1)
     vset |= {ki[j] for j in rj}
     out8v = gates.revert(out8, img, [ball_all[i] for i in vset], c.veto.revert_scale); keep = [b for i, b in enumerate(ball_all) if i not in vset]; lap('veto_gate1', t0)
     rep.update(flat3=len(done3), flat8=len(done8), stage1=len(ball_all), veto=nveto, gate1=len(rj), keep=len(keep))
@@ -98,7 +100,7 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
     def rc(q):                                          # 輪型補正の計算は out8v だけを読むので候補ごとに並列。採否と書き込みは元の順に
         cx, cy, R = q
         nb = [(allk[j]['cx'], allk[j]['cy'], allk[j]['R']) for j in tr.query_ball_point([cx, cy], 3 * R + 60) if math.hypot(allk[j]['cx'] - cx, allk[j]['cy'] - cy) > 0.5 * R]
-        return ring.ring_correct(out8v, cx, cy, R, nb, pipk, trust_, nm, c.ring)
+        return ri.ring_correct(out8v, cx, cy, R, nb, pipk, trust_, nm, c.ring)
     with ThreadPoolExecutor(os.cpu_count()) as ex:
         RC = list(ex.map(rc, cands))
     for q, r in zip(cands, RC):

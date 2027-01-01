@@ -32,6 +32,8 @@ cmake -G Ninja -S external/radiance_denoise/native -B external/radiance_denoise/
 cmake --build external/radiance_denoise/native/build && \
 python -c 'from radiance_denoise.native import HAVE_NATIVE; assert HAVE_NATIVE, "radiance_denoise native extension was not built"'
 """
+# 玉ボケ補正の C++ 版が使う OpenCV の静的ライブラリを .pixi/opencv-install に作る（初回と、cv2 を更新したとき。続けて install-effect-backends）
+build-opencv-static = { cmd = "bash scripts/build_opencv_static.sh" }
 install-effect-backends = { cmd = "CC=/usr/bin/clang CXX=/usr/bin/clang++ python -m pip --disable-pip-version-check install -e effect_backends --no-build-isolation --force-reinstall --no-deps --no-cache-dir" }
 # radiance_denoise を未取得なら clone し、ネイティブ拡張をビルドして配置（初回セットアップ用）
 setup-denoise = { cmd = "bash scripts/setup_radiance_denoise.sh" }

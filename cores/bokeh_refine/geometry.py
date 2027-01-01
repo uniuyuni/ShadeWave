@@ -6,6 +6,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
+from . import native
 from .circle import circle_overlap_area, ransac_circle
 from .common import DEGENERATE_ERRORS, clip_mask, log_floor, roi_box
 from .types import BokehDisc, DiscGeometry
@@ -59,15 +60,16 @@ def _fit_circle(Ys, cx, cy, r0, rng, cfg):
     """縁の放射線探索 + RANSAC を 2 パス（粗く -> 精密に）で。戻り値 (circle, reason)。
     circle = (ucx, ucy, R, ray_inlier, visibility)。reason は落ちたときの理由で、円が決まった後に落ちるときは partial も付ける（呼び出し側で作る）。"""
     gc = cfg.geometry
+    find_edge, find_circle = (native.edge_points, native.ransac_circle) if native.enabled() else (edge_points, ransac_circle)
     # パス 1: 候補の半径の周辺で粗く
     step = max(0.25, 0.85 * r0 / 300.0)
-    ep = edge_points(Ys, cx, cy, 0.6 * r0, 1.45 * r0, step, max(0.8, 0.004 * r0), max(2.0, 0.05 * r0), gc.n_rays)
+    ep = find_edge(Ys, cx, cy, 0.6 * r0, 1.45 * r0, step, max(0.8, 0.004 * r0), max(2.0, 0.05 * r0), gc.n_rays)
     if ep is None:
         return None, "edge"
     xs, ys, valid, _, gmax = ep
     pts = np.stack([xs, ys], 1)[valid]
     tol1 = max(1.0, gc.tol1_rel * r0)
-    c1 = ransac_circle(pts, r0, tol1, rng, c_hint=(cx, cy))
+    c1 = find_circle(pts, r0, tol1, rng, c_hint=(cx, cy))
     if c1 is None:
         return None, "circle"
     ucx, ucy, R, _ = c1
@@ -79,14 +81,14 @@ def _fit_circle(Ys, cx, cy, r0, rng, cfg):
     sig_e = float(1.0 / (2.5066 * max(float(np.median(gv)), 1e-3))) if gv.size else 1.0
     band = max(3.0, 0.15 * R, 3.5 * sig_e + 1.0)
     step2 = max(0.2, 2 * band / 300.0)
-    ep = edge_points(Ys, ucx, ucy, max(R - band, 1.0), R + band, step2,
-                     max(0.7, 0.003 * R), max(2.0, 0.05 * R, 1.0 * sig_e), gc.n_rays)
+    ep = find_edge(Ys, ucx, ucy, max(R - band, 1.0), R + band, step2,
+                   max(0.7, 0.003 * R), max(2.0, 0.05 * R, 1.0 * sig_e), gc.n_rays)
     if ep is None:
         return None, "edge"
     xs, ys, valid, _, _ = ep
     pts = np.stack([xs, ys], 1)
     tol2 = max(0.8, gc.tol2_rel * R)
-    c2 = ransac_circle(pts[valid], R, tol2, rng, c_hint=(ucx, ucy), r_range=(0.8, 1.25))
+    c2 = find_circle(pts[valid], R, tol2, rng, c_hint=(ucx, ucy), r_range=(0.8, 1.25))
     if c2 is None:
         return None, "circle"
     ucx, ucy, R, _ = c2
