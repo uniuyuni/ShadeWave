@@ -1,5 +1,6 @@
 """ボケ質 Effect の接続（本体への組み込み）のテスト。計算そのものは test_bokeh_character.py など。"""
 import os
+import pickle
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,73 @@ class BokehCharacterEffectTest(unittest.TestCase):
             np.testing.assert_array_equal(both, bc.render(rings, analysis, 60, -30))
             self.assertFalse(np.array_equal(both, run(bokeh_character=60, bokeh_character_ball=-30)))
             self.assertIsNone(run(bokeh_refine=True, bokeh_refine_texture=0))
+
+    # ---- 二線ボケ (Double line / Line size)
+    def lines_scene(self):
+        """左がピントの合った被写体、右が大きくボケた背景。ボケ半径の解析は、右を小さく (7 px) 測っている。"""
+        h, w = self.img.shape[:2]
+        side = np.arange(w) >= w // 2
+        r = np.broadcast_to(np.where(side, 7.0, 0.5) / max(h, w), (h, w)).astype(np.float32)
+        depth = np.broadcast_to(np.where(side, 0.05, 0.8), (h, w)).astype(np.float32)
+        return bc.Analysis(r, np.zeros((0, 3), np.float32)), depth, side
+
+    def run_lines(self, analysis, depth, mode=EffectMode.EXPORT, **param):
+        c = make_efconfig(mode)
+        c.get_ai_depth_map = mock.Mock(return_value=depth)
+        bc.clear_cache()
+        with mock.patch.object(bc, "get_analysis", return_value=analysis):
+            return effects.BokehRefineEffect().make_diff(self.img, {"bokeh_lines": 100, **param}, c), c
+
+    def test_double_line_leaves_focus_alone_and_keeps_the_light(self):
+        analysis, _, side = self.lines_scene()
+        out, _ = self.run_lines(analysis, None, bokeh_lines_size=50)
+        np.testing.assert_array_equal(out[:, ~side][:, :-40], self.img[:, ~side][:, :-40])
+        self.assertGreater(float(np.abs(out - self.img)[:, side].mean()), 1e-4)
+        self.assertAlmostEqual(float(out.mean() / self.img.mean()), 1.0, delta=0.005)
+
+    def test_double_line_uses_only_an_existing_depth_map(self):
+        analysis, depth, _ = self.lines_scene()
+        with mock.patch.object(bc.bokeh_lines, "depth_min_radius", wraps=bc.bokeh_lines.depth_min_radius) as used:
+            _, c = self.run_lines(analysis, depth)
+            c.get_ai_depth_map.assert_called_once_with(space="original", allow_compute=False)
+            used.assert_called_once()
+            self.run_lines(analysis, None)                            # 深度が無い
+            self.run_lines(analysis, depth, bokeh_lines_size=30)      # 手動
+            used.assert_called_once()
+
+    def test_double_line_depth_reaches_the_worker(self):
+        """ワーカーには取り出し口が渡らない。値で渡した深度で、書き出しと同じ結果になる。"""
+        analysis, depth, _ = self.lines_scene()
+        param = {"bokeh_lines": 100}
+        main = effects.EffectConfig()
+        for k, v in vars(make_efconfig(EffectMode.PREVIEW)).items():
+            setattr(main, k, v)
+        main.get_ai_depth_map = lambda space, allow_compute: depth
+        main.processor = mock.Mock()
+        main.processor.get_result.return_value = None
+        effects.BokehRefineEffect().make_diff(self.img, param, main)
+        sent = main.processor.submit_task.call_args[0][3]
+        worker = pickle.loads(pickle.dumps(sent))
+        self.assertIsNone(worker.get_ai_depth_map)
+
+        with mock.patch.object(bc, "get_analysis", return_value=analysis), \
+                mock.patch.object(bc.bokeh_lines, "depth_min_radius", wraps=bc.bokeh_lines.depth_min_radius) as used:
+            got = effects.BokehRefineEffect().make_diff(self.img, param, worker)
+            used.assert_called_once()
+        np.testing.assert_array_equal(got, self.run_lines(analysis, depth)[0])
+
+    def test_double_line_recomputes_when_depth_appears(self):
+        _, depth, _ = self.lines_scene()
+        processor = mock.Mock()
+        processor.get_result.return_value = None
+        eff, keys = effects.BokehRefineEffect(), []
+        for d in (None, depth, depth):
+            c = make_efconfig(EffectMode.PREVIEW, processor)
+            c.get_ai_depth_map = lambda space, allow_compute, d=d: d
+            eff.make_diff(self.img, {"bokeh_lines": 50}, c)
+            keys.append(processor.submit_task.call_args[0][4])
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertEqual(keys[1], keys[2])
 
     def test_order_and_reset(self):
         keys = list(effects.create_effects()[0])

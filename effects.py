@@ -925,7 +925,8 @@ class LensModifierEffect(Effect):
 
 # 玉ボケ補正（年輪・もやもやの除去と縁の計測）
 class BokehRefineEffect(Effect):
-    """玉ボケの輪を除く (Bokeh refine / Texture) のと、ボケを柔らかく / 硬くする (Bokeh soft / Ball soft) のを、続けて 1 回で行う。
+    """玉ボケの輪を除く (Bokeh refine / Texture)、二線ボケの筋を弱める (Double line / Line size)、ボケを柔らかく / 硬くする
+    (Bokeh soft / Ball soft) のを、続けて 1 回で行う。
 
     回折補正より前に置く。実写で比べると、回折補正を先にかけると粒が強調されて玉の検出が変わり、ピントの合った所への影響も大きかった。
     """
@@ -933,6 +934,8 @@ class BokehRefineEffect(Effect):
         SwitchBinding('switch_details', True, "switch_details"),
         SwitchBinding('bokeh_refine', False, "switch_bokeh_refine"),
         SliderBinding('bokeh_refine_texture', 100, "slider_bokeh_refine_texture"),
+        SliderBinding('bokeh_lines', 0, "slider_bokeh_lines"),
+        SliderBinding('bokeh_lines_size', 0, "slider_bokeh_lines_size"),
         SliderBinding('bokeh_character', 0, "slider_bokeh_character"),
         SliderBinding('bokeh_character_ball', 0, "slider_bokeh_character_ball"),
     )
@@ -942,6 +945,22 @@ class BokehRefineEffect(Effect):
         self.execution_mode = ExecutionMode.ASYNC
         self.keep_async_result = True
         self.last_summary = ""
+        self._depth = (None, None, None)       # (元の深度, 縮めた深度, その指紋)
+
+    def _share_depth(self, efconfig):
+        """AI 深度がすでにあれば (計算はしない)、縮めて efconfig.bokeh_depth に置き、その指紋を返す。無ければ None。
+
+        ワーカーには深度の取り出し口が渡らないので、値で渡す。ワーカーの中では、置かれたものをそのまま使う。
+        """
+        getter = getattr(efconfig, 'get_ai_depth_map', None)
+        if getter is None:
+            return None
+        depth = getter(space="original", allow_compute=False)
+        if depth is not self._depth[0]:
+            small = None if depth is None else bokeh_character.small_depth(depth)
+            self._depth = (depth, small, None if small is None else hash(small.tobytes()))
+        efconfig.bokeh_depth = self._depth[1]
+        return self._depth[2]
 
     def _info_text(self):
         # 解析は非同期ワーカー(別プロセス)で行われることがあり、その場合 UI 側からは結果が見えない
@@ -965,7 +984,8 @@ class BokehRefineEffect(Effect):
         # 輪を除く強さ。スイッチが切れていれば 0
         rings = float(self._get_param(param, 'bokeh_refine_texture')) if self._get_param(param, 'bokeh_refine') else 0.0
         soft = tuple(float(self._get_param(param, key)) for key in ('bokeh_character', 'bokeh_character_ball'))
-        wanted = switch_details != False and (rings > 0 or any(soft))
+        lines, line_size = (float(self._get_param(param, key)) for key in ('bokeh_lines', 'bokeh_lines_size'))
+        wanted = switch_details != False and (rings > 0 or lines > 0 or any(soft))
         if (
             not wanted
             or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
@@ -982,7 +1002,9 @@ class BokehRefineEffect(Effect):
         if self.hold_while_dragging(efconfig):
             return self.diff
 
-        param_hash = _param_key((rings, *soft))
+        # 筋の大きさが自動のときだけ深度を使う。深度があとからできたら、計算し直す
+        depth_key = self._share_depth(efconfig) if lines > 0 and line_size == 0 else None
+        param_hash = _param_key((rings, *soft, lines, line_size if lines > 0 else 0.0, depth_key))
 
         params.restore_bokeh_analyses(param)
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
@@ -995,7 +1017,7 @@ class BokehRefineEffect(Effect):
         if needed:
             self.hash = combined_hash
             src = core.type_convert(img, np.ndarray)
-            out, ana = bokeh_character.apply(src, rings, *soft)
+            out, ana = bokeh_character.apply(src, rings, *soft, lines, line_size, getattr(efconfig, 'bokeh_depth', None))
             self.last_summary = bokeh_refine.summary_text(ana)
             # 変わる所が無ければ何もしない（diff なし）
             self.diff = None if np.array_equal(out, src) else out

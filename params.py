@@ -640,7 +640,7 @@ def drop_unused_bokeh_analyses(param):
     """輪を除くのも柔らかくするのもやめたら、その解析を外す。プレビュー段階で読み飛ばしたぶんも、pmck から戻さない。"""
     details = param.get('switch_details', True) != False   # noqa: E712
     refine = details and bool(param.get('bokeh_refine')) and param.get('bokeh_refine_texture', 100) > 0
-    soft = details and bool(param.get('bokeh_character') or param.get('bokeh_character_ball'))
+    soft = details and bool(param.get('bokeh_character') or param.get('bokeh_character_ball') or param.get('bokeh_lines'))
     gone = [key for key, used in ((BOKEH_REFINE_ANALYSIS_KEY, refine), (BOKEH_CHARACTER_ANALYSIS_KEY, refine or soft)) if not used]
     for key in gone:
         param.pop(key, None)

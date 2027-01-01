@@ -201,9 +201,14 @@ def _behind(img, line, scale):
 
 def soften_behind_lines(img, radius, amount, scale=1.0, balls=None, config=LINES, ops=CPU, **kw):
     """細い線を守って soften_bokeh をかける。入力は変えずに新しい画像を返す。balls は x, y, r [img の px]。ほかは soften_bokeh と同じ。"""
+    return behind_lines(img, radius, lambda back, radius: soften_bokeh(back, radius, amount, scale=scale, ops=ops, **kw), scale, balls, config, ops)
+
+
+def behind_lines(img, radius, effect, scale=1.0, balls=None, config=LINES, ops=CPU):
+    """細い線を取り分け、背景だけに effect(画像, ボケ半径) をかけてから、線を戻す。入力は変えずに新しい画像を返す。"""
     line, every = line_mask(img, radius, scale, balls, config, ops)
     if not line.any():
-        return soften_bokeh(img, radius, amount, scale=scale, ops=ops, **kw)
+        return effect(img, radius)
     # 髪の束では、線の間もピントが合っている
     full = cv2.GaussianBlur(every, (0, 0), config.dense_px * scale)
     k = 2 * int(config.gap_px * scale / 2) + 1
@@ -217,7 +222,7 @@ def soften_behind_lines(img, radius, amount, scale=1.0, balls=None, config=LINES
                       radius, full, shut)
     rgb = _by_rows(lambda a: np.nan_to_num(a).astype(np.float32), img[..., :3])
     back = _behind(rgb, line, scale)
-    soft = soften_bokeh(back, radius, amount, scale=scale, ops=ops, **kw)
+    soft = effect(back, radius)[..., :3]
     # 差を足すだけだと、背景が髪と同じ明るさになった所で髪が消える。はっきりした線は、元の色のまま上に重ねる
     diff = _by_rows(lambda rgb, back: np.abs(rgb - back).max(2), rgb, back)
     n = 2 * int(2.5 * scale) + 1
