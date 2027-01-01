@@ -5,7 +5,7 @@
 
     pixi run effect-baseline --write [--force]            # 基準を作る
     pixi run effect-baseline --check                      # 現在の出力を基準と比べる
-    pixi run effect-baseline --check --removed subpixel_shift   # 削除したエフェクトのケースは無くてよい
+    pixi run effect-baseline --check --removed level   # 削除したエフェクトのケースは無くてよい
 
 本番の書き出しと同じ pipeline.export_pipeline を通し、lv0 から last までの出力を記録する。
 基準は tests/fixtures/local/effect_baseline/ (git 管理外)。
@@ -97,8 +97,6 @@ CASES = [
           control={"rgb_or_raw": "raw", "capture_sharpening_amount": 0}),
     _case("lens_character", "lens_character",
           {"lens_character_glare": 50, "lens_character_rendering": 40, "lens_character_density": 30}),
-    _case("subpixel_shift", "subpixel_shift", {"subpixel_shift": True}),
-    _case("exposure_fusion_debevec", "exposure_fusion_debevec", {"exposure_fusion_debevec": True}),
     _case("cross_filter", "cross_filter", {
         "cross_filter_num_points": 4, "cross_filter_length": 60, "cross_filter_threshold": 30,
         "cross_filter_intensity": 50, "cross_filter_distance": 10, "cross_filter_random": 0}),
@@ -141,7 +139,6 @@ CASES = [
     _case("lens_simulator_coating_ca", "lens_simulator",
           {"coating_preset": "Vintage No-Coat", "lateral_ca": 50}),
     _case("lens_simulator_shaped_sunstar", "lens_simulator", {"shaped_bokeh": 40, "sunstar_strength": 60}),
-    # 四隅の画素が毎回変わりうる (polar 逆変換で書かれない画素が残る)。ほかの確認を巻き込まないよう単独にする
     _case("lens_simulator_swirl", "lens_simulator", {"swirl_bokeh": 50}),
     _case("film_emulation", "film_emulation", {"film_mode": "Negative", "film_halation": 30}),
     _case("solid_color", "solid_color", {"solid_color_hue": 30, "solid_color_sat": 60, "solid_opacity": 30}),
