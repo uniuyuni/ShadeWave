@@ -7,6 +7,7 @@
                   → overlap.detect_weak ＋ flatten.add_independent（rim / trms で外れた玉・弱い玉を独立に）
   4. 取り消し      gates.veto_balls（樹皮・髪）＋ gates.stage1_reject（群れ・細かい模様）→ gates.revert
   5. 輪型          ring.ring_detect → ring.ring_correct → gates.ring_accept
+                  → 段階 1 の玉に残った縁の輪にも、同じ補正を続けてかける（5b）
   6. arcband       重なりを横切る弧の高域をならす（輪型玉ボケは対象外）
   7. 筋の保護      protect.protect（細い直線・弧の筋の補正を戻す。変えていない画素は入力のまま）
 
@@ -109,6 +110,24 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
         if not gates.ring_accept(ZC[q], info['c_med'], CX[q], c.ring_gate): rej['gateA'] = rej.get('gateA', 0) + 1; continue
         ring.apply_dY(out, box, d, out8v); done.append((q, info))
     lap('ring_correct', t0)
+    # 5b. 縁の輪。段階 1 は玉の中だけを平らにして縁の明るさを残すので、縁に三日月形の輪が残る玉がある。
+    #     ここまでの結果でもう一度輪を探し、段階 1 の玉に重なるものへ輪型の補正を続けてかける（門は 5 と同じ）。
+    t0 = tm(); base = out.copy()
+    def on_flat_ball(q):
+        return (any(math.hypot(q[0] - b['cx'], q[1] - b['cy']) < 0.5 * min(q[2], b['R']) for b in keep)
+                and not any(math.hypot(q[0] - d[0], q[1] - d[1]) < 0.7 * min(q[2], d[2]) for d, _ in done))
+    rims = [q for q in ring.ring_detect(base, [], c.ring_detect) if on_flat_ball(q)]
+    nm2 = noise_model(Yf(base).astype(np.float32)); ZR = gates.ring_z_all(base, rims); nrim = 0
+    def rr(q):
+        cx, cy, R = q
+        nb = [(allk[j]['cx'], allk[j]['cy'], allk[j]['R']) for j in tr.query_ball_point([cx, cy], 3 * R + 60) if math.hypot(allk[j]['cx'] - cx, allk[j]['cy'] - cy) > 0.5 * R]
+        return ri.ring_correct(base, cx, cy, R, nb, pipk, trust_, nm2, c.ring)
+    with ThreadPoolExecutor(os.cpu_count()) as ex:
+        RR = list(ex.map(rr, rims))
+    for q, r in zip(rims, RR):
+        if r[0] is None or not gates.ring_accept(ZR[q], r[2]['c_med'], gates.ring_ctx(keep, *q), c.ring_gate): continue
+        ring.apply_dY(out, r[0], r[1], base); nrim += 1
+    rep.update(rim_cands=len(rims), rim_done=nrim); lap('rim', t0)
     # 6. arcband
     t0 = tm(); v22 = arcband.arcband(out, keep, c.arcband); lap('arcband', t0)
     rep.update(ring_cands=len(cands), ring_done=len(done), ring_rej=rej)
