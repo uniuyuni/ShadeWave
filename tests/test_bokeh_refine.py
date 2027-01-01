@@ -1178,6 +1178,32 @@ class RobustnessTest(unittest.TestCase):
         Report.p("ROB", case="t1_x1e4", accepted=len(ana.active))
 
 
+class FineLineAgreementTest(unittest.TestCase):
+    """玉を横切る筋は、細い線としても見つかるものだけを守る（玉の核と縁の弧がつながったものを筋と間違え、補正を取り消していた）。"""
+
+    def test_hair_is_kept_and_blurred_band_is_not(self):
+        cfg, n, R = DEFAULT_CONFIG.protect, 200, 20.0
+        ys, xs = np.mgrid[:n, :n].astype(np.float32)
+        dist = np.hypot(xs - 100, ys - 100)
+        disc = 0.2 + 0.1 * np.clip((R + 2 - dist) / 4, 0, 1)
+        grain = 1 + cv2.GaussianBlur(np.random.default_rng(1).normal(0, 0.01, (n, n)).astype(np.float32), (0, 0), 0.7)
+        hair = np.zeros((n, n), np.float32)
+        cv2.line(hair, (20, 68), (180, 148), 1.0, 1, cv2.LINE_AA)
+        band = cv2.GaussianBlur(hair, (0, 0), 3.5)
+        balls = [dict(cx=100.0, cy=100.0, R=R)]
+
+        def kept(line, strength, use_fine):
+            img = np.repeat((disc * (1 - strength * line / line.max()) * grain)[..., None], 3, 2).astype(np.float32)
+            fine = protect._strand_mask(img, balls, cfg.strands, pc=cfg.lines) > 0.5 if use_fine else None
+            mask = protect._ball_mask(protect._Y709(img), 100.0, 100.0, R, cfg.lines, [(100.0, 100.0, R)], fine)
+            return int((mask & (dist < R)).sum())
+
+        self.assertGreater(kept(hair, 0.4, True), 200)            # ピントの合った髪は守る
+        self.assertGreater(kept(hair, 0.15, True), 200)           # 淡い髪も守る
+        self.assertGreater(kept(band, 0.25, False), 200)          # 太くぼけた帯は、直線の判定だけだと筋に見える
+        self.assertEqual(kept(band, 0.25, True), 0)
+
+
 class ConcentricLineTest(unittest.TestCase):
     """筋の保護が、玉の中の輪だけを年輪とみなす。玉の中のどこに輪があっても、遠くに玉がいくつあっても変わらない。"""
     def test_ring_inside_a_ball_but_not_a_strand_across_it(self):

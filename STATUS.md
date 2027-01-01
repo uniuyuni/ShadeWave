@@ -12,7 +12,7 @@
 
 | 対象 | 確認値 | 正本 |
 |---|---|---|
-| ShadeWaveアプリ | 3.27.1 | `define.py` の `VERSION` |
+| ShadeWaveアプリ | 3.27.2 | `define.py` の `VERSION` |
 | libraw_enhanced | 0.20.0 | `external/libraw_enhanced/libraw_enhanced/_version.py` |
 | pixi workspace | 0.1.0 | `pixi.toml`。アプリ版とは別 |
 

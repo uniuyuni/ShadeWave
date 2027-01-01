@@ -1,6 +1,6 @@
 """筋の保護（評議会 4、2026-12-04、v23b）: 補正済みの出力に後から掛ける。
 1. opus 案: 入力の細い直線（髪・小枝）で、玉の輪郭を内から外へ越え、玉の中心のまわりの円に沿わないものを見つけ、
-   その中の補正 D = out - img を外側からの正規化畳み込みで埋める（筋は入力のコントラストのまま、下の平坦化は続く）。玉ごとに光量（1.1R）を戻す。
+   細い線（2 の線のマスク）としても見つかるもの（3.27.2）だけについて、その中の補正 D = out - img を外側からの正規化畳み込みで埋める（筋は入力のコントラストのまま、下の平坦化は続く）。玉ごとに光量（1.1R）を戻す。
 2. fable 案: 細い谷・尾根の線が弧に沿って並ぶ所（髪・小枝・覆われた玉）で、補正の利得を外側からなめらかに補間する。覆われた玉は低域だけ残す。
 3. パイプラインが変えていない画素（out == img）は out のまま戻す（fable 案の補間は玉の外の文字の線にも補正を広げていた。T16 で 13221 画素）。"""
 import math, os
@@ -53,8 +53,9 @@ def _line_map(Y, p):
     return best / sc, ang
 
 
-def _ball_mask(Y, ox, oy, R, p, others):
-    """others: 切り出し座標の既知の玉 (x, y, R)。線がそれらの円（r < tan_r R_j）に沿う画素は落とす。"""
+def _ball_mask(Y, ox, oy, R, p, others, fine=None):
+    """fine: 細い線のマスク (fable 案の _strand_mask > 0.5)。渡すと、線の成分のうち、その fine_min 以上が細い線でもあるものだけを筋とする。
+    others: 切り出し座標の既知の玉 (x, y, R)。線がそれらの円（r < tan_r R_j）に沿う画素は落とす。"""
     S, ang = _line_map(Y, p)
     yy, xx = np.mgrid[:Y.shape[0], :Y.shape[1]]; rx_, ry_ = xx - ox, yy - oy; rr = np.hypot(rx_, ry_) / R
     th = np.pi * ang / p.nth; rcos = np.abs(np.cos(th) * rx_ + np.sin(th) * ry_) / np.maximum(np.hypot(rx_, ry_), 1e-6)      # 0 = 接線方向（輪）
@@ -83,13 +84,16 @@ def _ball_mask(Y, ox, oy, R, p, others):
         rin = cm & (rrb < p.r_in); rout = cm & (rrb > p.r_out)
         if not rin.any(): continue
         span = float(np.hypot(bw_ - 1, bh_ - 1)) / R; ext = (rrb[cm].max() - p.r_out) * R
-        if rout.any() and ext >= p.ext * R and span >= p.minlen: keep[b_] |= cm
+        if not (rout.any() and ext >= p.ext * R and span >= p.minlen): continue
+        # 玉の核・縁の弧・隣の玉との境目がつながると、玉を横切る筋に見える。これらはぼけていて、細い線としては見つからない
+        if fine is not None and float(fine[b_][cm].mean()) < p.fine_min: continue
+        keep[b_] |= cm
     if p.dil: keep = cv2.dilate(keep.astype(np.uint8), np.ones((2 * p.dil + 1,) * 2, np.uint8)) > 0
     return keep
 
 
-def protect_lines(img, out, balls, p):
-    """img, out: (H,W,3)。balls: [{cx,cy,R}]（段階 1 で残した玉＋輪型補正した玉）。"""
+def protect_lines(img, out, balls, p, fine=None):
+    """fine: 画像全体の細い線のマスク（_ball_mask）。img, out: (H,W,3)。balls: [{cx,cy,R}]（段階 1 で残した玉＋輪型補正した玉）。"""
     H, W = img.shape[:2]; out2 = np.array(out, dtype=np.float32, copy=True)
     def crop(b):
         cx, cy, R = b['cx'], b['cy'], b['R']; h = int(np.ceil(1.6 * R + 3 * p.su + 8)); ix, iy = int(round(cx)), int(round(cy))
@@ -99,7 +103,7 @@ def protect_lines(img, out, balls, p):
     def mask(b, h, y0, x0, I):
         cx, cy = b['cx'], b['cy']
         oth = [(o['cx'] - x0, o['cy'] - y0, o['R']) for o in balls if abs(o['cx'] - cx) < h + 2 * o['R'] and abs(o['cy'] - cy) < h + 2 * o['R']]
-        return _ball_mask(_Y709(I), cx - x0, cy - y0, b['R'], p, oth)
+        return _ball_mask(_Y709(I), cx - x0, cy - y0, b['R'], p, oth, None if fine is None else fine[y0:y0 + I.shape[0], x0:x0 + I.shape[1]])
     # 玉ごとのマスクは入力だけで決まるので、補正のある玉（保護前の出力で判定）の分を先に並列で作る。当てはめは従来どおり順に（切り出しが重なるため）
     for i in range(p.nth):                              # 核のキャッシュを先に埋める（スレッドから書かない）
         _kern(np.pi * i / p.nth, p.sv, p.su); _kern(np.pi * i / p.nth, p.sv, p.su_loc); _line_k(np.pi * i / p.nth, p.su_v)
@@ -249,9 +253,8 @@ def _strand_mask_Y(Y, Rm, p, cs=(), pc=None):
     return np.clip(cv2.GaussianBlur(M, (0, 0), p.sg_m)*1.6, 0, 1)
 
 
-def protect_strands(img, out, balls, p, pc=None):
-    """筋のマスクの中で、補正の利得を外側からのなめらかな補間に置き換える。pc は _strand_mask へ（年輪の線を筋としない）。"""
-    M = _strand_mask(img, balls, p, out, pc)
+def protect_strands(img, out, balls, p, M):
+    """筋のマスクの中で、補正の利得を外側からのなめらかな補間に置き換える。M は _strand_mask の結果。"""
     Yin, Yo = Yf(img), Yf(out); lit = (Yin > _Y_MIN) & (Yo > _Y_MIN)          # 暗い・負の画素は利得 1（割り算が爆発しないように）
     Yi = np.maximum(Yin, 1e-6).astype(np.float32); g = np.where(lit, Yo/Yi, np.float32(1)).astype(np.float32); w = 1 - M
     gp = np.ones_like(g); done = np.zeros(g.shape, bool)
@@ -283,5 +286,6 @@ def protect_strands(img, out, balls, p, pc=None):
 
 def protect(img, out, balls, cfg):
     """cfg: config.ProtectConfig。opus 案 → fable 案 → 変えていない画素は戻す。"""
-    o1 = protect_lines(img, out, balls, cfg.lines); o2 = protect_strands(img, o1, balls, cfg.strands, cfg.lines)
+    M = _strand_mask(img, balls, cfg.strands, out, cfg.lines)           # 細い線。両方の案で使う
+    o1 = protect_lines(img, out, balls, cfg.lines, M > 0.5); o2 = protect_strands(img, o1, balls, cfg.strands, M)
     return np.where((np.abs(np.asarray(out) - np.asarray(img)).max(-1) > 0)[..., None], o2, out).astype(np.float32)

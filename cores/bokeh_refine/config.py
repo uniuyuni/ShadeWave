@@ -254,6 +254,7 @@ class ProtectLines:
     tan_r: float = 1.5
     tan_vote: float = 0.5
     su_v: float = 6.0
+    fine_min: float = 0.2             # 筋とする成分のうち、細い線 (ProtectStrands) でもある画素の割合の下限
     nc_sig: float = 2.0
     dil: int = 1
 
