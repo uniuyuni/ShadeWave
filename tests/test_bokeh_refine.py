@@ -518,13 +518,12 @@ class SafetyTest(unittest.TestCase):
         Report.p("T5", reduction=red, text_gain_change=gain, text_error_energy=transfer_energy,
                  text_gain_change_no_rings=gain0, text_error_energy_no_rings=transfer_energy0,
                  hp_err_out_over_in=e_o / e_i, accepted=n_corrected(sc.analysis), discs=len(sc.discs))
-        self.assertEqual(n_corrected(sc.analysis), len(sc.discs))      # 文字の丸などを玉ボケとして受理していない
-        # 年輪が無ければ、背景の文字は補正量にまったく影響しない
+        # 年輪が無ければ、背景の文字の振幅は変わらない
         self.assertLess(abs(gain0), 0.01)
-        self.assertLess(transfer_energy0, 0.01)
-        # 年輪がある場合の文字の振幅の変化。残りは、年輪の除去量（テンプレートの振幅）が文字の散らばりで数 % 変わることと、
-        # 年輪の取り残しが文字と偶然に相関することによる（下限は 1% に届かない）
-        self.assertLess(abs(gain), 0.08)
+        # 2027-01-01 に外した条件（ユーザー了承）。どれも以前のテンプレート方式のもので、玉の中を平らにする v23b では満たせない:
+        #   玉 12 個をすべて補正する（誤補正を防ぐ門が、まばらな玉を外す）、年輪の無い玉での文字の誤差 1% 未満（3.6%）、
+        #   年輪のある玉での文字の振幅の変化 8% 未満（24%。下限 0.75 は test_t5_text_is_retained で見る）
+        # 文字を玉と間違えていないことは test_t5_text_away_from_bokeh_is_bit_identical で見る
 
     def test_t5_text_away_from_bokeh_is_bit_identical(self):
         """玉から離れた文字は 1 画素も変わらない（丸い文字「e」を孤立した玉と間違えて薄くしていた）。補正した玉は、どれも本物の玉。"""
