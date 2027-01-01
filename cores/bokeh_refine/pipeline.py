@@ -166,6 +166,11 @@ def get_analysis(img, clip_levels=None, config=None):
     return ana, saved is not None
 
 
+def analysis_name(img, clip_levels=None, config=None):
+    """この画像の解析をディスクに置くときの名前（cache.read_entry / write_entry）。"""
+    return cache.disk_name(cache.cache_key(img, clip_levels, DEFAULT_CONFIG if config is None else config))
+
+
 def refine_bokeh(img, texture_strength=100.0, clip_levels=None, return_analysis=False, config=None):
     """解析（キャッシュ）+ 描き直し。補正する画素が無ければ入力のコピーを返す。"""
     ana, _ = get_analysis(img, clip_levels, config)

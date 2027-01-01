@@ -7,12 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import msgpack
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import effects
+import params
 from _bokeh_synth_helper import Layer, render
 from test_ball_rings import scene
 from cores import bokeh_character as bc
@@ -136,6 +138,98 @@ class BokehCharacterEffectTest(unittest.TestCase):
         self.assertLess(keys.index("bokeh_refine"), keys.index("bokeh_character"))
         self.assertLess(keys.index("bokeh_character"), keys.index("capture_sharpening"))
         self.assertIn("bokeh_character", switch_reset_map.build_switch_reset_targets()["switch_details"][1])
+
+
+
+class _NoMasks:
+    def serialize(self):
+        return None
+
+    def clear_mask(self):
+        pass
+
+    def deserialize(self, ser):
+        pass
+
+
+class BokehRefinePmckTest(unittest.TestCase):
+    """玉ボケ補正の解析は .pmck に入り、次に開いたプロセスは解析し直さない。"""
+
+    def setUp(self):
+        from cores.bokeh_refine import cache
+        self.cache = cache
+        self.img, balls = scene(2.0)
+        analysis = bc.Analysis(np.full((30, 42), 16 / 420, np.float32), balls)
+        for target, name, value in ((bc, "analyze", mock.Mock(return_value=analysis)),):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.fresh_process()
+        self.param = {"bokeh_refine": True, "image_fidelity": ImageFidelity.FULL.value,
+                      "original_img_size": self.img.shape[1::-1], "crop_rect": (0, 0, *self.img.shape[1::-1])}
+        self.first = effects.BokehRefineEffect().make_diff(self.img, self.param, make_efconfig())
+
+    def fresh_process(self):
+        """一時フォルダもメモリも空の、別のプロセスと同じ状態にする。"""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for target, name in ((bc, "_CACHE_DIR"), (self.cache, "_DISK_DIR")):
+            patch = mock.patch.object(target, name, Path(tmp.name))
+            patch.start()
+            self.addCleanup(patch.stop)
+        bc.clear_cache()
+        self.cache.cache_put(None, None)
+
+    def opened(self):
+        return {"original_img_size": self.img.shape[1::-1], "image_fidelity": ImageFidelity.FULL.value}
+
+    def saved(self, param):
+        ser = params.serialize(param, _NoMasks())
+        return msgpack.unpackb(msgpack.packb(ser, use_bin_type=True), raw=False)
+
+    def test_reopened_photo_gives_the_same_result_without_analysis(self):
+        self.assertIsNotNone(self.first)
+        file = self.saved(self.param)
+        packed = file["primary_param"][params.BOKEH_REFINE_ANALYSIS_KEY]
+        raw = int(np.any(self.first != self.img, axis=-1).sum()) * 12
+        self.assertLess(len(packed["values"]["data"]), raw)
+
+        self.fresh_process()
+        param = self.opened()
+        params.deserialize(file, param, _NoMasks())
+        with mock.patch.object(effects.bokeh_refine.pipeline, "analyze", side_effect=AssertionError("解析し直した")):
+            again = effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig())
+        np.testing.assert_array_equal(again, self.first)
+        # 読み込んだものをそのまま保存しても、中身は変わらない
+        self.assertEqual(self.saved(param)["primary_param"][params.BOKEH_REFINE_ANALYSIS_KEY], packed)
+
+    def test_preview_stage_keeps_it_and_full_stage_restores_it(self):
+        file = self.saved(self.param)
+        self.fresh_process()
+        param = self.opened()
+        params.deserialize(file, param, _NoMasks(), load_heavy=False)
+        self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, param)
+        self.assertIn(params.BOKEH_REFINE_ANALYSIS_KEY, param[params.HEAVY_DEFERRED_KEY])
+        with mock.patch.object(params.pmck_store, "read_image", return_value=file):
+            params.merge_heavy_from_pmck("a.tif", param, _NoMasks())
+        self.assertTrue(self.cache.has_entry(param[params.BOKEH_REFINE_ANALYSIS_KEY]["name"]))
+
+    def test_switching_off_or_a_changed_input_drops_the_old_analysis(self):
+        old = self.param[params.BOKEH_REFINE_ANALYSIS_KEY]["name"]
+        effects.BokehRefineEffect().make_diff(self.img * np.float32(1.1), self.param, make_efconfig())
+        self.assertNotEqual(self.param[params.BOKEH_REFINE_ANALYSIS_KEY]["name"], old)
+        self.param["bokeh_refine"] = False
+        effects.BokehRefineEffect().make_diff(self.img, self.param, make_efconfig())
+        self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, self.param)
+
+    def test_broken_entry_is_computed_again(self):
+        file = self.saved(self.param)
+        file["primary_param"][params.BOKEH_REFINE_ANALYSIS_KEY]["name"] = "../outside.npz"
+        self.fresh_process()
+        param = self.opened()
+        params.deserialize(file, param, _NoMasks())
+        self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, param)
+        np.testing.assert_array_equal(effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig()), self.first)
 
 
 if __name__ == "__main__":

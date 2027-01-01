@@ -26,12 +26,24 @@ _AI_NOISE_WORKER_ONLY_KEYS = (
 )
 
 
+# .pmck に入れるための控え。計算は一時フォルダのファイルを読むので、ワーカーへは送らない
+_MAIN_PROCESS_ONLY_KEYS = (
+    "bokeh_refine_analysis",
+)
+
+
 def _task_params_for_worker(effect_name, params):
-    if effect_name == "AINoiseReductonEffect" or not isinstance(params, dict):
+    if not isinstance(params, dict):
         return params
+    drop = _MAIN_PROCESS_ONLY_KEYS
+    if effect_name == "AINoiseReductonEffect":
+        if not any(key in params for key in drop):
+            return params
+    else:
+        drop = drop + _AI_NOISE_WORKER_ONLY_KEYS
 
     worker_params = params.copy()
-    for key in _AI_NOISE_WORKER_ONLY_KEYS:
+    for key in drop:
         worker_params.pop(key, None)
     return worker_params
 

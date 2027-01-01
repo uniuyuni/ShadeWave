@@ -166,6 +166,14 @@ class AsyncInpaintFlowTest(unittest.TestCase):
 
         self.assertIs(params, _task_params_for_worker("AINoiseReductonEffect", params))
 
+    def test_worker_never_gets_the_copy_kept_for_the_pmck(self):
+        params = {"ai_noise_reduction_result": np.ones((1, 1, 3), np.float32), "bokeh_refine_analysis": {"values": b"x"}, "bokeh_refine": True}
+        for effect in ("AINoiseReductonEffect", "BokehRefineEffect"):
+            sent = _task_params_for_worker(effect, params)
+            self.assertNotIn("bokeh_refine_analysis", sent)
+            self.assertTrue(sent["bokeh_refine"])
+        self.assertIn("bokeh_refine_analysis", params)
+
     def test_effect_config_does_not_carry_ai_job_manager(self):
         self.assertFalse(hasattr(effects.EffectConfig(), "ai_job_manager"))
 

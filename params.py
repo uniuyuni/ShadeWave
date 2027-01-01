@@ -6,7 +6,10 @@ import json
 import math
 from datetime import datetime as dt
 
+import zstandard as zstd
+
 import cores.core as core
+from cores.bokeh_refine import cache as bokeh_refine_cache
 from cores import pmck_store
 from cores import curve_migration
 from cores import highlight_shoulder
@@ -22,6 +25,8 @@ from enums import ImageFidelity
 from utils import rating_utils
 from utils.rating_io import PMCK_RAW_RATING_KEY, merge_raw_pmck_rating
 
+BOKEH_REFINE_ANALYSIS_KEY = 'bokeh_refine_analysis'
+
 # pmck 内の「重い」primary_param キー（フル解像時のみシリアライズ／プレビュー時は読み飛ばし）
 HEAVY_PRIMARY_PARAM_KEYS = (
     'ai_noise_reduction_result',
@@ -30,6 +35,7 @@ HEAVY_PRIMARY_PARAM_KEYS = (
     'inpaint_diff_list',
     'patchmatch_inpaint_diff_list',
     'color_match_source_image',
+    BOKEH_REFINE_ANALYSIS_KEY,
     'heavy_saved_at_fidelity',
 )
 
@@ -49,6 +55,7 @@ _HEAVY_PAYLOAD_GROUPS = {
     'inpaint_diff_list': ('inpaint_diff_list',),
     'patchmatch_inpaint_diff_list': ('patchmatch_inpaint_diff_list',),
     'color_match_source_image': ('color_match_source_image',),
+    BOKEH_REFINE_ANALYSIS_KEY: (BOKEH_REFINE_ANALYSIS_KEY,),
 }
 
 
@@ -86,6 +93,8 @@ def _param2_has_substantive_heavy_payload(param2: dict) -> bool:
             return True
     v = param2.get("color_match_source_image", None)
     if v is not None and not (isinstance(v, (list, tuple)) and len(v) == 0):
+        return True
+    if param2.get(BOKEH_REFINE_ANALYSIS_KEY) is not None:
         return True
     return False
 
@@ -245,6 +254,8 @@ def _param2_strips_nonsubstance_mutable(p: dict) -> None:
     v = p.get("color_match_source_image", None)
     if v is None or (isinstance(v, (list, tuple)) and len(v) == 0):
         p.pop("color_match_source_image", None)
+    if not p.get("bokeh_refine"):        # 使っていない解析は残さない (これだけでは編集とみなさない)
+        p.pop(BOKEH_REFINE_ANALYSIS_KEY, None)
     if not _param2_has_substantive_heavy_payload(p):
         p.pop("heavy_saved_at_fidelity", None)
         p.pop("ai_noise_reduction_content_key", None)
@@ -549,6 +560,48 @@ def _color_match_source_load(param):
     if src is not None and not isinstance(src, np.ndarray):
         param['color_match_source_image'] = utils.convert_image_from_list(src)
 
+# 玉ボケ補正 (Bokeh refine) の解析 (BOKEH_REFINE_ANALYSIS_KEY)。計算に数分かかるので .pmck に入れ、次に開いたときや書き出しでやり直さない。
+# param の中でも .pmck の中でも同じ形 (圧縮済み) で持つ。計算するプロセス (ワーカー・書き出し) とは一時フォルダのファイルで受け渡す。
+_BOKEH_REFINE_STRIP = 2048             # 変わった画素の値を、この幅の画像に並べて圧縮する (実写で元の約 2/3)
+
+
+def pack_bokeh_refine_analysis(name):
+    """一時フォルダにある解析 name を、.pmck に入れる形にする。無ければ None。"""
+    entry = bokeh_refine_cache.read_entry(name)
+    if entry is None:
+        return None
+    changed, values, rep = entry
+    strip = np.zeros((max(-(-len(values) // _BOKEH_REFINE_STRIP), 1), _BOKEH_REFINE_STRIP, 3), np.float32)
+    strip.reshape(-1, 3)[:len(values)] = values
+    return {
+        'name': name,
+        'count': len(values),
+        'changed': zstd.ZstdCompressor(level=9).compress(changed),
+        'values': utils.convert_image_to_list(strip),
+        'rep': rep,
+    }
+
+
+def restore_bokeh_refine_analysis(param):
+    """param の解析を一時フォルダへ戻す (無いときだけ)。ワーカーや書き出しはそこから読む。"""
+    entry = param.get(BOKEH_REFINE_ANALYSIS_KEY)
+    if entry is None:
+        return
+    try:
+        if not bokeh_refine_cache.has_entry(entry['name']):
+            values = utils.convert_image_from_list(entry['values']).reshape(-1, 3)[:entry['count']]
+            bokeh_refine_cache.write_entry(entry['name'], zstd.ZstdDecompressor().decompress(entry['changed']), values, entry['rep'])
+    except Exception:
+        logging.exception("bokeh_refine_analysis を読めないため、解析し直します")
+        param.pop(BOKEH_REFINE_ANALYSIS_KEY, None)
+
+
+def drop_bokeh_refine_analysis(param):
+    """玉ボケ補正を切ったとき。プレビュー段階で読み飛ばしたぶんも、pmck から戻さない。"""
+    param.pop(BOKEH_REFINE_ANALYSIS_KEY, None)
+    discard_deferred_heavy(param, (BOKEH_REFINE_ANALYSIS_KEY,))
+
+
 def _serialize_param(param, include_heavy=True):
     if include_heavy:
         _inpaint_dump(param, 'inpaint_diff_list')
@@ -592,7 +645,9 @@ def _deserialize_param(param, load_heavy=True):
         _inpaint_load(param, 'patchmatch_inpaint_diff_list')
         _ai_noise_reduction_load(param)
         _color_match_source_load(param)
+        restore_bokeh_refine_analysis(param)
     else:
+        param.pop(BOKEH_REFINE_ANALYSIS_KEY, None)
         param.pop('ai_noise_reduction_result', None)
         param.pop('color_match_source_image', None)
         param['inpaint_diff_list'] = []
@@ -836,6 +891,8 @@ def merge_heavy_from_pmck(file_path, param, mask_editor2, cached_dict=None):
             _inpaint_load(param, k)
     if 'color_match_source_image' in names:
         _color_match_source_load(param)
+    if BOKEH_REFINE_ANALYSIS_KEY in names:
+        restore_bokeh_refine_analysis(param)
 
 def _carry_deferred_heavy(file_path, param, primary):
     """プレビュー段階の保存で、読み飛ばしたままの重い結果を今の pmck から引き継ぐ。
