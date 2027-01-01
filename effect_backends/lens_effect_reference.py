@@ -285,9 +285,17 @@ def apply_swirl_bokeh(image, depth_map, focus_depth, strength, resolution_scale,
         return image
     radius_bins = int(min(2048, max(64, round(r_max))))
     angle_bins = int(min(2880, max(256, round(2.0 * np.pi * r_max))))
-    flags = cv2.INTER_LINEAR + cv2.WARP_POLAR_LINEAR
-    polar = np.zeros((angle_bins, radius_bins, img.shape[2]), dtype=img.dtype)
-    polar = cv2.warpPolar(img, (radius_bins, angle_bins), (cx, cy), r_max, flags, polar)
+    # cv2.warpPolar は画像の外に当たる所を書かない (未初期化の値が残る) ので、端の画素で埋める remap を使う。
+    # 埋めないと、角度方向のブラーで画像の端が暗くなる。
+    rho = np.arange(radius_bins, dtype=np.float64) * (r_max / radius_bins)
+    theta = np.arange(angle_bins, dtype=np.float64)[:, np.newaxis] * (2.0 * np.pi / angle_bins)
+    polar = cv2.remap(
+        img,
+        (cx + rho * np.cos(theta)).astype(np.float32),
+        (cy + rho * np.sin(theta)).astype(np.float32),
+        cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
 
     k = int(round((2.0 * np.radians(max_angle) / (2.0 * np.pi)) * angle_bins))
     k = max(1, k | 1)
@@ -297,8 +305,12 @@ def apply_swirl_bokeh(image, depth_map, focus_depth, strength, resolution_scale,
         polar = cv2.GaussianBlur(polar, (1, k), 0)
         polar = polar[pad:pad + angle_bins]
 
-    swirl = np.zeros_like(img)
-    swirl = cv2.warpPolar(polar, (w, h), (cx, cy), r_max, flags + cv2.WARP_INVERSE_MAP, swirl)
+    # 四隅は半径の最後の 1 目盛りより外に当たり、逆変換でも書かれない。外側へ 1 列足して同じ目盛りのまま覆う。
+    polar = np.concatenate([polar, polar[:, -1:]], axis=1)
+    swirl = cv2.warpPolar(
+        polar, (w, h), (cx, cy), r_max * (radius_bins + 1) / radius_bins,
+        cv2.INTER_LINEAR + cv2.WARP_POLAR_LINEAR + cv2.WARP_INVERSE_MAP,
+    )
 
     sigma = (strength / 100.0) * 2.0 * max(1.0, resolution_scale)
     if sigma > 0.3:

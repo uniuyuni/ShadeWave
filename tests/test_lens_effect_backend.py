@@ -140,6 +140,16 @@ class LensEffectBackendTest(unittest.TestCase):
         self.assertGreater(float(out.max()), 1.0)
         np.testing.assert_allclose(out, expected, rtol=0, atol=0)
 
+    def test_swirl_bokeh_keeps_a_flat_image_flat_up_to_the_corners(self):
+        # 画像の外に当たる極座標の画素を埋めないと、端が暗くなり、四隅に未初期化の値が出る
+        for h, w in ((256, 384), (301, 200)):
+            for value in (0.2, 6.0):
+                with self.subTest(size=(h, w), value=value):
+                    img = np.full((h, w, 3), value, dtype=np.float32)
+                    cx, cy, radial = lens_effect_reference.optical_geometry(img.shape)
+                    out = lens_effect_reference.apply_swirl_bokeh(img, None, 0.5, 100, 1.0, (cx, cy), radial)
+                    np.testing.assert_allclose(out, img, rtol=1e-4, atol=0)
+
     def test_sunstar_is_served_by_lens_effect_reference(self):
         img = _point_source_image(size=161, value=10.0)
         old_backend = os.environ.get("PLATYPUS_LENS_EFFECT_BACKEND")
