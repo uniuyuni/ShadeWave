@@ -93,7 +93,8 @@ The `.app` build bundles the current environment and large runtime assets, so th
 ### Run Tests
 
 ```bash
-pixi run python -m unittest discover -s tests -p "test_*.py"
+pixi run test-fast   # tests affected by your changes
+pixi run test-full   # all tests
 ```
 
 Some tests and runtime paths depend on native libraries, external repositories, or model assets prepared by `setup.sh`.
@@ -238,17 +239,14 @@ Useful commands:
 pixi install
 ./setup.sh
 pixi run python main.py
-pixi run python -m unittest discover -s tests -p "test_*.py"
+pixi run test-fast
+pixi run test-full
 pixi run build-macos-app
 ```
 
 ## Version and Compatibility
 
 Current application version is defined in `define.py`.
-
-```text
-Shade Wave 2.131.0
-```
 
 The active pixi environment targets `osx-arm64` and Python `>=3.11.13,<3.12`.
 

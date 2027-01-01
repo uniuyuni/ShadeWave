@@ -26,7 +26,7 @@ class SensorEvidenceLoadFlowTest(unittest.TestCase):
         if pixels is None:
             pixels = np.arange(18, dtype=np.float32).reshape(2, 3, 3)
 
-        def decode(r, preprocess):
+        def decode(r, preprocess, hot_pixels=None):
             if hasattr(r, 'sensor_metadata'):
                 r.sensor_metadata['geometry']['raw_width'] = 999
             r.signal_metadata = {'normalization': 'actual', 'white_balance': [1, 2, 3, 4]}

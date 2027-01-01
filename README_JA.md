@@ -93,7 +93,8 @@ pixi run python scripts/build_macos_app_pyinstaller.py \
 ### テストを実行する
 
 ```bash
-pixi run python -m unittest discover -s tests -p "test_*.py"
+pixi run test-fast   # 変更に関係するテストだけ
+pixi run test-full   # 全テスト
 ```
 
 一部のテストや実行経路は、`setup.sh` で準備されるネイティブライブラリ、外部リポジトリ、モデルアセットに依存します。
@@ -237,17 +238,14 @@ tests/                          パイプライン、UIフロー、ヘルパー�
 pixi install
 ./setup.sh
 pixi run python main.py
-pixi run python -m unittest discover -s tests -p "test_*.py"
+pixi run test-fast
+pixi run test-full
 pixi run build-macos-app
 ```
 
 ## バージョンと互換性
 
 現在のアプリケーションバージョンは `define.py` で定義されています。
-
-```text
-Shade Wave 2.131.0
-```
 
 現在の pixi 環境は `osx-arm64` と Python `>=3.11.13,<3.12` を対象にしています。
 

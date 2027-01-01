@@ -25,6 +25,11 @@ decode-baseline = { cmd = "python scripts/decode_baseline.py" }
 # 倍率色収差の新しい推定 (LCA2) の参照実装を実写のテストセットで評価する。設計書 docs/chroma-correction-v2-design.md §7 段階 a
 lca2-evaluate = { cmd = "python scripts/lca2_evaluate.py" }
 test-hls-color-adjust = { cmd = "python tests/test_hls_color_adjust.py" }
+# テストの 2 段実行。fast は変更に関係するファイルだけ、full は全ファイル。設計書 docs/feature-triage-stage0-1-design.md §3.1
+test-fast = { cmd = "python scripts/run_tests.py --tier fast" }
+test-full = { cmd = "python scripts/run_tests.py --tier full" }
+# エフェクトの出力の基準を作る (--write) / 照合する (--check)。同 §3.3
+effect-baseline = { cmd = "python scripts/effect_baseline.py" }
 check-exr-export-env = { cmd = "python scripts/check_exr_export_env.py" }
 build-denoise-native = """
 PYBIND11_DIR="$(python -m pybind11 --cmakedir)" && \

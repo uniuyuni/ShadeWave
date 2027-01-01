@@ -29,7 +29,7 @@ class BuildAIEraseBundleTest(unittest.TestCase):
     def setUpClass(cls):
         try:
             cls.args = _build_args()
-        except FileNotFoundError as e:          # radiance_codec 未ビルドなど、別の前提が無い環境
+        except (FileNotFoundError, ImportError) as e:   # radiance_codec 未ビルド、diffusers 無しなど、別の前提が無い環境
             raise unittest.SkipTest(f"ビルドの前提が揃っていない: {e}")
         cls.pairs = {(cls.args[i], cls.args[i + 1]) for i in range(len(cls.args) - 1)}
 

@@ -42,6 +42,9 @@ edge_refine_debug/
 /dist/
 *.spec
 
+# scripts/run_tests.py の記録とログ
+.test_cache/
+
 # ローカル専用のテストデータ (自分の写真を参照する。人物写真のフォルダ名を含むので公開しない)
 tests/fixtures/local/
 

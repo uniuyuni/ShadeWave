@@ -1,6 +1,7 @@
 import os
 import re
 import sys
+import unittest
 from types import SimpleNamespace
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -45,54 +46,55 @@ def band_amp(y, f0, f1):
     return float(np.sqrt((spec[m] ** 2).mean()))
 
 
-def test_amount_zero_is_identity():
-    img = textured(color=True)
-    assert np.array_equal(sharpen(img, 0), img)
+class CaptureSharpeningTest(unittest.TestCase):
+    def test_amount_zero_is_identity(self):
+        img = textured(color=True)
+        assert np.array_equal(sharpen(img, 0), img)
 
 
-def test_flat_hdr_unchanged():
-    img = np.full((64, 64, 3), 3.0, dtype=np.float32)
-    out = sharpen(img, 100)
-    assert np.allclose(out, img, rtol=1e-6, atol=0)
+    def test_flat_hdr_unchanged(self):
+        img = np.full((64, 64, 3), 3.0, dtype=np.float32)
+        out = sharpen(img, 100)
+        assert np.allclose(out, img, rtol=1e-6, atol=0)
 
 
-def test_chroma_preserved():
-    img = textured(color=True, seed=3)
-    out = sharpen(img, 100)
-    g = img[..., 1] > 1e-3
-    assert np.allclose(out[..., 0][g] / out[..., 1][g], img[..., 0][g] / img[..., 1][g], rtol=1e-4)
-    assert np.allclose(out[..., 2][g] / out[..., 1][g], img[..., 2][g] / img[..., 1][g], rtol=1e-4)
+    def test_chroma_preserved(self):
+        img = textured(color=True, seed=3)
+        out = sharpen(img, 100)
+        g = img[..., 1] > 1e-3
+        assert np.allclose(out[..., 0][g] / out[..., 1][g], img[..., 0][g] / img[..., 1][g], rtol=1e-4)
+        assert np.allclose(out[..., 2][g] / out[..., 1][g], img[..., 2][g] / img[..., 1][g], rtol=1e-4)
 
 
-def test_midband_detail_increases_lowband_stable():
-    img = textured(seed=1)
-    y0 = luma(img)
-    y55 = luma(sharpen(img, 55))
-    y100 = luma(sharpen(img, 100))
-    mid0, mid55, mid100 = (band_amp(y, 0.12, 0.30) for y in (y0, y55, y100))
-    assert mid55 >= mid0 * 1.15
-    assert mid100 > mid55
-    assert band_amp(luma(sharpen(img, 0)), 0.12, 0.30) == mid0
-    low0, low55 = band_amp(y0, 0.01, 0.04), band_amp(y55, 0.01, 0.04)
-    assert abs(low55 / low0 - 1.0) < 0.05
+    def test_midband_detail_increases_lowband_stable(self):
+        img = textured(seed=1)
+        y0 = luma(img)
+        y55 = luma(sharpen(img, 55))
+        y100 = luma(sharpen(img, 100))
+        mid0, mid55, mid100 = (band_amp(y, 0.12, 0.30) for y in (y0, y55, y100))
+        assert mid55 >= mid0 * 1.15
+        assert mid100 > mid55
+        assert band_amp(luma(sharpen(img, 0)), 0.12, 0.30) == mid0
+        low0, low55 = band_amp(y0, 0.01, 0.04), band_amp(y55, 0.01, 0.04)
+        assert abs(low55 / low0 - 1.0) < 0.05
 
 
-def test_halo_bounded_on_hdr_step():
-    img = np.full((64, 64, 3), 0.1, dtype=np.float32)
-    img[:, 32:] = 4.0
-    out = sharpen(img, 100)
-    assert np.isfinite(out).all()
-    assert out.max() <= 4.0 * np.exp(0.5) + 1e-4
-    assert out.min() >= 0.1 * np.exp(-0.5) - 1e-6
-    assert out.min() >= 0
+    def test_halo_bounded_on_hdr_step(self):
+        img = np.full((64, 64, 3), 0.1, dtype=np.float32)
+        img[:, 32:] = 4.0
+        out = sharpen(img, 100)
+        assert np.isfinite(out).all()
+        assert out.max() <= 4.0 * np.exp(0.5) + 1e-4
+        assert out.min() >= 0.1 * np.exp(-0.5) - 1e-6
+        assert out.min() >= 0
 
 
-def test_shadow_noise_not_exploded():
-    rng = np.random.default_rng(5)
-    img = (0.0005 + rng.uniform(-0.0002, 0.0002, (128, 128, 1))).astype(np.float32)
-    img = np.repeat(img, 3, axis=2)
-    out = sharpen(img, 100)
-    assert out.std() / img.std() < 1.3
+    def test_shadow_noise_not_exploded(self):
+        rng = np.random.default_rng(5)
+        img = (0.0005 + rng.uniform(-0.0002, 0.0002, (128, 128, 1))).astype(np.float32)
+        img = np.repeat(img, 3, axis=2)
+        out = sharpen(img, 100)
+        assert out.std() / img.std() < 1.3
 
 
 def make_efconfig(fidelity=None):
@@ -102,39 +104,44 @@ def make_efconfig(fidelity=None):
     )
 
 
-class TestEffectGating:
-    def setup_method(self):
+class TestEffectGating(unittest.TestCase):
+    def setUp(self):
         self.img = textured(64, color=True, seed=7)
 
-    def run(self, param, efconfig=None):
+    def run_effect(self, param, efconfig=None):
         e = effects.CaptureSharpeningEffect()
         return e.make_diff(self.img, param, efconfig or make_efconfig())
 
     def test_raw_default_applies(self):
-        out = self.run({'rgb_or_raw': 'raw'})
+        out = self.run_effect({'rgb_or_raw': 'raw'})
         assert out is not None and not np.allclose(out, self.img)
 
     def test_rgb_is_noop(self):
-        assert self.run({'rgb_or_raw': 'rgb'}) is None
+        assert self.run_effect({'rgb_or_raw': 'rgb'}) is None
 
     def test_switch_off_is_noop(self):
-        assert self.run({'rgb_or_raw': 'raw', 'switch_capture_sharpening': False}) is None
+        assert self.run_effect({'rgb_or_raw': 'raw', 'switch_capture_sharpening': False}) is None
 
     def test_amount_zero_is_noop(self):
-        assert self.run({'rgb_or_raw': 'raw', 'capture_sharpening_amount': 0}) is None
+        assert self.run_effect({'rgb_or_raw': 'raw', 'capture_sharpening_amount': 0}) is None
 
     def test_preview_fidelity_is_noop(self):
-        assert self.run({'rgb_or_raw': 'raw'}, make_efconfig(ImageFidelity.PREVIEW.value)) is None
+        assert self.run_effect({'rgb_or_raw': 'raw'}, make_efconfig(ImageFidelity.PREVIEW.value)) is None
 
     def test_default_amount_is_40(self):
         e = effects.CaptureSharpeningEffect()
         assert e._get_param({}, 'capture_sharpening_amount') == 40
 
 
-def test_registration():
-    lv0 = list(effects.create_effects()[0])
-    assert lv0.index('remove_chromatic_aberration') < lv0.index('capture_sharpening') < lv0.index('lens_modifier')
-    assert 'switch_capture_sharpening' in switch_reset_map.BASE_SWITCH_TARGETS
-    kv = open(os.path.join(ROOT, 'main.kv'), encoding='utf-8').read()
-    pos = lambda s: kv.index(s)
-    assert pos('id: slider_vignette_softness') < pos('id: slider_capture_sharpening_amount') < pos('id: switch_lens_modifier')
+class RegistrationTest(unittest.TestCase):
+    def test_registration(self):
+        lv0 = list(effects.create_effects()[0])
+        assert lv0.index('remove_chromatic_aberration') < lv0.index('capture_sharpening') < lv0.index('lens_modifier')
+        assert 'switch_capture_sharpening' in switch_reset_map.BASE_SWITCH_TARGETS
+        kv = open(os.path.join(ROOT, 'main.kv'), encoding='utf-8').read()
+        pos = lambda s: kv.index(s)
+        assert pos('id: slider_vignette_softness') < pos('id: slider_capture_sharpening_amount') < pos('id: switch_lens_modifier')
+
+
+if __name__ == "__main__":
+    unittest.main()

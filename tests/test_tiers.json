@@ -1,0 +1,4 @@
+{"slow": {
+ "test_bokeh_refine.py": "大きい合成画像 (1200x1600〜1500x2000、玉 200 個の性能テストを含む) の Bokeh refine の解析と補正を何度も計算する",
+ "test_watercolor_backend.py": "未調査 (最初の full では 4 並列・他の作業の負荷ありで 335 秒)"
+}}
