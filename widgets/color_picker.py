@@ -52,7 +52,7 @@ class CWColorPreview(PlainCard):
 
         picker = self.picker
 
-        # color_resolver は LLM フォールバックで重くなり得るのでバックグラウンドで解決し、
+        # 初回は辞書の読み込みがあるのでバックグラウンドで解決し、
         # 結果（RGB 0-255）をメインスレッドへ戻して反映する。
         def worker():
             try:
@@ -61,7 +61,11 @@ class CWColorPreview(PlainCard):
             except Exception as e:
                 logging.warning(f"color_resolver failed for {text!r}: {e}")
                 return
-            if rgb is not None:
+            # ダイアログも色の反映もメインスレッドで行う
+            if rgb is None:
+                KVClock.schedule_once(
+                    lambda dt: device.alert("No matching color name was found.", title="Enter Color"), 0)
+            else:
                 KVClock.schedule_once(lambda dt: picker.set_color_from_rgb(rgb), 0)
 
         threading.Thread(target=worker, daemon=True).start()

@@ -381,10 +381,6 @@ if [ ! -f "external/depth_pro/checkpoints/depth_pro.pt" ]; then
   download_file 'https://ml-site.cdn-apple.com/models/depth-pro/depth_pro.pt' 'external/depth_pro/checkpoints/depth_pro.pt'
 fi
 
-if [ ! -f "checkpoints/qwen2.5-1.5b-instruct-q4_k_m.gguf" ]; then
-  download_file 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf?download=true' 'checkpoints/qwen2.5-1.5b-instruct-q4_k_m.gguf'
-fi
-
 # facer の顔検出・顔パーツ分割モデルを事前ダウンロードしておく（実行時に
 # GitHub から取得する facer 標準動作を避け、checkpoints/facer/ から読み込む。
 # helpers/facer_helper.py 側で model_path として直接参照している）。
