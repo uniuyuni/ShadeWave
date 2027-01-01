@@ -5,7 +5,7 @@
 
 | スクリプト | 測るもの | 所要 |
 |---|---|---|
-| measure_subpixel_fusion.py | Subpixel shift が 3x3 ぼかしと一致すること、Exposure fusion の階調の減り方 | 数秒 |
+| (measure_subpixel_fusion.py) | Subpixel shift と Exposure fusion。機能と一緒に 3.26.0 で削除。結果は `status/機能の取捨選択.md` | — |
 | measure_sharpen_bands.py | シャープ・局所コントラスト 7 設定の周波数ごとの増幅率 | 約 1 分 |
 | measure_saturation_family.py | 彩度系 7 設定の彩度の増え方と相関 | 約 1 分 |
 | fit_saturation_family.py | ある設定を別のスライダーで再現したときの残差 (Saturation を使う組) | 約 5 分 |

@@ -125,7 +125,7 @@ class AsyncInpaintFlowTest(unittest.TestCase):
         params = {"ai_noise_reduction_result": ai_noise_raw}
 
         result = _worker_result_image(
-            "ExposureFusionDebevecEffect",
+            "PSFRestorationEffect",
             params,
             TargetEffect(),
             input_image,
@@ -281,7 +281,7 @@ class AsyncInpaintFlowTest(unittest.TestCase):
 
         worker = AsyncWorker.__new__(AsyncWorker)
         worker.result_queue = QueueThatLooksEmpty()
-        worker.active_effects = {7: "ExposureFusionDebevecEffect"}
+        worker.active_effects = {7: "PSFRestorationEffect"}
         worker.active_started_at = {7: 1.0}
         worker.active_shms = set()
 
@@ -334,12 +334,12 @@ class AsyncInpaintFlowTest(unittest.TestCase):
         worker = Worker()
         manager = pipeline.AsyncPipelineManager(worker)
         manager.cache = {
-            ("ExposureFusionDebevecEffect", "old"): {
+            ("PSFRestorationEffect", "old"): {
                 "status": "RUNNING",
                 "task_id": 1,
                 "result": None,
             },
-            ("SubpixelShiftEffect", "other"): {
+            ("BokehRefineEffect", "other"): {
                 "status": "RUNNING",
                 "task_id": 2,
                 "result": None,
@@ -347,7 +347,7 @@ class AsyncInpaintFlowTest(unittest.TestCase):
         }
 
         manager.submit_task(
-            "ExposureFusionDebevecEffect",
+            "PSFRestorationEffect",
             np.zeros((1, 1, 3), dtype=np.float32),
             {},
             SimpleNamespace(),
@@ -357,7 +357,7 @@ class AsyncInpaintFlowTest(unittest.TestCase):
         self.assertEqual(1, worker.restart_count)
         self.assertEqual(
             {
-                ("ExposureFusionDebevecEffect", "new"): {
+                ("PSFRestorationEffect", "new"): {
                     "status": "RUNNING",
                     "task_id": 10,
                     "result": None,
@@ -379,12 +379,12 @@ class AsyncInpaintFlowTest(unittest.TestCase):
         worker = Worker()
         manager = pipeline.AsyncPipelineManager(worker)
         manager.cache = {
-            ("ExposureFusionDebevecEffect", "exposure"): {
+            ("PSFRestorationEffect", "exposure"): {
                 "status": "RUNNING",
                 "task_id": 1,
                 "result": None,
             },
-            ("SubpixelShiftEffect", "subpixel"): {
+            ("BokehRefineEffect", "subpixel"): {
                 "status": "RUNNING",
                 "task_id": 2,
                 "result": None,
@@ -396,9 +396,9 @@ class AsyncInpaintFlowTest(unittest.TestCase):
             },
         }
 
-        manager.cancel_effect("SubpixelShiftEffect")
+        manager.cancel_effect("BokehRefineEffect")
 
-        self.assertEqual(["SubpixelShiftEffect"], worker.cancelled)
+        self.assertEqual(["BokehRefineEffect"], worker.cancelled)
         self.assertEqual(
             [("CrossFilterEffect", "complete")],
             list(manager.cache.keys()),

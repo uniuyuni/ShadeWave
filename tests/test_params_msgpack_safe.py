@@ -67,6 +67,19 @@ class ParamsMsgpackSafeTest(unittest.TestCase):
         self.assertNotIn("ai_noise_reduction_result", param)
         self.assertNotIn("ai_noise_reduction_content_key", param)
 
+    def test_settings_of_removed_features_are_dropped(self):
+        from utils import preset_utils
+        old = {"subpixel_shift": True, "exposure_fusion_debevec": False, "exposure": 0.5,
+               "crop_rect": (0, 0, 2, 2), "original_img_size": (2, 2)}
+        loaded, pasted = {}, {}
+
+        params.deserialize({"version": "3.25.2", "primary_param": old}, loaded, _EmptyMaskEditor())
+        preset_utils.apply_partial_primary_param(pasted, old)
+
+        for param in (loaded, pasted):
+            self.assertEqual(0.5, param["exposure"])
+            self.assertFalse(set(params.REMOVED_PARAM_KEYS) & set(param))
+
     def test_ai_noise_keys_without_result_are_not_serialized(self):
         param = {
             "original_img_size": (2, 2),

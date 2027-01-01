@@ -115,15 +115,6 @@ setup(
             extra_link_args=_openmp_link_args,
         ),
         Extension(
-            "effect_backends._subpixel_shift_cpu",
-            ["subpixel_shift_pybind.cpp", "subpixel_shift_cpu.c"],
-            include_dirs=[pybind11.get_include(), *_openmp_include_dirs],
-            library_dirs=_openmp_library_dirs,
-            language="c++",
-            extra_compile_args=_openmp_compile_args,
-            extra_link_args=_openmp_link_args,
-        ),
-        Extension(
             "effect_backends._low_frequency_transfer_cpu",
             ["low_frequency_transfer_pybind.cpp", "low_frequency_transfer_cpu.c"],
             include_dirs=[pybind11.get_include(), *_openmp_include_dirs],

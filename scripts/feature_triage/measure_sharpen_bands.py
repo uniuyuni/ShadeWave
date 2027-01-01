@@ -3,15 +3,6 @@ sys.path.insert(0, '.')
 import numpy as np, cv2
 from effect_backends import local_contrast_reference as lc
 from cores import capture_sharpening as cs, lens_character as lch
-from cores import exposure_fusion_debevec as ef
-
-# exposure fusion: shadow posterization
-ramp = np.geomspace(1e-4, 0.02, 4096).astype(np.float32)
-im = np.repeat(np.tile(ramp,(16,1))[...,None],3,axis=2).copy()
-hdr,_ = ef.exposure_fusion_debevec(im)
-o = hdr[8,:,1]
-print("fusion shadows 1e-4..0.02 (7.6 EV span): distinct outputs", len(np.unique(np.round(o,7))), "of 4096; largest step EV",
-      float(np.max(np.abs(np.diff(np.log2(np.maximum(np.unique(o),1e-9)))))))
 
 W,H = 4096, 768
 x = np.arange(W, dtype=np.float32)

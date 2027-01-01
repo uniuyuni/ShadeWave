@@ -687,11 +687,6 @@ class EffectParamBindingTest(unittest.TestCase):
     def test_param_bindings_round_trip(self):
         cases = (
             (
-                effects.SubpixelShiftEffect,
-                {"switch_details": False, "subpixel_shift": True},
-                {"switch_details": True, "subpixel_shift": False},
-            ),
-            (
                 effects.ExposureEffect,
                 {"switch_exposure_contrast": False, "exposure": 1.25},
                 {"switch_exposure_contrast": True, "exposure": -0.75},

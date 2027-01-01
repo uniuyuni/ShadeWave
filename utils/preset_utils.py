@@ -128,7 +128,7 @@ def _json_value(value):
 def _strip_unwanted(primary_param):
     result = {}
     for key, value in primary_param.items():
-        if key in _HEAVY_KEYS or key in _IMAGE_LOCAL_KEYS:
+        if key in _HEAVY_KEYS or key in _IMAGE_LOCAL_KEYS or key in params.REMOVED_PARAM_KEYS:
             continue
         result[key] = _clone_value(value)
     return result

@@ -434,6 +434,10 @@ def check(args):
     started = time.time()
     cases = select_cases(args.only, args.removed)
     head = header()
+    if args.removed:    # 削除したエフェクトの部品は、今は無くてよい
+        for name in sorted(set(baseline["backends"]) - set(head["backends"])):
+            print(f"予定した削除で無くなった部品: {name}")
+            del baseline["backends"][name]
     for field, title in (("backends", "実行経路 (バックエンドの状態)"), ("inputs", "入力画像")):
         if baseline[field] != head[field]:
             differs = sorted(k for k in set(baseline[field]) | set(head[field])

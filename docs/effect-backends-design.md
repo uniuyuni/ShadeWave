@@ -334,7 +334,7 @@ tests/
   `PLATYPUS_PAINTERLY_METAL_STRICT`。
 
 > 補足: 現行 backend は vignette / cross_filter / image_transform / colour_functions / tone /
-> color_separation / film_grain / subpixel_shift / low_frequency_transfer / lut。上の「現在のサンプル」節は
+> color_separation / film_grain / low_frequency_transfer / lut。上の「現在のサンプル」節は
 > 初期 2 例（vignette / cross_filter）の記述で、実体はこの一覧まで拡張済み。
 
 ## 移植順の考え方

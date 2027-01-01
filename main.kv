@@ -2145,9 +2145,9 @@
                                 HeadLabel:
                                     id: switch_details
                                     text: ' Details'
-                                    on_press: root.begin_history_effect_ctrl(0, ['inpaint', 'bokeh_refine', 'psf_restoration', 'subpixel_shift', 'exposure_fusion_debevec'])
-                                    on_active: root.apply_effects_lv(0, ['inpaint', 'bokeh_refine', 'psf_restoration', 'subpixel_shift', 'exposure_fusion_debevec'])
-                                    on_release: root.end_history_effect_ctrl(0, ['inpaint', 'bokeh_refine', 'psf_restoration', 'subpixel_shift', 'exposure_fusion_debevec'])
+                                    on_press: root.begin_history_effect_ctrl(0, ['inpaint', 'bokeh_refine', 'psf_restoration'])
+                                    on_active: root.apply_effects_lv(0, ['inpaint', 'bokeh_refine', 'psf_restoration'])
+                                    on_release: root.end_history_effect_ctrl(0, ['inpaint', 'bokeh_refine', 'psf_restoration'])
 
                                 ParamBoxLayout:
                                     ParamLabel:
@@ -2296,28 +2296,6 @@
                                     ParamLabel:
                                         id: label_psf_restoration_info
                                         text: ""
-
-                                ParamBoxLayout:
-                                    ParamLabel:
-                                        text: "Subpixel shift"
-                                    VSpacer:
-                                        size_hint_x: 0.55
-                                    ParamSwitch:
-                                        id: switch_subpixel_shift
-                                        on_pre_active: root.begin_history_effect_ctrl(0, 'subpixel_shift')
-                                        on_active: root.apply_effects_lv(0, 'subpixel_shift')
-                                        on_post_active: root.end_history_effect_ctrl(0, 'subpixel_shift')
-
-                                ParamBoxLayout:
-                                    ParamLabel:
-                                        text: "Exposure fusion"
-                                    VSpacer:
-                                        size_hint_x: 0.55
-                                    ParamSwitch:
-                                        id: switch_exposure_fusion_debevec
-                                        on_pre_active: root.begin_history_effect_ctrl(0, 'exposure_fusion_debevec')
-                                        on_active: root.apply_effects_lv(0, 'exposure_fusion_debevec')
-                                        on_post_active: root.end_history_effect_ctrl(0, 'exposure_fusion_debevec')
 
                                 VSeparator:
 

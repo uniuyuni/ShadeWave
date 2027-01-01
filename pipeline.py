@@ -807,10 +807,6 @@ class AsyncPipelineManager:
     def discard_result(self, effect_name, param_hash):
         self.cache.pop((effect_name, param_hash), None)
 
-    def discard_effect_results(self, effect_name):
-        for key in [key for key in self.cache if key[0] == effect_name]:
-            del self.cache[key]
-
     def _discard_running_results(self):
         keys = [key for key, value in self.cache.items() if value.get('status') == 'RUNNING']
         if keys:

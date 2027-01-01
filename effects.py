@@ -9,7 +9,6 @@ import weakref
 import cores.core as core
 import cores.curve_axis as curve_axis
 import cores.cubelut as cubelut
-import cores.exposure_fusion_debevec as exposure_fusion_debevec
 from effect_backends import film_process_adapter as film_process
 import cores.linear_to_log_lut as linear_to_log
 import cores.lut_color as lut_color
@@ -47,7 +46,6 @@ from effect_backends import lens_effect_adapter
 from effect_backends import lens_blur_adapter
 from effect_backends import hls_adjust_adapter
 from effect_backends import local_contrast_adapter as local_contrast
-from effect_backends import subpixel_shift_adapter as subpixel_shift
 from effect_backends import tone_adapter
 from effect_backends import vignette_adapter as backend_vignette
 import config
@@ -1167,91 +1165,6 @@ class LensCharacterEffect(Effect):
             self.hash = combined_hash
             src = core.type_convert(img, np.ndarray)
             self.diff = lens_character.apply_lens_character(src, glare, rendering, density)
-        return self.diff
-
-
-# サブピクセルシフト合成
-class SubpixelShiftEffect(Effect):
-    param_bindings = (
-        SwitchBinding('switch_details', True, "switch_details"),
-        SwitchBinding('subpixel_shift', False, "switch_subpixel_shift"),
-    )
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.execution_mode = ExecutionMode.ASYNC
-        self.keep_async_result = False
-
-    def make_diff(self, img, param, efconfig):
-        switch_details = self._get_param(param, 'switch_details')
-        ss = self._get_param(param, 'subpixel_shift')
-        if switch_details == False or ss == False or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag):
-            if efconfig.processor is not None:
-                efconfig.processor.cancel_effect(self.__class__.__name__)
-                efconfig.processor.discard_effect_results(self.__class__.__name__)
-
-            self.diff = None
-            self.hash = None
-        else:
-            param_hash = _param_key((ss))
-
-            needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
-            if not needed and self.diff is not None:
-                return self.diff
-
-            native_ready = (
-                subpixel_shift.native_enabled()
-                and img.ndim == 3
-                and img.shape[-1] == 3
-            )
-            if not native_ready:
-                handled, result = self.try_async_execution(img, param, efconfig, param_hash)
-                if handled:
-                    return result
-
-            if needed or self.diff is None:
-                self.hash = combined_hash
-                self.diff = subpixel_shift.create_enhanced_image(img)
-        
-        return self.diff
-    
-
-class ExposureFusionDebevecEffect(Effect):
-    param_bindings = (
-        SwitchBinding('switch_details', True, "switch_details"),
-        SwitchBinding('exposure_fusion_debevec', False, "switch_exposure_fusion_debevec"),
-    )
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.execution_mode = ExecutionMode.ASYNC
-        self.keep_async_result = False
-
-    def make_diff(self, img, param, efconfig):
-        switch_details = self._get_param(param, 'switch_details')
-        hdr = self._get_param(param, 'exposure_fusion_debevec')
-        if switch_details == False or hdr == False or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag):
-            if efconfig.processor is not None:
-                efconfig.processor.cancel_effect(self.__class__.__name__)
-                efconfig.processor.discard_effect_results(self.__class__.__name__)
-
-            self.diff = None
-            self.hash = None
-        else:
-            param_hash = _param_key((hdr))
-
-            needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
-            if not needed and self.diff is not None:
-                return self.diff
-
-            handled, result = self.try_async_execution(img, param, efconfig, param_hash)
-            if handled:
-                return result
-
-            if needed:
-                self.hash = combined_hash
-                self.diff, _ = exposure_fusion_debevec.exposure_fusion_debevec(img, out_ldr=False)
-
         return self.diff
 
 
@@ -7866,8 +7779,6 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0['capture_sharpening'] = CaptureSharpeningEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)
     lv0['lens_character'] = LensCharacterEffect()
-    lv0['subpixel_shift'] = SubpixelShiftEffect()
-    lv0['exposure_fusion_debevec'] = ExposureFusionDebevecEffect()
     lv0['inpaint'] = InpaintEffect()
     lv0['patchmatch_inpaint'] = PatchmatchInpaintEffect()
     lv0['cross_filter'] = CrossFilterEffect()
