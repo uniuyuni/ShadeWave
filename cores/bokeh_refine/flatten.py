@@ -630,6 +630,13 @@ def stage1(img, discs, P, extra=()):
     return out, done, skips, dict(pipk=pipk, ncal=ncal, crms=crms, trust=trust)
 
 
+def _edge_amount(Y, base, mask):
+    """mask の中の縁の量: 輝度の勾配（その場の明るさ base に対する割合）の二乗平均の平方根。"""
+    g = cv2.GaussianBlur(Y, (0, 0), 1.0)
+    e = np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)) / base
+    return float(np.sqrt((e[mask] ** 2).mean()))
+
+
 def add_independent(f3, targets, allballs, pipk, trust, P, arc_min_weak):
     """targets の玉ボケだけを、f3（段階 1 の出力）に対して独立に補正する（NF なし・他の補正済み玉ボケに影響しない・新規同士の相互参照もしない）。
     弱い玉ボケ（d.weak）は検出で support / cons / srough を課しているので、弧の門だけ arc_min_weak に緩める。戻り (out8, done[(d, info)])"""
@@ -647,7 +654,13 @@ def add_independent(f3, targets, allballs, pipk, trust, P, arc_min_weak):
         st = prep_ball(f3, d, nb, Pw if getattr(d, 'weak', False) else P, nm, (fx, fy, math.hypot(fx, fy)), clipm, loose=not clean, lenient=True)
         if 'skip' in st: continue
         st['clean'] = clean
+        box = (slice(st['y0'], st['y1']), slice(st['x0'], st['x1'])); before = out8[box].copy()
         info = finish_ball(out8, st, P, nm, pipk, trust_wide=trust, lenient=True)
         if 'skip' in info: continue
+        # 検証: 隣の玉にほとんど隠れた玉では、見えている所だけが大きく動いて、三日月やかけらの形の新しい縁ができる。縁が増えたら補正しない
+        Yb = (before @ LUMA).astype(np.float32); base = np.maximum(cv2.GaussianBlur(Yb, (0, 0), 3.0), 1e-4)
+        yy, xx = np.mgrid[box]; near = np.hypot(xx - d.cx, yy - d.cy) < 1.15 * d.radius
+        if _edge_amount((out8[box] @ LUMA).astype(np.float32), base, near) > P.edge_gain_max * _edge_amount(Yb, base, near):
+            out8[box] = before; continue
         done.append((d, info))
     return out8, done

@@ -95,6 +95,7 @@ class FlatParams:
     rim_big_R: float = 18.0           # 大きい玉ボケ（R>=18）は edge_w 1.4 から許す（T16 の字形は R<=16.5）
     rim_edge_min: float = 2.0
     rim_arc_min: float = 0.55
+    edge_gain_max: float = 1.03       # add_independent: 補正後の縁の量 / 補正前 がこれを超えたら、その玉は補正しない（良い補正は 1 未満、乱れの出た玉は 1.12〜1.64）
 
 
 @dataclass(frozen=True)

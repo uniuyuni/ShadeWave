@@ -28,7 +28,7 @@ from scipy.special import erfc
 
 import effects
 from cores import bokeh_refine as br
-from cores.bokeh_refine import protect
+from cores.bokeh_refine import flatten, protect
 from cores.bokeh_refine.config import DEFAULT_CONFIG
 from enums import EffectMode, ImageFidelity
 from widgets import switch_reset_map
@@ -1176,6 +1176,36 @@ class RobustnessTest(unittest.TestCase):
         m = ~_active_roi_mask(ana, X.shape)
         self.assertTrue(np.array_equal(out[m], X[m]))
         Report.p("ROB", case="t1_x1e4", accepted=len(ana.active))
+
+
+class AddIndependentTest(unittest.TestCase):
+    """隣の玉に隠れた玉の補正で、三日月やかけらの形の新しい縁ができるときは、補正しない。"""
+
+    def test_correction_that_adds_edges_is_dropped(self):
+        n, R = 120, 16.0
+        ys, xs = np.mgrid[:n, :n].astype(np.float32)
+        dist = np.hypot(xs - 60, ys - 60)
+        disc = 0.1 + 0.1 * np.clip((R + 1.5 - dist) / 3, 0, 1)
+        rings = 1 + 0.15 * np.cos(dist * 1.2) * (dist < R)
+        img = np.repeat((disc * rings)[..., None], 3, 2).astype(np.float32)
+        ball = SimpleNamespace(cx=60.0, cy=60.0, radius=R, reasons=[], overlap_frac=0.0)
+        flat = np.repeat(disc[..., None], 3, 2).astype(np.float32)                         # 良い補正: 年輪が消える
+        crescent = img * np.where((dist < R) & (xs > 68), 1.9, 1.0)[..., None].astype(np.float32)     # 悪い補正: 右端だけ明るい
+
+        def run(result):
+            def finish(out, st, *args, **kw):
+                out[20:100, 20:100] = result[20:100, 20:100]
+                return dict(f=np.zeros(1), c5=None)
+            with mock.patch.object(flatten, "prep_ball", return_value=dict(x0=20, x1=100, y0=20, y1=100)), \
+                    mock.patch.object(flatten, "finish_ball", side_effect=finish):
+                return flatten.add_independent(img, [ball], [ball], (0.6, 0.1), False, DEFAULT_CONFIG.flat, 0.25)
+
+        out, done = run(flat)
+        self.assertEqual(len(done), 1)
+        np.testing.assert_array_equal(out, flat)
+        out, done = run(crescent)
+        self.assertEqual(done, [])
+        np.testing.assert_array_equal(out, img)
 
 
 class FineLineAgreementTest(unittest.TestCase):
