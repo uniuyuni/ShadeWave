@@ -127,7 +127,7 @@ CASES = [
     _case("microcontrast", "microcontrast", {"microcontrast": 50}),
     _case("color_separation", "color_separation", {
         "shadow_chroma_clean": 30, "color_separation": 40, "chroma_clarity": 30, "color_density": 30,
-        "subtractive_saturation": 30, "opponent_contrast": 30, "detail_tonemap": 20}),
+        "subtractive_saturation": 30, "detail_tonemap": 20}),
     _case("clahe", "clahe", {"clahe": 50}),
     _case("hls", ("hls",) + _HLS, {"hls_red_hue": 20, "hls_blue_sat": 40, "hls_green_lum": -30}),
     _case("saturation", _VS, {"saturation": 30, "vibrance": 30}),
@@ -136,8 +136,7 @@ CASES = [
                                      "SatvsLum": _HUE_CURVE, "SatvsSat": _HUE_CURVE}),
     _case("clean_highlight", "clean_highlight", {"clean_highlight": 60, "clean_highlight_threshold": 40}),
     _case("color_harmony", "color_harmony", {"harmony_unify": 60, "harmony_glaze": 30}),
-    _case("lens_simulator_coating_ca", "lens_simulator",
-          {"coating_preset": "Vintage No-Coat", "lateral_ca": 50}),
+    _case("lens_simulator_lateral_ca", "lens_simulator", {"lateral_ca": 50}),
     _case("lens_simulator_shaped_sunstar", "lens_simulator", {"shaped_bokeh": 40, "sunstar_strength": 60}),
     _case("lens_simulator_swirl", "lens_simulator", {"swirl_bokeh": 50}),
     _case("film_emulation", "film_emulation", {"film_mode": "Negative", "film_halation": 30}),

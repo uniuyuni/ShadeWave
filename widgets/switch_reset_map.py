@@ -17,7 +17,6 @@ BASE_SWITCH_TARGETS = {
     "switch_white_balance": (2, "color_temperature", None),
     "switch_exposure_contrast": (2, ["exposure", "contrast"], None),
     "switch_tone": (2, "tone", None),
-    "switch_level": (2, "level", None),
     "switch_flare_removal": (2, "flare_removal", None),
     "switch_precence": (
         2,

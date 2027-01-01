@@ -147,7 +147,7 @@ Available ICC profiles are loaded from `icc/`, including sRGB, Display P3, Adobe
 ## Features
 
 - RAW development: RAW decode, auto exposure, color temperature/tint, lens modifier integration, chromatic aberration correction.
-- Global tone and color: exposure, contrast, tone, levels, curves, HLS, hue/saturation/luminance curves, color separation, LUT input/look stages.
+- Global tone and color: exposure, contrast, tone, curves, HLS, hue/saturation/luminance curves, color separation, LUT input/look stages.
 - Detail and restoration: AI noise reduction (nagi_denoise / NagiV2), radiance denoise, dehaze, clarity, texture, microcontrast, unsharp mask.
 - Geometry: rotation, crop, perspective/mesh-like geometry correction, distortion correction, lens blur, mosaic, scratch/frosted glass style effects.
 - Local editing: mask layers, composite masks, free draw masks, quick-select style edge refinement, mask geometry, Photoshop-style draw effects with blend modes (Multiply, Screen, Overlay, Soft Light, and more), headless mask replay during export.

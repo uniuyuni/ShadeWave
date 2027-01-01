@@ -867,21 +867,6 @@ class EffectParamBindingTest(unittest.TestCase):
                 },
             ),
             (
-                effects.LevelEffect,
-                {
-                    "switch_level": False,
-                    "black_level": 2,
-                    "mid_level": 128,
-                    "white_level": 250,
-                },
-                {
-                    "switch_level": True,
-                    "black_level": 3,
-                    "mid_level": 129,
-                    "white_level": 251,
-                },
-            ),
-            (
                 effects.CLAHEEffect,
                 {"switch_precence": False, "clahe": 15},
                 {"switch_precence": True, "clahe": 16},

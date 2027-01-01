@@ -773,9 +773,9 @@ def _merge_mask2_bitmaps(ser, mask_editor2):
             logging.exception("mask2_bitmaps のマージに失敗しました key=%s", key_str)
 
 
-# 3.26.0 で削除した機能 (Subpixel shift・Exposure fusion) の設定。保存データに残っていると、
+# 削除した機能の設定 (3.26.0 Subpixel shift・Exposure fusion、3.28.0 Level・Coating・Opponent Contrast)。保存データに残っていると、
 # 編集を全部戻しても「編集あり」と判定されて .pmck が消えないので、読むときに除く。
-REMOVED_PARAM_KEYS = ("subpixel_shift", "exposure_fusion_debevec")
+REMOVED_PARAM_KEYS = ("switch_level", "black_level", "mid_level", "white_level", "subpixel_shift", "exposure_fusion_debevec")
 
 
 def serialize(param, mask_editor2, file_path=None):

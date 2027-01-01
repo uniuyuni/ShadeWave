@@ -114,7 +114,6 @@ def _debug_pipeline_param_summary(effect_name, param, effect=None):
         "exposure": ("exposure",),
         "contrast": ("contrast",),
         "tone": ("high_light", "light", "dark", "shadow"),
-        "level": ("black_level", "white_level", "gamma"),
         "color_separation": (
             "switch_global",
             "shadow_chroma_clean",

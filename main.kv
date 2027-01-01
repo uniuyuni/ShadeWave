@@ -798,51 +798,6 @@
                                 VSeparator:
 
                                 HeadLabel:
-                                    id: switch_level
-                                    text: ' Level'
-                                    on_press: root.begin_history_effect_ctrl(2, 'level')
-                                    on_active: root.apply_effects_lv(2, 'level')
-                                    on_release: root.end_history_effect_ctrl(2, 'level')
-
-                                ParamSlider:
-                                    id: slider_black_level
-                                    text: "Black Level"
-                                    min: 0
-                                    max: 253
-                                    value: 0
-                                    for_float: True
-                                    step: 0.1
-                                    on_slider: root.apply_effects_lv(2, 'level')
-                                    on_before_edit: root.begin_history_effect_ctrl(2, 'level')
-                                    on_after_edit: root.end_history_effect_ctrl(2, 'level')
-
-                                ParamSlider:
-                                    id: slider_mid_level
-                                    text: "Mid Level"
-                                    min: 1
-                                    max: 254
-                                    value: 127
-                                    for_float: True
-                                    step: 0.1
-                                    on_slider: root.apply_effects_lv(2, 'level')
-                                    on_before_edit: root.begin_history_effect_ctrl(2, 'level')
-                                    on_after_edit: root.end_history_effect_ctrl(2, 'level')
-
-                                ParamSlider:
-                                    id: slider_white_level
-                                    text: "White Level"
-                                    min: 2
-                                    max: 255
-                                    value: 255
-                                    for_float: True
-                                    step: 0.1
-                                    on_slider: root.apply_effects_lv(2, 'level')
-                                    on_before_edit: root.begin_history_effect_ctrl(2, 'level')
-                                    on_after_edit: root.end_history_effect_ctrl(2, 'level')
-
-                                VSeparator:
-                                
-                                HeadLabel:
                                     id: switch_flare_removal
                                     text: ' Flare Removal'
                                     on_press: root.begin_history_effect_ctrl(2, 'flare_removal')

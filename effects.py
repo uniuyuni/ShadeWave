@@ -5051,32 +5051,6 @@ class ColorSeparationEffect(Effect):
         return self.diff
 
 
-class LevelEffect(Effect):
-    param_bindings = (
-        SwitchBinding('switch_level', True, "switch_level"),
-        SliderBinding('black_level', 0, "slider_black_level"),
-        SliderBinding('mid_level', 127, "slider_mid_level"),
-        SliderBinding('white_level', 255, "slider_white_level"),
-    )
-
-    def make_diff(self, rgb, param, efconfig):
-        switch_level = self._get_param(param, 'switch_level')
-        bl = self._get_param(param, 'black_level')
-        ml = self._get_param(param, 'mid_level')
-        wl = self._get_param(param, 'white_level')
-        if switch_level == False or (bl == 0 and wl == 255 and ml == 127):
-            self.diff = None
-            self.hash = None
-        else:
-            param_hash = _param_key((bl, ml, wl))
-            if self.hash != param_hash:
-                self.hash = param_hash
-
-                rgb = core.type_convert(rgb, np.ndarray)
-                self.diff = core.apply_level_adjustment(rgb, bl, ml, wl)
-
-        return self.diff
-    
 _CLAHE_ANALYSIS = 768
 
 
@@ -7857,7 +7831,6 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     # stable_upstream_hash は lv0 終了時点の値しか持たないので、lv1/lv2 の上流エフェクトの
     # パラメータ変化を推定キャッシュのキーに反映させるため、ここで参照を渡しておく。
     lv2['tone'].upstream_effects = list(lv1.values()) + [e for k, e in lv2.items() if k != 'tone']
-    lv2['level'] = LevelEffect()
     lv2['curves'] = CurvesEffect()
 
     lv2['dehaze'] = DehazeEffect()

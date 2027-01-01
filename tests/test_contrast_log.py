@@ -255,7 +255,7 @@ class ContrastPivotCacheTest(unittest.TestCase):
         self.assertIn(lv[1][next(iter(lv[1]))], con.upstream_effects)
         self.assertNotIn(con, con.upstream_effects)
         self.assertNotIn(lv[2]["tone"], con.upstream_effects)
-        self.assertNotIn(lv[2]["level"], con.upstream_effects)
+        self.assertNotIn(lv[2]["curves"], con.upstream_effects)
 
 
 class ContrastEffectDispatchTest(unittest.TestCase):

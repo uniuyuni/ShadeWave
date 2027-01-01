@@ -381,7 +381,7 @@ class ToneWhitePointCacheTest(unittest.TestCase):
         tone_eff = lv[2]["tone"]
         self.assertIn(lv[2]["exposure"], tone_eff.upstream_effects)
         self.assertNotIn(tone_eff, tone_eff.upstream_effects)
-        self.assertNotIn(lv[2]["level"], tone_eff.upstream_effects)
+        self.assertNotIn(lv[2]["curves"], tone_eff.upstream_effects)
 
 
 if __name__ == "__main__":
