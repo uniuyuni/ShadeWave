@@ -4985,7 +4985,6 @@ class ColorSeparationEffect(Effect):
         SliderBinding('chroma_clarity', 0.0, "slider_chroma_clarity"),
         SliderBinding('color_density', 0.0, "slider_color_density"),
         SliderBinding('subtractive_saturation', 0.0, "slider_subtractive_saturation"),
-        SliderBinding('opponent_contrast', 0.0, "slider_opponent_contrast"),
         SliderBinding('detail_tonemap', 0.0, "slider_detail_tonemap"),
     )
 
@@ -4997,12 +4996,10 @@ class ColorSeparationEffect(Effect):
         clarity = self._get_param(param, 'chroma_clarity')
         density = self._get_param(param, 'color_density')
         subtractive_saturation = self._get_param(param, 'subtractive_saturation')
-        opponent_contrast = self._get_param(param, 'opponent_contrast')
         detail_tonemap = self._get_param(param, 'detail_tonemap')
         if switch_global == False or (shadow_clean == 0.0 and separation == 0.0
                                       and clarity == 0.0 and density == 0.0
                                       and subtractive_saturation == 0.0
-                                      and opponent_contrast == 0.0
                                       and detail_tonemap == 0.0):
             self.diff = None
             self.hash = None
@@ -5014,7 +5011,6 @@ class ColorSeparationEffect(Effect):
                 clarity,
                 density,
                 subtractive_saturation,
-                opponent_contrast,
                 detail_tonemap,
             ))
             needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
@@ -5025,11 +5021,9 @@ class ColorSeparationEffect(Effect):
                 clarity_core = clarity / 100.0
                 density_core = density / 100.0
                 subtractive_saturation_core = subtractive_saturation / 100.0
-                opponent_contrast_core = opponent_contrast / 100.0
                 detail_tonemap_core = detail_tonemap / 100.0
                 if (shadow_clean == 0.0 and separation == 0.0 and clarity == 0.0
-                        and density == 0.0 and subtractive_saturation == 0.0
-                        and opponent_contrast == 0.0):
+                        and density == 0.0 and subtractive_saturation == 0.0):
                     out = rgb
                 else:
                     out = color_separation.apply_color_separation(
@@ -5040,7 +5034,6 @@ class ColorSeparationEffect(Effect):
                         chroma_clarity=clarity_core,
                         color_density=density_core,
                         subtractive_saturation=subtractive_saturation_core,
-                        opponent_contrast=opponent_contrast_core,
                     )
                 if detail_tonemap != 0.0:
                     out = core.detail_preserving_tonemap(out, detail_tonemap_core)

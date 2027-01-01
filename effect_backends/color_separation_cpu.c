@@ -484,7 +484,6 @@ static void write_rgb_output(
     const int width = input->width;
     const int height = input->height;
     const float subtractive_saturation = params->subtractive_saturation;
-    const float opponent_contrast = params->opponent_contrast;
 
     #pragma omp parallel for schedule(static)
     for (int y = 0; y < height; ++y) {
@@ -500,23 +499,6 @@ static void write_rgb_output(
 
             if (subtractive_saturation != 0.0f) {
                 apply_subtractive_saturation_pixel(&r, &g, &b, subtractive_saturation);
-            }
-            if (opponent_contrast > 0.0f) {
-                const float y_opp = CS_KR * r + CS_KG * g + CS_KB * b;
-                float rg = r - g;
-                float by = b - 0.5f * (r + g);
-                const float opponent_strength = (fabsf(rg) + fabsf(by)) / (fmaxf(y_opp, 0.0f) + 1.0e-4f);
-                const float midtone_mask = cs_shadow_gate(0.24f, y_opp);
-                const float hdr_protect = cs_hdr_protect(1.6f, y_opp);
-                const float vivid_rolloff = 1.0f - 0.70f * smoothstepf(0.70f, 1.80f, opponent_strength);
-                const float opponent_gain = 1.0f
-                    + clampf(opponent_contrast, 0.0f, 1.0f) * 0.26f * midtone_mask * hdr_protect * vivid_rolloff;
-                rg *= opponent_gain;
-                by *= opponent_gain;
-                const float g_new = y_opp - (CS_KR + CS_KB * 0.5f) * rg - CS_KB * by;
-                r = g_new + rg;
-                g = g_new;
-                b = g_new + 0.5f * rg + by;
             }
 
             const int base = x * 3;
@@ -541,7 +523,6 @@ static int apply_pointwise_color_separation(
     const float color_separation = params->color_separation;
     const float color_density = params->color_density;
     const float subtractive_saturation = params->subtractive_saturation;
-    const float opponent_contrast = params->opponent_contrast;
 
     #pragma omp parallel for schedule(static)
     for (int y = 0; y < height; ++y) {
@@ -596,23 +577,6 @@ static int apply_pointwise_color_separation(
 
             if (subtractive_saturation != 0.0f) {
                 apply_subtractive_saturation_pixel(&r, &g, &b, subtractive_saturation);
-            }
-            if (opponent_contrast > 0.0f) {
-                const float y_opp = CS_KR * r + CS_KG * g + CS_KB * b;
-                float rg = r - g;
-                float by = b - 0.5f * (r + g);
-                const float opponent_strength = (fabsf(rg) + fabsf(by)) / (fmaxf(y_opp, 0.0f) + 1.0e-4f);
-                const float midtone_mask = cs_shadow_gate(0.24f, y_opp);
-                const float hdr_protect = cs_hdr_protect(1.6f, y_opp);
-                const float vivid_rolloff = 1.0f - 0.70f * smoothstepf(0.70f, 1.80f, opponent_strength);
-                const float opponent_gain = 1.0f
-                    + clampf(opponent_contrast, 0.0f, 1.0f) * 0.26f * midtone_mask * hdr_protect * vivid_rolloff;
-                rg *= opponent_gain;
-                by *= opponent_gain;
-                const float g_new = y_opp - (CS_KR + CS_KB * 0.5f) * rg - CS_KB * by;
-                r = g_new + rg;
-                g = g_new;
-                b = g_new + 0.5f * rg + by;
             }
 
             cs_gamut_soft(&r, &g, &b, src_r, src_g, src_b);

@@ -35,8 +35,7 @@ py::array_t<float> apply_color_separation(
     float color_separation,
     float chroma_clarity,
     float color_density,
-    float subtractive_saturation,
-    float opponent_contrast
+    float subtractive_saturation
 ) {
     py::buffer_info in = image.request();
     if (in.ndim != 3 || in.shape[2] != 3) {
@@ -68,7 +67,6 @@ py::array_t<float> apply_color_separation(
         chroma_clarity,
         color_density,
         subtractive_saturation,
-        opponent_contrast,
     };
 
     int status = COLOR_SEPARATION_OK;
@@ -94,7 +92,6 @@ PYBIND11_MODULE(_color_separation_cpu, m) {
         py::arg("color_separation") = 0.0f,
         py::arg("chroma_clarity") = 0.0f,
         py::arg("color_density") = 0.0f,
-        py::arg("subtractive_saturation") = 0.0f,
-        py::arg("opponent_contrast") = 0.0f
+        py::arg("subtractive_saturation") = 0.0f
     );
 }

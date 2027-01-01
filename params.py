@@ -775,7 +775,12 @@ def _merge_mask2_bitmaps(ser, mask_editor2):
 
 # 削除した機能の設定 (3.26.0 Subpixel shift・Exposure fusion、3.28.0 Level・Coating・Opponent Contrast)。保存データに残っていると、
 # 編集を全部戻しても「編集あり」と判定されて .pmck が消えないので、読むときに除く。
-REMOVED_PARAM_KEYS = ("coating_preset", "coating_strength", "coating_light", "switch_level", "black_level", "mid_level", "white_level", "subpixel_shift", "exposure_fusion_debevec")
+REMOVED_PARAM_KEYS = (
+    "subpixel_shift", "exposure_fusion_debevec",
+    "switch_level", "black_level", "mid_level", "white_level",
+    "coating_preset", "coating_strength", "coating_light",
+    "opponent_contrast",
+)
 
 
 def serialize(param, mask_editor2, file_path=None):

@@ -5,7 +5,7 @@
 
     pixi run effect-baseline --write [--force]            # 基準を作る
     pixi run effect-baseline --check                      # 現在の出力を基準と比べる
-    pixi run effect-baseline --check --removed level   # 削除したエフェクトのケースは無くてよい
+    pixi run effect-baseline --check --removed clahe   # 削除したエフェクトのケースは無くてよい
 
 本番の書き出しと同じ pipeline.export_pipeline を通し、lv0 から last までの出力を記録する。
 基準は tests/fixtures/local/effect_baseline/ (git 管理外)。
@@ -112,7 +112,6 @@ CASES = [
     _case("contrast", "contrast", {"contrast": 40}),
     _case("tone_shadow_highlight", "tone", {"shadow": 40, "highlight": -40}),
     _case("tone_mid_white_black", "tone", {"midtone": 30, "white": 25, "black": -20}),
-    _case("level", "level", {"black_level": 20, "mid_level": 110, "white_level": 230}),
     _case("tonecurve", "curves", {"tonecurve": _S_CURVE}),
     _case("tonecurve_rgb", "curves", {"tonecurve_red": _S_CURVE, "tonecurve_green": [(0.0, 0.0), (0.5, 0.58), (1.0, 1.0)],
                                       "tonecurve_blue": [(0.0, 0.05), (1.0, 0.95)]}),

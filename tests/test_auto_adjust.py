@@ -10,6 +10,7 @@ PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import auto_adjust
+import params
 
 
 MAIN_PATH = PROJECT_ROOT / "main.py"
@@ -42,6 +43,7 @@ class AutoAdjustTest(unittest.TestCase):
         self.assertTrue(adjustment["switch_tone"])
         self.assertTrue(adjustment["switch_precence"])
         self.assertTrue(adjustment["switch_saturation"])
+        self.assertFalse(set(params.REMOVED_PARAM_KEYS) & set(adjustment))
 
     def test_bright_highlights_are_protected(self):
         image = np.ones((96, 128, 3), dtype=np.float32) * 0.22

@@ -123,8 +123,8 @@ def _rel_chroma(x):
 
 
 class ColorSeparationExposureTest(unittest.TestCase):
-    # (shadow_clean, threshold, separation, clarity, density, subtractive, opponent)
-    STRONG = (0.0, 0.2, 0.97, 0.0, 0.28, 0.0, 0.0)
+    # (shadow_clean, threshold, separation, clarity, density, subtractive)
+    STRONG = (0.0, 0.2, 0.97, 0.0, 0.28, 0.0)
 
     def test_saturation_gain_changes_gently_and_monotonically_with_exposure(self):
         # OK: +1EV ごとの彩度ゲインの変化が、最大効果(対数)の 40% 以内に収まり、
@@ -141,7 +141,7 @@ class ColorSeparationExposureTest(unittest.TestCase):
 
     def test_max_strength_gives_clearly_stronger_separation(self):
         # OK: スライダー最大(100)で、中程度の彩度の色の彩度が 1.4 倍以上になる(旧実装の最大は同じ色で約 1.24 倍)
-        args = (0.0, 0.2, 1.0, 0.0, 0.0, 0.0, 0.0)
+        args = (0.0, 0.2, 1.0, 0.0, 0.0, 0.0)
         for name, fn in _cs_backends():
             with self.subTest(backend=name):
                 g = _rel_chroma(fn(_orange_patch(0.4), *args)) / _rel_chroma(_orange_patch(0.4))
@@ -159,7 +159,7 @@ class ColorSeparationExposureTest(unittest.TestCase):
     def test_strong_separation_stays_in_gamut_without_hue_shift(self):
         # OK: 最大強度でも RGB が負に飛び出さず、色相が変わらない(チャンネル単位クリップで曲げない)
         img = self._vivid_ramp()
-        args = (0.0, 0.2, 1.0, 0.0, 0.5, 0.0, 0.0)
+        args = (0.0, 0.2, 1.0, 0.0, 0.5, 0.0)
         for name, fn in _cs_backends():
             with self.subTest(backend=name):
                 out = fn(img, *args)
@@ -172,7 +172,7 @@ class ColorSeparationExposureTest(unittest.TestCase):
         #     (旧実装はチャンネル単位クリップで色域際の彩度が逆転していた。極端に鮮やかな色どうしが
         #      浮動小数の精度で同値になるのは許容)
         img = self._vivid_ramp()
-        args = (0.0, 0.2, 1.0, 0.0, 0.5, 0.0, 0.0)
+        args = (0.0, 0.2, 1.0, 0.0, 0.5, 0.0)
         for name, fn in _cs_backends():
             with self.subTest(backend=name):
                 out = fn(img, *args)[::4, ::4]
@@ -182,7 +182,7 @@ class ColorSeparationExposureTest(unittest.TestCase):
 
     def test_color_density_gain_does_not_depend_on_brightness(self):
         # OK: マスクが全効きの輝度域では、カラーデンシティの彩度ゲインが明るさによらず同じ
-        args = (0.0, 0.2, 0.0, 0.0, 0.5, 0.0, 0.0)
+        args = (0.0, 0.2, 0.0, 0.0, 0.5, 0.0)
         for name, fn in _cs_backends():
             with self.subTest(backend=name):
                 g = [_rel_chroma(fn(_orange_patch(y), *args)) / _rel_chroma(_orange_patch(y)) for y in (0.3, 0.6, 1.2)]
@@ -193,7 +193,7 @@ class ColorSeparationExposureTest(unittest.TestCase):
         # OK: CPU/Metal 版が参照実装と一致する(クロマクラリティのぼかし実装差は既存テストと同じ 2e-3 まで許容)
         rng = np.random.default_rng(0)
         img = (rng.random((32, 48, 3)) ** 2 * 1.5).astype(np.float32)
-        args = (0.3, 0.2, 0.97, 0.52, 0.28, 0.3, 0.0)
+        args = (0.3, 0.2, 0.97, 0.52, 0.28, 0.3)
         ref = cs_ref.apply_color_separation(img, *args)
         for name, fn in _cs_backends()[1:]:
             with self.subTest(backend=name):

@@ -59,21 +59,18 @@ def apply_color_separation(
     chroma_clarity=0.0,
     color_density=0.0,
     subtractive_saturation=0.0,
-    opponent_contrast=0.0,
 ):
     shadow_chroma_clean = float(shadow_chroma_clean)
     color_separation = float(color_separation)
     chroma_clarity = float(chroma_clarity)
     color_density = float(color_density)
     subtractive_saturation = float(subtractive_saturation)
-    opponent_contrast = float(opponent_contrast)
     if (
         shadow_chroma_clean == 0.0
         and color_separation == 0.0
         and chroma_clarity == 0.0
         and color_density == 0.0
         and subtractive_saturation == 0.0
-        and opponent_contrast == 0.0
     ):
         return img_float32
     image32 = np.asarray(img_float32, dtype=np.float32)
@@ -93,7 +90,6 @@ def apply_color_separation(
                 float(chroma_clarity),
                 float(color_density),
                 float(subtractive_saturation),
-                float(opponent_contrast),
             )
         except Exception:
             if _native_strict():
@@ -113,7 +109,6 @@ def apply_color_separation(
                 float(chroma_clarity),
                 float(color_density),
                 float(subtractive_saturation),
-                float(opponent_contrast),
             )
         except Exception:
             if _native_strict():
@@ -127,7 +122,6 @@ def apply_color_separation(
         chroma_clarity,
         color_density,
         subtractive_saturation,
-        opponent_contrast,
     )
 
 

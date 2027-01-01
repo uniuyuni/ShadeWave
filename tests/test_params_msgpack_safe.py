@@ -69,7 +69,7 @@ class ParamsMsgpackSafeTest(unittest.TestCase):
 
     def test_settings_of_removed_features_are_dropped(self):
         from utils import preset_utils
-        old = {"subpixel_shift": True, "exposure_fusion_debevec": False, "exposure": 0.5,
+        old = {**dict.fromkeys(params.REMOVED_PARAM_KEYS, 1), "exposure": 0.5,
                "crop_rect": (0, 0, 2, 2), "original_img_size": (2, 2)}
         loaded, pasted = {}, {}
 

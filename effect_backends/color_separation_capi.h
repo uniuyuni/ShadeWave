@@ -28,7 +28,6 @@ typedef struct {
     float chroma_clarity;
     float color_density;
     float subtractive_saturation;
-    float opponent_contrast;
 } ColorSeparationParams;
 
 enum {

@@ -116,7 +116,6 @@ def apply_color_separation(
     chroma_clarity=0.0,
     color_density=0.0,
     subtractive_saturation=0.0,
-    opponent_contrast=0.0,
 ):
     """
     Clean low-luminance chroma and gently separate colors in linear RGB.
@@ -133,11 +132,9 @@ def apply_color_separation(
     chroma_clarity = float(chroma_clarity)
     color_density = float(color_density)
     subtractive_saturation = float(subtractive_saturation)
-    opponent_contrast = float(opponent_contrast)
     if (shadow_chroma_clean == 0.0 and color_separation == 0.0
             and chroma_clarity == 0.0 and color_density == 0.0
-            and subtractive_saturation == 0.0
-            and opponent_contrast == 0.0):
+            and subtractive_saturation == 0.0):
         return img_float32
 
     src = np.asarray(img_float32, dtype=np.float32)
@@ -210,24 +207,4 @@ def apply_color_separation(
     out = hlsrgb.linear_ycbcr_to_rgb(cv2.merge((y, cb, cr))).astype(np.float32, copy=False)
     if subtractive_saturation != 0.0:
         out = _apply_subtractive_saturation(out, subtractive_saturation)
-    if opponent_contrast > 0.0:
-        r, g, b = cv2.split(out)
-        y_opp = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        rg = r - g
-        by = b - 0.5 * (r + g)
-        opponent_strength = (np.abs(rg) + np.abs(by)) / (np.maximum(y_opp, 0.0) + 1.0e-4)
-        midtone_mask = shadow_gate(0.24, y_opp)
-        hdr_protect_w = hdr_protect(1.6, y_opp)
-        vivid_rolloff = 1.0 - 0.70 * smoothstep(0.70, 1.80, opponent_strength)
-        opponent_gain = 1.0 + np.clip(opponent_contrast, 0.0, 1.0) * 0.26 * midtone_mask * hdr_protect_w * vivid_rolloff
-        rg = rg * opponent_gain
-        by = by * opponent_gain
-        g_new = y_opp - (0.2126 + 0.0722 * 0.5) * rg - 0.0722 * by
-        r_new = g_new + rg
-        b_new = g_new + 0.5 * rg + by
-        out = cv2.merge((
-            r_new.astype(np.float32, copy=False),
-            g_new.astype(np.float32, copy=False),
-            b_new.astype(np.float32, copy=False),
-        ))
     return gamut_soft_compress(src, np.asarray(out, dtype=np.float32)).astype(np.float32, copy=False)

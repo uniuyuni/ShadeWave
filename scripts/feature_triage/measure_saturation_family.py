@@ -25,7 +25,6 @@ tools = {
  "Separation 100": lambda im: csr.apply_color_separation(im, color_separation=1.0),
  "Color Density +100": lambda im: csr.apply_color_separation(im, color_density=1.0),
  "Subtractive Sat +100": lambda im: csr.apply_color_separation(im, subtractive_saturation=1.0),
- "Opponent Contrast 100": lambda im: csr.apply_color_separation(im, opponent_contrast=1.0),
  "LensChar Density +100": lambda im: lch.apply_density(im, 100),
 }
 files = sorted(glob.glob(os.path.expanduser("~/Prototype/ShadeWave/photos/2026-08-04 Minatomirai/_DSF52*.JPG")))[:3] + \

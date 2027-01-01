@@ -1,6 +1,6 @@
 // Metal color separation backend.
 // color_separation_cpu.c と同じ計算(YCbCr 分解、shadow clean、chroma clarity の
-// 分離ガウシアン、separation/density ステージ、subtractive/opponent 合成)を
+// 分離ガウシアン、separation/density ステージ、subtractive 合成)を
 // GPU で行う。CPU 版と float 誤差内で一致することを test_color_separation_effect
 // 系のテストで担保する。
 #include <pybind11/numpy.h>
@@ -33,7 +33,6 @@ struct ColorSeparationMetalParams {
     float chroma_clarity;
     float color_density;
     float subtractive_saturation;
-    float opponent_contrast;
 };
 
 constexpr const char* kMetalSource = R"METAL(
@@ -54,7 +53,6 @@ struct ColorSeparationMetalParams {
     float chroma_clarity;
     float color_density;
     float subtractive_saturation;
-    float opponent_contrast;
 };
 
 static inline float cs_clamp(float v, float lo, float hi) {
@@ -163,24 +161,6 @@ static inline void subtractive_saturation_pixel(thread float& r, thread float& g
     b = (yy + bv * sat_gain) * density;
 }
 
-static inline void opponent_contrast_pixel(thread float& r, thread float& g, thread float& b, float opponent_contrast) {
-    float y_opp = CS_KR * r + CS_KG * g + CS_KB * b;
-    float rg = r - g;
-    float by = b - 0.5f * (r + g);
-    float opponent_strength = (fabs(rg) + fabs(by)) / (fmax(y_opp, 0.0f) + 1.0e-4f);
-    float midtone_mask = cs_shadow_gate(0.24f, y_opp);
-    float hdr_protect = cs_hdr_protect(1.6f, y_opp);
-    float vivid_rolloff = 1.0f - 0.70f * cs_smoothstep(0.70f, 1.80f, opponent_strength);
-    float opponent_gain = 1.0f
-        + cs_clamp(opponent_contrast, 0.0f, 1.0f) * 0.26f * midtone_mask * hdr_protect * vivid_rolloff;
-    rg *= opponent_gain;
-    by *= opponent_gain;
-    float g_new = y_opp - (CS_KR + CS_KB * 0.5f) * rg - CS_KB * by;
-    r = g_new + rg;
-    g = g_new;
-    b = g_new + 0.5f * rg + by;
-}
-
 // shadow_clean / clarity なしのときの全処理を 1 パスで行う。
 kernel void cs_pointwise(
     const device float* input [[buffer(0)]],
@@ -241,9 +221,6 @@ kernel void cs_pointwise(
 
     if (p.subtractive_saturation != 0.0f) {
         subtractive_saturation_pixel(r, g, b, p.subtractive_saturation);
-    }
-    if (p.opponent_contrast > 0.0f) {
-        opponent_contrast_pixel(r, g, b, p.opponent_contrast);
     }
 
     cs_gamut_soft(r, g, b, src_r, src_g, src_b);
@@ -458,9 +435,6 @@ kernel void cs_write_output(
     if (p.subtractive_saturation != 0.0f) {
         subtractive_saturation_pixel(r, g, b, p.subtractive_saturation);
     }
-    if (p.opponent_contrast > 0.0f) {
-        opponent_contrast_pixel(r, g, b, p.opponent_contrast);
-    }
 
     float src_r = input[base];
     float src_g = input[base + 1];
@@ -605,8 +579,7 @@ py::array_t<float> apply_color_separation(
     float color_separation,
     float chroma_clarity,
     float color_density,
-    float subtractive_saturation,
-    float opponent_contrast
+    float subtractive_saturation
 ) {
     py::buffer_info in = image.request();
     if (in.ndim != 3 || in.shape[2] != 3) {
@@ -625,7 +598,7 @@ py::array_t<float> apply_color_separation(
     ColorSeparationMetalParams params{
         width, height, 0,
         shadow_chroma_clean, shadow_threshold, color_separation,
-        chroma_clarity, color_density, subtractive_saturation, opponent_contrast,
+        chroma_clarity, color_density, subtractive_saturation,
     };
 
     {
@@ -800,7 +773,6 @@ PYBIND11_MODULE(_color_separation_metal, m) {
         py::arg("color_separation") = 0.0f,
         py::arg("chroma_clarity") = 0.0f,
         py::arg("color_density") = 0.0f,
-        py::arg("subtractive_saturation") = 0.0f,
-        py::arg("opponent_contrast") = 0.0f
+        py::arg("subtractive_saturation") = 0.0f
     );
 }
