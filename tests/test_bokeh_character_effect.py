@@ -222,6 +222,38 @@ class BokehRefinePmckTest(unittest.TestCase):
         effects.BokehRefineEffect().make_diff(self.img, self.param, make_efconfig())
         self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, self.param)
 
+    def test_ball_and_blur_analysis_travels_too(self):
+        """玉ボケ補正とボケ質の両方を使う写真。開き直しても、ボケの量と玉の位置の解析をやり直さない。"""
+        self.param["bokeh_character"] = 60
+        soft = effects.BokehCharacterEffect().make_diff(self.first, self.param, make_efconfig())
+        kept = self.param[params.BOKEH_CHARACTER_ANALYSIS_KEY]
+        self.assertEqual(kept["soft"]["same_as"], "refine")           # 中身は 1 つだけ持つ
+        file = self.saved(self.param)
+
+        self.fresh_process()
+        bc.analyze.reset_mock()
+        param = self.opened()
+        params.deserialize(file, param, _NoMasks())
+        again = effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig())
+        np.testing.assert_array_equal(effects.BokehCharacterEffect().make_diff(again, param, make_efconfig()), soft)
+        bc.analyze.assert_not_called()
+
+        # 玉ボケ補正だけを切ると、ボケ質のぶんは中身ごと残る
+        param["bokeh_refine"] = False
+        effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig())
+        self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, param)
+        self.assertEqual(list(param[params.BOKEH_CHARACTER_ANALYSIS_KEY]), ["soft"])
+        self.fresh_process()
+        bc.analyze.reset_mock()
+        param2 = self.opened()
+        params.deserialize(self.saved(param), param2, _NoMasks())
+        np.testing.assert_array_equal(effects.BokehCharacterEffect().make_diff(again, param2, make_efconfig()), soft)
+        bc.analyze.assert_not_called()
+        # 両方を切ると、どちらも残らない
+        param2["bokeh_character"] = 0
+        effects.BokehCharacterEffect().make_diff(again, param2, make_efconfig())
+        self.assertNotIn(params.BOKEH_CHARACTER_ANALYSIS_KEY, param2)
+
     def test_broken_entry_is_computed_again(self):
         file = self.saved(self.param)
         file["primary_param"][params.BOKEH_REFINE_ANALYSIS_KEY]["name"] = "../outside.npz"

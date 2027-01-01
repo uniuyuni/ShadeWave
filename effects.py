@@ -970,7 +970,7 @@ class BokehRefineEffect(Effect):
             if efconfig.processor is not None:
                 efconfig.processor.cancel_effect(self.__class__.__name__)
             if switch_details == False or enabled == False:
-                params.drop_bokeh_refine_analysis(param)
+                params.drop_unused_bokeh_analyses(param)
             self.diff = None
             self.hash = None
             return self.diff
@@ -981,6 +981,7 @@ class BokehRefineEffect(Effect):
         param_hash = _param_key(float(strength))
 
         params.restore_bokeh_refine_analysis(param)
+        params.restore_bokeh_character_analysis(param)
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
             if self._last_cache_event == "async_hit":
@@ -1000,7 +1001,9 @@ class BokehRefineEffect(Effect):
 
     def _keep_analysis(self, img, param):
         """計算に使った解析を param に入れ、.pmck に残るようにする。解析は、計算したプロセスが一時フォルダに書いたものを読む。"""
-        name = bokeh_refine.analysis_name(core.type_convert(img, np.ndarray))
+        img = core.type_convert(img, np.ndarray)
+        params.keep_bokeh_character_analysis(param, 'refine', bokeh_character.analysis_name(img))
+        name = bokeh_refine.analysis_name(img)
         if (param.get(params.BOKEH_REFINE_ANALYSIS_KEY) or {}).get('name') == name:
             return
         entry = params.pack_bokeh_refine_analysis(name)
@@ -1107,6 +1110,8 @@ class BokehCharacterEffect(Effect):
         ):
             if efconfig.processor is not None:
                 efconfig.processor.cancel_effect(self.__class__.__name__)
+            if switch_details == False or not any(amounts):
+                params.drop_unused_bokeh_analyses(param)
             self.diff = None
             self.hash = None
             return self.diff
@@ -1116,15 +1121,23 @@ class BokehCharacterEffect(Effect):
 
         param_hash = _param_key(amounts)
 
+        params.restore_bokeh_character_analysis(param)
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
+            if self._last_cache_event == "async_hit":
+                self._keep_analysis(img, param)
             return result
 
         needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
         if needed:
             self.hash = combined_hash
             self.diff = bokeh_character.apply_bokeh_character(core.type_convert(img, np.ndarray), *amounts)
+            self._keep_analysis(img, param)
         return self.diff
+
+    def _keep_analysis(self, img, param):
+        """計算に使った解析を param に入れ、.pmck に残るようにする。"""
+        params.keep_bokeh_character_analysis(param, 'soft', bokeh_character.analysis_name(core.type_convert(img, np.ndarray)))
 
 
 # RAW キャプチャーシャープ（デモザイク直後の中域ディテール補償）

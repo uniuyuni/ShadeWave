@@ -101,6 +101,29 @@ def _save(path, analysis):
         logging.warning("bokeh_character: 解析キャッシュを保存できません", exc_info=True)
 
 
+def analysis_name(img):
+    """この画像の解析をディスクに置くときの名前。.pmck には、この名前と中身の組で入れる (read_entry / write_entry)。"""
+    return _cache_file(image_fingerprint(img)).name
+
+
+def _entry_path(name):
+    if Path(name).name != name or not name.endswith(".npz"):     # .pmck から来る名前。フォルダの外を指させない
+        raise ValueError(f"bad analysis name: {name!r}")
+    return _CACHE_DIR / name
+
+
+def has_entry(name):
+    return _entry_path(name).exists()
+
+
+def read_entry(name):
+    return _load(_entry_path(name))
+
+
+def write_entry(name, analysis):
+    _save(_entry_path(name), analysis)
+
+
 def get_analysis(img):
     key = image_fingerprint(img)
     if _last["key"] == key:

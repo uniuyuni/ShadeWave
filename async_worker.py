@@ -29,6 +29,7 @@ _AI_NOISE_WORKER_ONLY_KEYS = (
 # .pmck に入れるための控え。計算は一時フォルダのファイルを読むので、ワーカーへは送らない
 _MAIN_PROCESS_ONLY_KEYS = (
     "bokeh_refine_analysis",
+    "bokeh_character_analysis",
 )
 
 
