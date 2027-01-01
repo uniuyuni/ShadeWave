@@ -107,10 +107,12 @@ class NonCommercialNoticeTest(unittest.TestCase):
         """GFPGAN は NVIDIA の非商用コードと CC BY-NC-SA 由来コードを含む。
         「アプリは有効化していない」と書いているので、有効化されたら落とす。"""
         offenders = []
-        for path in ROOT.rglob("*.py"):
+        skip = (".pixi", ".claude", ".git", "build", "dist", "external", "tests")
+        paths = [p for top in ROOT.iterdir() if top.name not in skip
+                 for p in (top.rglob("*.py") if top.is_dir() else [top] if top.suffix == ".py" else [])]
+        self.assertGreater(len(paths), 100)
+        for path in paths:
             rel = path.relative_to(ROOT).as_posix()
-            if rel.split("/")[0] in (".pixi", "build", "dist", "external", "tests"):
-                continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             # `__main__` のデモは対象外 (引用符は ' でも " でもよい)
             m = re.search(r"^if __name__ == ['\"]__main__['\"]", text, re.M)

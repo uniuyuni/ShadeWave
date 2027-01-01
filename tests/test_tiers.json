@@ -1,4 +1,12 @@
-{"slow": {
- "test_bokeh_refine.py": "大きい合成画像 (1200x1600〜1500x2000、玉 200 個の性能テストを含む) の Bokeh refine の解析と補正を何度も計算する",
- "test_watercolor_backend.py": "未調査 (最初の full では 4 並列・他の作業の負荷ありで 335 秒)"
-}}
+{
+ "slow": {
+  "test_bokeh_refine.py": "合成画像 (1200x1600〜1500x2000) の Bokeh refine の解析と補正を何度も計算する",
+  "test_watercolor_backend.py": "GPU と CPU の一致を、自然画像 4 枚と合成画像の複数の設定で比べる (CPU の参照実装が重い)",
+  "test_bokeh_refine_real.py": "実写 4 枚を原寸で解析する (1 枚 1〜7 分)"
+ },
+ "reuse_by_file": {
+  "test_bokeh_refine_real.py": [
+   "~/ResearchData/bokeh-rings-20261112/out/*_lin.npy"
+  ]
+ }
+}

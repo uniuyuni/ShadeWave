@@ -26,6 +26,7 @@ import cores.color_harmony as color_harmony
 from cores.color_harmony import prophoto_to_oklab
 from enums import EffectMode
 from widgets import switch_reset_map
+from _perf import perf
 
 W, H = 512, 384
 CX, CY = 0.5 * W, 0.4 * H           # 主役の中心 (既定)
@@ -435,6 +436,7 @@ class PainterlyEffectTest(unittest.TestCase):
         self.assertEqual((d['painterly_abstraction'], d['painterly_brush'], d['painterly_roughness']), (0, 0, 66))
 
 
+@perf
 class PainterlySpeedTest(unittest.TestCase):
     """速度は計測して報告するだけ (失敗にはしない)。目標: プレビュー 0.3 秒・書き出し 10 秒。"""
 

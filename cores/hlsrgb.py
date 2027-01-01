@@ -14,7 +14,7 @@ from threads import lock_numba
 # （現状の唯一の呼び出し元 dehaze_reference._estimate_depth_map は他の lock_numba 区間の
 # 内側からは呼ばれていないため付けてもデッドロックはしないが、実行時の並行性という
 # 挙動そのものを変えてしまうため、低優先度クリーンアップの範囲としては見送った）。
-@njit(parallel=True)
+@njit(parallel=True, cache=True)
 def rgb2hls(img):
     """
     Convert RGB image to HLS + Gain (HDR safe normalization).
@@ -121,7 +121,7 @@ GAMUT_SOFTCLIP_KNEE = 0.95
 GAMUT_NORM_CEILING = 1.5
 
 @lock_numba
-@njit("f4[:,:,:](f4[:,:,:])", parallel=True, fastmath=True)
+@njit("f4[:,:,:](f4[:,:,:])", parallel=True, fastmath=True, cache=True)
 def rgb_to_hlc_gain(rgb):
     """
     RGB(HDR) -> HLC+Gain変換 (線形YCbCr風、Gain = max(R,G,B))
@@ -195,7 +195,7 @@ def rgb_to_hlc_gain(rgb):
     
     return hlcg
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def _gamut_c_max_cs(cosH, sinH, L):
     """色相(cosH, sinH)・輝度 L で正規化RGBが[0, GAMUT_NORM_CEILING]に収まる最大Chroma(線形C)"""
     kr = sinH
@@ -225,14 +225,14 @@ def _gamut_c_max_cs(cosH, sinH, L):
     return C_max
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def _gamut_c_max(H_deg, L):
     """色相(度)・輝度 L での最大Chroma(線形C)。hlc_gain_to_rgb と同一の算出"""
     H_rad = H_deg * np.pi / 180.0
     return _gamut_c_max_cs(np.cos(H_rad), np.sin(H_rad), L)
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def _cbrt_signed(x):
     """符号を保つ立方根"""
     if x < 0.0:
@@ -240,7 +240,7 @@ def _cbrt_signed(x):
     return x ** (1.0 / 3.0)
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, m, L, has_gain):
     """OKLab の a,b を m 倍し、Rec.709 輝度を L に揃えて HLC へ戻す。
 
@@ -296,7 +296,7 @@ def _boost_eval(l_, m_, s_, dl0, dm0, ds0, Cb, Cr, m, L, has_gain):
     return valid, H_o, L_o, C_lin, mx
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def _oklab_ab(L, Cr, Cg, Cb):
     """正規化RGB(L+Cr, L+Cg, L+Cb) の OKLab (LMS立方根 l_,m_,s_ と a,b)。
 
@@ -317,7 +317,7 @@ def _oklab_ab(L, Cr, Cg, Cb):
     return l_, m_, s_, aa, bb
 
 
-@njit(fastmath=True)
+@njit(fastmath=True, cache=True)
 def boost_saturation_oklab(new_h, L, C_norm, adj_s, has_gain):
     """彩度調整: OKLab の知覚彩度を色相によらず一定倍率で変える。
 
@@ -424,7 +424,7 @@ def boost_saturation_oklab(new_h, L, C_norm, adj_s, has_gain):
 
 
 @lock_numba
-@njit("f4[:,:,:](f4[:,:,:])", parallel=True, fastmath=True)
+@njit("f4[:,:,:](f4[:,:,:])", parallel=True, fastmath=True, cache=True)
 def hlc_gain_to_rgb(hlcg):
     """
     HLC+Gain -> RGB(HDR)変換
@@ -490,7 +490,7 @@ def hlc_gain_to_rgb(hlcg):
 
 
 @lock_numba
-@njit("f4[:,:,:](f4[:,:,:], f4[:,:,:])", parallel=True, fastmath=True)
+@njit("f4[:,:,:](f4[:,:,:], f4[:,:,:])", parallel=True, fastmath=True, cache=True)
 def hlc_gain_to_rgb_ref(hlcg, ref_hlcg):
     """
     HLC+Gain -> RGB(HDR)変換（元の彩度比を基準にソフトクリップ膝を決める版）

@@ -95,6 +95,7 @@ The `.app` build bundles the current environment and large runtime assets, so th
 ```bash
 pixi run test-fast   # tests affected by your changes
 pixi run test-full   # all tests
+pixi run test-perf   # speed-only tests, run on an idle machine
 ```
 
 Some tests and runtime paths depend on native libraries, external repositories, or model assets prepared by `setup.sh`.

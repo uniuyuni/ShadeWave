@@ -5,7 +5,7 @@
   （同心円の年輪 + もやもや）。前ボケは模様を 180 度回転して明暗を反転する。チャンネル別半径
   （縦の色収差）、光の加算。正解 = 同じ条件で T = 1 にしたもの。
 このレンダラは cores.bokeh_refine の内部を一切使わない。
-実写 4 枚の回帰（RealImageRegressionTest）は、ResearchData に入力が無ければ skip する（1 枚 1〜5 分）。
+実写 4 枚の回帰は test_bokeh_refine_real.py。
 """
 import hashlib
 import math
@@ -32,6 +32,7 @@ from cores.bokeh_refine import protect
 from cores.bokeh_refine.config import DEFAULT_CONFIG
 from enums import EffectMode, ImageFidelity
 from widgets import switch_reset_map
+from _perf import perf
 
 # 合成の玉ボケは縁が明るい（K = 1 + b rho^6、縁の比 1.0〜1.6）。正解はその縁の明るさを残すが、v23b は縁の明るさも内部まで均す。
 # そのような場面の除去量・光量・縁の比・プロファイルの検査は skip する（安全の検査は残す）
@@ -1038,6 +1039,7 @@ class CacheAndDebugTest(unittest.TestCase):
 
 
 # ====================================================================== T14
+@perf
 class PerformanceTest(unittest.TestCase):
     def test_t14_large_image_with_200_discs(self):
         shape = (4000, 6000)
@@ -1060,6 +1062,21 @@ class PerformanceTest(unittest.TestCase):
         self.assertGreater(n_corrected(ana), 0.7 * len(discs))
         self.assertLess(t_an, 60.0)                           # 第 1 段の目標（24MP で 60 秒）
         self.assertLess(t_re, 1.0)
+        br.clear_cache()
+
+
+class ManyDiscsTest(unittest.TestCase):
+    def test_most_of_many_discs_are_corrected(self):
+        # test_t14 (速度) と同じ作り・同じ密度で、面積が 1/4 の画像。これより小さいと玉の数が足りず、見つかる割合が下がる
+        shape = (2000, 3000)
+        discs = random_discs(np.random.default_rng(71), shape, 50, 12, 60, signs=[1, 1, 1, -1], margin=1.3, gap=1.25)
+        self.assertGreaterEqual(len(discs), 48)
+        X, _ = render_scene(shape, discs, Texture(seed=171), dark_bg(shape))
+        br.clear_cache()
+        ana = br.analyze(X)
+        out = br.render(X, ana, 100.0)
+        self.assertEqual(out.shape, X.shape)
+        self.assertGreater(n_corrected(ana), 0.7 * len(discs))
         br.clear_cache()
 
 
@@ -1219,36 +1236,6 @@ class StrengthTest(unittest.TestCase):
         Report.p("STR", mid_max_rel=rel, untouched_px=int(same.all(-1).sum()))
         self.assertLessEqual(rel, 1e-6)                                                  # 50 は入力と 100 の中点
         self.assertTrue(np.array_equal(o50[same], sc.X[same]))                           # 100 で変わらない画素は入力のまま
-
-
-# ====================================================================== 実写 4 枚の回帰（ユーザーが確かめた見た目を固定する）
-REAL_DIR = os.path.expanduser("~/ResearchData/bokeh-rings-20261112/out")
-# Texture 100、trust='auto'（refine_bokeh の既定）の出力の sha256 と件数（Prototype の flow と一致を確認済み）。
-# 2026-12-16 更新：筋の保護が玉の中心まわりの円に沿う線（年輪）を筋としなくなった（protect._concentric、ユーザー判断）ため sha256 が変わった。件数は同じ
-REAL_EXPECTED = {
-    "_IGP0164": ("1eb9413352bfd8dbc345aa39c227ef3b3727b25557c7a91d2e97b8ad3b1fc921", dict(keep=0, veto=62, gate1=352, ring_done=1)),
-    "_IMG2338": ("5fcd66bbf765c465ab2f3e21454ca26b9459f887899f3747fa68d55ab900f32b", dict(keep=1, veto=2, gate1=7, ring_done=26)),
-    "_IGP0136-2": ("0dfdfe5855f526388d3debdc92292739c63d20bfedc72e7e6e207543c6c805b3", dict(keep=1564, veto=29, gate1=108, ring_done=457)),
-    "_IGP0267": ("96f7f77c47ac10b02921ec27b33a87214f506afe5f7d1825f923a0853a6c9c37", dict(keep=1464, veto=17, gate1=119, ring_done=325)),
-}
-
-
-class RealImageRegressionTest(unittest.TestCase):
-    def test_real_images(self):
-        for tag, (sha, counts) in REAL_EXPECTED.items():
-            path = os.path.join(REAL_DIR, f"{tag}_lin.npy")
-            with self.subTest(tag=tag):
-                if not os.path.exists(path):
-                    self.skipTest(f"入力が無い: {path}")
-                img = np.ascontiguousarray(np.load(path), dtype=np.float32)
-                br.clear_cache()
-                t0 = time.perf_counter()
-                out, ana = br.refine_bokeh(img, 100.0, return_analysis=True)
-                got = hashlib.sha256(np.ascontiguousarray(out).tobytes()).hexdigest()
-                Report.p("REAL", tag=tag, sec=time.perf_counter() - t0, **{k: ana.rep.get(k) for k in counts})
-                self.assertEqual({k: ana.rep.get(k) for k in counts}, counts)
-                self.assertEqual(got, sha)
-                br.clear_cache()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,46 @@
+"""玉ボケ補正の実写 4 枚の回帰。1 枚 1〜7 分かかる。ResearchData に入力が無ければ skip する。
+
+test-full では、このテストが使うコード・入力・環境が前回の合格から変わったときだけ実行する
+(tests/test_tiers.json の reuse_by_file)。
+"""
+import hashlib
+import os
+import time
+import unittest
+
+import numpy as np
+
+from cores import bokeh_refine as br
+
+# ====================================================================== 実写 4 枚の回帰（ユーザーが確かめた見た目を固定する）
+REAL_DIR = os.path.expanduser("~/ResearchData/bokeh-rings-20261112/out")
+# Texture 100、trust='auto'（refine_bokeh の既定）の出力の sha256 と件数（Prototype の flow と一致を確認済み）。
+# 2026-12-16 更新：筋の保護が玉の中心まわりの円に沿う線（年輪）を筋としなくなった（protect._concentric、ユーザー判断）ため sha256 が変わった。件数は同じ
+REAL_EXPECTED = {
+    "_IGP0164": ("1eb9413352bfd8dbc345aa39c227ef3b3727b25557c7a91d2e97b8ad3b1fc921", dict(keep=0, veto=62, gate1=352, ring_done=1)),
+    "_IMG2338": ("5fcd66bbf765c465ab2f3e21454ca26b9459f887899f3747fa68d55ab900f32b", dict(keep=1, veto=2, gate1=7, ring_done=26)),
+    "_IGP0136-2": ("0dfdfe5855f526388d3debdc92292739c63d20bfedc72e7e6e207543c6c805b3", dict(keep=1564, veto=29, gate1=108, ring_done=457)),
+    "_IGP0267": ("96f7f77c47ac10b02921ec27b33a87214f506afe5f7d1825f923a0853a6c9c37", dict(keep=1464, veto=17, gate1=119, ring_done=325)),
+}
+
+
+class RealImageRegressionTest(unittest.TestCase):
+    def test_real_images(self):
+        for tag, (sha, counts) in REAL_EXPECTED.items():
+            path = os.path.join(REAL_DIR, f"{tag}_lin.npy")
+            with self.subTest(tag=tag):
+                if not os.path.exists(path):
+                    self.skipTest(f"入力が無い: {path}")
+                img = np.ascontiguousarray(np.load(path), dtype=np.float32)
+                br.clear_cache()
+                t0 = time.perf_counter()
+                out, ana = br.refine_bokeh(img, 100.0, return_analysis=True)
+                got = hashlib.sha256(np.ascontiguousarray(out).tobytes()).hexdigest()
+                print(f"[bokeh] REAL tag={tag} sec={time.perf_counter() - t0:.1f}", flush=True)
+                self.assertEqual({k: ana.rep.get(k) for k in counts}, counts)
+                self.assertEqual(got, sha)
+                br.clear_cache()
+
+
+if __name__ == "__main__":
+    unittest.main()

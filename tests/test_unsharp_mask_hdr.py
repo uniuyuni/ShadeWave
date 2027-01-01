@@ -12,6 +12,7 @@ os.chdir(ROOT)
 
 import cv2
 import numpy as np
+from _perf import perf
 
 try:
     import effects
@@ -78,6 +79,7 @@ class UnsharpCoreTest(unittest.TestCase):
         r1 = out[..., 0] / out[..., 1]
         np.testing.assert_allclose(r1, r0, rtol=1e-4)
 
+    @perf
     def test_fast_24mp(self):
         img = np.random.default_rng(0).uniform(0, 4, (4000, 6000, 3)).astype(np.float32)
         core.unsharp_mask(img[:64, :64], 1.0, 1.0)  # warm-up

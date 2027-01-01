@@ -28,6 +28,8 @@ test-hls-color-adjust = { cmd = "python tests/test_hls_color_adjust.py" }
 # テストの 2 段実行。fast は変更に関係するファイルだけ、full は全ファイル。設計書 docs/feature-triage-stage0-1-design.md §3.1
 test-fast = { cmd = "python scripts/run_tests.py --tier fast" }
 test-full = { cmd = "python scripts/run_tests.py --tier full" }
+# 速度だけを見るテスト。ほかの重い処理を止めて、必要なときに動かす
+test-perf = { cmd = "python scripts/run_tests.py --tier perf" }
 # エフェクトの出力の基準を作る (--write) / 照合する (--check)。同 §3.3
 effect-baseline = { cmd = "python scripts/effect_baseline.py" }
 check-exr-export-env = { cmd = "python scripts/check_exr_export_env.py" }

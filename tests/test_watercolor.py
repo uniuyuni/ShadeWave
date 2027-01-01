@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 
 import cv2
 import numpy as np
+from _perf import perf
 
 try:
     import config
@@ -824,6 +825,7 @@ class WatercolorEffectTest(unittest.TestCase):
             self.assertEqual(src.count(f'id: {widget_id}\n'), 1, widget_id)
 
 
+@perf
 class WatercolorSpeedTest(unittest.TestCase):
     """速度は計測して報告するだけ (失敗にはしない)。目標: S0 1 秒、S1 (長辺 2000) 0.4 秒、S2 0.15 秒、書き出し 6000x4000 10 秒。"""
 

@@ -29,6 +29,7 @@ from cores import core, curve_axis, curve_migration, pmck_store
 from effects import (CurvesEffect, EffectConfig, GradingEffect, LumvsLumEffect,
                      LumvsSatEffect)
 from utils import preset_utils
+from _perf import perf
 
 
 def _eotf(v):
@@ -194,6 +195,7 @@ class ContinuityMonotonicityTest(unittest.TestCase):
         out = _run_curves(np.repeat(x[None, :, None], 3, axis=2), tonecurve=pl, tonecurve_preserve_color=False)
         np.testing.assert_allclose(out[0, :, 0], x * gain, rtol=1e-5)
 
+    @perf
     def test_24mp_luminance_curve_is_fast(self):
         # 変更: apply_curve_perceptual(LUT) は表示軸の log2 表を引く apply_tone_table に置き換わった
         table = curve_axis.build_tone_table([(0.0, 0.0), (0.5, 0.6), (1.0, 1.0)], None)

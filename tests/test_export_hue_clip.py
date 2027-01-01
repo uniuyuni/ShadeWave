@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 os.chdir(ROOT)  # export は相対パス icc/ を読む
 
 import numpy as np
+from _perf import perf
 
 try:
     import export
@@ -189,6 +190,7 @@ class HueGoalTest(unittest.TestCase):
         print("\n" + "\n".join(report))
 
 
+@perf
 class ExportTimingReport(unittest.TestCase):
     def test_timing_report(self):
         import time

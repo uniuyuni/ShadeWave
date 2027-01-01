@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 os.chdir(ROOT)  # export は相対パス icc/ を読む
 
 import numpy as np
+from _perf import perf
 
 try:
     import config
@@ -548,6 +549,7 @@ class ImageSetFlagTest(unittest.TestCase):
         self.assertIn("param['scene_referred'] = True", src[i:i + 400])
 
 
+@perf
 class PerformanceTest(unittest.TestCase):
     @staticmethod
     def _median_ms(fn, n=7):

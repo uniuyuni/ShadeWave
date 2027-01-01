@@ -29,6 +29,7 @@ import cores.watercolor as wc
 from effect_backends import watercolor_adapter
 from cores.color_harmony import prophoto_to_oklab, _SRGB_TO_PROPHOTO
 from effect_backends import watercolor_reference as ref
+from _perf import perf
 
 TOL_P99 = 0.002
 TOL_MAX = 0.01
@@ -403,6 +404,7 @@ class MetalTileSeamTest(unittest.TestCase):
             self.assertLessEqual(float(np.abs(a[k] - b[k]).max()), 1e-6, k)
 
 
+@perf
 class SpeedReport(unittest.TestCase):
     def test_report_timings(self):
         img = _natural('astronaut', 2000)
@@ -421,6 +423,7 @@ class SpeedReport(unittest.TestCase):
               f"S2 {res['S2']:.2f} s (目標 0.15)")
 
 
+@perf
 class MetalSpeedTest(unittest.TestCase):
     """Metal の速度 (温まった状態の最小値)。長辺 2000x1333、Shapes 50 / Detail 67 / Amount 100。"""
 

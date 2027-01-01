@@ -10,6 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import numpy as np
+from _perf import perf
 
 try:
     import params
@@ -353,6 +354,7 @@ class RandomOverRangeTest(unittest.TestCase):
         print("\n" + "\n".join(report))
 
 
+@perf
 class PerformanceReport(unittest.TestCase):
     def _time(self, img, n=5):
         for _ in range(2):

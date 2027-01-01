@@ -18,6 +18,7 @@ import numpy as np
 import test_lens_character as tlc
 from cores import lens_character as ref
 from effect_backends import lens_character_adapter as ad
+from _perf import perf
 
 METAL = ad.native_enabled()
 ENV = "PLATYPUS_LENS_CHARACTER_BACKEND"
@@ -272,6 +273,7 @@ class AdapterT11DensityTest(_AdapterGoal, tlc.T11DensityTest):
     pass
 
 
+@perf
 @unittest.skipUnless(METAL, "Lens Character Metal backend is unavailable")
 class PerformanceTest(unittest.TestCase):
     def test_40mp_timings(self):

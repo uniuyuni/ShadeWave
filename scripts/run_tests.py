@@ -1,13 +1,16 @@
 #!/usr/bin/env python
-"""テストを 2 段 (fast / full) で実行する。設計書 docs/feature-triage-stage0-1-design.md §3.1。
+"""テストを fast / full / perf に分けて実行する。設計書 docs/feature-triage-stage0-1-design.md §3.1。
 
 単位はテストファイルで、1 ファイルを 1 つの子プロセスで動かす。結果は .test_cache/results.json に残す。
 
   full: 全ファイル。「前回合格・skip なし・全体の鍵が同じ」ファイルは実行を省く。
+        test_tiers.json の reuse_by_file にあるものだけは、全体の鍵の代わりに、前回の実行で実際に読み込んだコードと入力の鍵で省く
+        (子プロセスを使わず、コード以外のファイルを読まないテストに限る)。
   fast: ファイル別の鍵が最後の合格と違うファイルと、記録の無いファイル。slow は外す。
+  perf: 速度だけを見るテスト (tests/_perf.py の @perf)。1 本ずつ動かし、合否は記録しない。fast / full では動かさない。
 
 使い方:
-  python scripts/run_tests.py --tier {fast,full} [--jobs N] [--only 部分文字列]... [--dry-run]
+  python scripts/run_tests.py --tier {fast,full,perf} [--jobs N] [--only 部分文字列]... [--dry-run]
 """
 import argparse
 import ast
@@ -57,8 +60,21 @@ def _first_line(traceback_text):
     return lines[-1][:300] if lines else ""
 
 
-def child(module):
-    """1 つのテストモジュールを unittest で実行し、結果を JSON 1 行で出す。"""
+def _tests(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from _tests(test)
+        else:
+            yield test
+
+
+def _is_perf(test):
+    return bool(getattr(test, "perf_test", False)
+                or getattr(getattr(test, getattr(test, "_testMethodName", ""), None), "perf_test", False))
+
+
+def child(module, perf):
+    """1 つのテストモジュールを unittest で実行し、結果を JSON 1 行で出す。perf: 速度だけを見るテストか、それ以外か。"""
     sys.argv = ["run_tests-child", module]
     if "" not in sys.path:
         sys.path.insert(0, "")
@@ -67,11 +83,15 @@ def child(module):
     except unittest.SkipTest as e:      # モジュール全体の skip
         out = {"ran": 0, "failed": {}, "skipped": {module: str(e)[:300]}}
     else:
+        suite = unittest.defaultTestLoader.suiteClass(t for t in _tests(suite) if _is_perf(t) == perf)
         result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
         failed = {t.id(): _first_line(tb) for t, tb in result.failures + result.errors}
         failed.update({t.id(): "unexpected success" for t in result.unexpectedSuccesses})
         skipped = {t.id(): str(reason)[:300] for t, reason in result.skipped}
         out = {"ran": result.testsRun, "failed": failed, "skipped": skipped}
+    loaded = {os.path.relpath(f, ROOT) for f in (getattr(m, "__file__", None) for m in list(sys.modules.values()))
+              if f and f.startswith(f"{ROOT}{os.sep}")}
+    out["loaded"] = sorted(f for f in loaded if not f.startswith((".pixi/", "external/")))
     sys.stderr.flush()
     print("\n" + MARKER + json.dumps(out), flush=True)
     sys.exit(1 if out["failed"] else 0)
@@ -88,12 +108,12 @@ def _kill_group(pid):
         pass
 
 
-def run_file(name, timeout):
+def run_file(name, timeout, perf=False):
     """子プロセスを動かして記録 (鍵を除く) を返す。"""
     module = name[:-3]
-    log = LOG_DIR / f"{module}.log"
+    log = LOG_DIR / f"{module}{'.perf' if perf else ''}.log"
     env = {**os.environ, "PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'tests'}"}
-    code = f"import runpy, sys; runpy.run_path({str(pathlib.Path(__file__).resolve())!r})['child'](sys.argv[1])"
+    code = f"import runpy, sys; runpy.run_path({str(pathlib.Path(__file__).resolve())!r})['child'](sys.argv[1], {perf})"
     start = time.time()
     # パイプではなくファイルに出す (テストが残したワーカーがパイプを握ると、読み終わらない)
     with open(log, "wb") as f:
@@ -129,7 +149,8 @@ def run_file(name, timeout):
         failed[module] = f"CRASH: 結果を出したあと終了コード {proc.returncode} で終了した"
     elif ran == 0 and not skipped and not failed:
         failed[module] = "NO TESTS: 1 件も実行されなかった"
-    return {"ok": not failed, "ran": ran, "failed": failed, "skipped": skipped, "seconds": seconds}
+    return {"ok": not failed, "ran": ran, "failed": failed, "skipped": skipped, "seconds": seconds,
+            "loaded": out["loaded"] if out else []}
 
 
 # ---------------------------------------------------------------- 鍵
@@ -176,6 +197,12 @@ def fingerprint():
     parts += [f"{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith(ENV_PREFIXES)]
     parts.append(digest("scripts/run_tests.py"))
     return _hash(parts)
+
+
+def input_stats(patterns):
+    """リポジトリの外にある入力の、名前・大きさ・更新時刻。"""
+    paths = sorted(p for pattern in patterns for p in glob.glob(os.path.expanduser(pattern)))
+    return [f"{p}:{os.stat(p).st_size}:{os.stat(p).st_mtime_ns}" for p in paths]
 
 
 def tree_key(files, env_key):
@@ -295,20 +322,44 @@ def save_result(name, record):
     os.replace(tmp, RESULTS)
 
 
+def run_perf(names, args):
+    """速度だけを見るテスト。負荷で値が変わるので、合否を results.json に残さない。"""
+    print(f"段: perf  {len(names)} ファイル、{args.jobs} 並列  負荷平均 {os.getloadavg()[0]:.1f} "
+          f"(高いと失敗しやすい)", flush=True)
+    if args.dry_run:
+        print("\n".join(f"  {n}" for n in names))
+        return 0
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for name, r in zip(names, pool.map(lambda n: run_file(n, SLOW_TIMEOUT, perf=True), names)):
+            failed += not r["ok"]
+            print(f"{'PASS' if r['ok'] else 'FAIL'} {name} {r['seconds']}s (実行 {r['ran']})", flush=True)
+            for test_id, message in r["failed"].items():
+                print(f"  {test_id} :: {message}", flush=True)
+    print(f"失敗したファイル {failed}。測った値は {LOG_DIR.relative_to(ROOT)}/*.perf.log")
+    return 1 if failed else 0
+
+
 def main():
-    parser = argparse.ArgumentParser(description="テストを 2 段 (fast / full) で実行する")
-    parser.add_argument("--tier", choices=("fast", "full"), required=True)
-    parser.add_argument("--jobs", type=int, default=4)
+    parser = argparse.ArgumentParser(description="テストを fast / full / perf に分けて実行する")
+    parser.add_argument("--tier", choices=("fast", "full", "perf"), required=True)
+    parser.add_argument("--jobs", type=int, help="既定は 4。perf は 1")
     parser.add_argument("--only", action="append", default=[], help="ファイル名にこの文字列を含むものだけ")
     parser.add_argument("--dry-run", action="store_true", help="実行する本数と見込み時間だけを出す")
     args = parser.parse_args()
+    args.jobs = args.jobs or (1 if args.tier == "perf" else 4)
     started = time.time()
 
     names = sorted(p.name for p in (ROOT / "tests").glob("test_*.py"))
     names = [n for n in names if not args.only or any(s in n for s in args.only)]
     if not names:
         parser.error("対象のテストファイルが無い")
-    slow = load_json(TIERS, {}).get("slow", {})
+    tiers = load_json(TIERS, {})
+    slow, by_file = tiers.get("slow", {}), tiers.get("reuse_by_file", {})
+    if args.tier == "perf":
+        return run_perf([n for n in names if "from _perf import perf" in (ROOT / "tests" / n).read_text(encoding="utf-8")],
+                        args)
     results = load_json(RESULTS, {})
 
     files = repo_files()
@@ -318,13 +369,20 @@ def main():
     for rel in files:
         by_name.setdefault(rel.rsplit("/", 1)[-1], []).append(rel)
 
-    selected, keys, reused, excluded, always = [], {}, [], [], []
+    def file_key(name, env_key, loaded):
+        if name not in by_file:
+            return tree_key(deps_of[name], env_key)
+        return _hash([tree_key(loaded, env_key)] + input_stats(by_file[name])) if loaded else ""
+
+    selected, keys, deps_of, reused, excluded, always = [], {}, {}, [], [], []
     for name in names:
-        deps, dynamic = file_deps(ROOT / "tests" / name, by_name)
-        keys[name] = tree_key(deps, env_key)
+        deps_of[name], dynamic = file_deps(ROOT / "tests" / name, by_name)
         record = results.get(name)
+        keys[name] = file_key(name, env_key, (record or {}).get("loaded"))
         if args.tier == "full":
-            if record and record["ok"] and not record["skipped"] and record["all_key"] == all_key:
+            same = record and (keys[name] and record["file_key"] == keys[name] if name in by_file
+                               else record["all_key"] == all_key)
+            if same and record["ok"] and not record["skipped"]:
                 reused.append(name)
             else:
                 selected.append(name)
@@ -370,12 +428,16 @@ def main():
         raise
     pool.shutdown()
 
+    before = {n: file_key(n, env_key, r["loaded"]) for n, r in done.items()}
     _digests.clear()
-    if tree_key(repo_files(), fingerprint()) == all_key:
-        for name, record in done.items():
-            save_result(name, {**record, "all_key": all_key, "file_key": keys[name]})
-    else:
-        print("警告: 実行中にソースか環境が変わった。今回の結果は記録するが、次回に再利用しない")
+    env_now = fingerprint()
+    all_now = tree_key(repo_files(), env_now)
+    for name, record in done.items():
+        same = file_key(name, env_now, record["loaded"]) == before[name]
+        save_result(name, {**record, "all_key": all_key if all_now == all_key else "",
+                           "file_key": before[name] if same else ""})
+    if all_now != all_key:
+        print("警告: 実行中にソースか環境が変わった。変わったものに依存する結果は、次回に再利用しない")
 
     failed = [n for n, r in done.items() if not r["ok"]]
     print(f"\n段: {args.tier}  所要 {time.time() - started:.0f} 秒  実行 {len(done)} ファイル / "

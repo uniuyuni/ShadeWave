@@ -1874,7 +1874,7 @@ def _smooth_step(x, edge0, edge1):
     return t * t * (3.0 - 2.0 * t)
 
 @lock_numba
-@njit("f4[:,:,:](f4[:,:,:],f4[:,:,:])", parallel=True, fastmath=True)
+@njit("f4[:,:,:](f4[:,:,:],f4[:,:,:])", parallel=True, fastmath=True, cache=True)
 def _apply_hls_adjust_map(hls_img, total_adjust):
     h, w, c = hls_img.shape
     output = np.empty_like(hls_img)
@@ -1932,7 +1932,7 @@ def _apply_hls_adjust_map(hls_img, total_adjust):
     return output
 
 @lock_numba
-@njit("f4[:,:](f4[:,:,:],f4,f4[:],f4[:],f4[:],f4[:])", parallel=True, fastmath=False)
+@njit("f4[:,:](f4[:,:,:],f4,f4[:],f4[:],f4[:],f4[:])", parallel=True, fastmath=False, cache=True)
 def _calculate_elliptical_weight(hls_img, center_h, width_h, fade_h, l_range, s_range):
     h, w, _ = hls_img.shape
     weight_map = np.zeros((h, w), dtype=np.float32)

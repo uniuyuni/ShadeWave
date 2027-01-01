@@ -95,6 +95,7 @@ pixi run python scripts/build_macos_app_pyinstaller.py \
 ```bash
 pixi run test-fast   # 変更に関係するテストだけ
 pixi run test-full   # 全テスト
+pixi run test-perf   # 速度だけを見るテスト (ほかの重い処理を止めて動かす)
 ```
 
 一部のテストや実行経路は、`setup.sh` で準備されるネイティブライブラリ、外部リポジトリ、モデルアセットに依存します。

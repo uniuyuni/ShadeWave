@@ -27,6 +27,7 @@ from cores.color_harmony import prophoto_to_oklab
 from effect_backends import painterly_adapter
 from effect_backends import painterly_reference
 from enums import EffectMode
+from _perf import perf
 
 TOL_P99 = 0.002
 TOL_MAX = 0.01
@@ -266,6 +267,7 @@ class CacheTest(unittest.TestCase):
             config.set_preview_texture_size(*old)
 
 
+@perf
 class SpeedReport(unittest.TestCase):
     """速度は計測して報告するだけ (失敗にはしない)。目標は 2000x1333 / Abstraction 100 / Brush 100 / Roughness 66 で
     初回 0.5 秒・Brush だけ 0.15 秒・Roughness だけ 0.3 秒・Abstraction 0.4 秒、書き出し 6000x4000 は 3.55 秒より遅くしない。"""

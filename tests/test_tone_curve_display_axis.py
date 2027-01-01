@@ -26,6 +26,7 @@ import config
 from cores import core, curve_axis, curve_migration
 from cores import highlight_shoulder as hs
 from effects import CurvesEffect, EffectConfig, GradingEffect
+from _perf import perf
 
 try:
     from widgets.curve import CurveWidget
@@ -461,6 +462,7 @@ class TableAccuracyTest(unittest.TestCase):
         self.assertAlmostEqual(float(hs.shoulder_eval(p[3], p)), 1.0, places=12)
         self.assertAlmostEqual(float(hs.shoulder_inverse(1.0, p)), p[3], places=9)
 
+    @perf
     def test_24mp_tone_curve_is_fast(self):
         with shoulder_config():
             axis = curve_axis.axis_from_scene_referred(True)

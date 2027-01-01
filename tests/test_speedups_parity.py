@@ -20,6 +20,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import effects
 from cores import core, filters, hlsrgb
 from effects import AiryGlowEffect, EffectConfig, GradingEffect, TonecurveEffect
+from _perf import perf
 
 BIG_W, BIG_H = 3000, 2000
 
@@ -81,6 +82,7 @@ class FastDiscBlurTest(unittest.TestCase):
             p99 = float(np.percentile(np.abs(_ev(fast, exact)), 99))
             self.assertLess(p99, 0.06, f"r={r}: p99 |dEV|={p99:.4f}")
 
+    @perf
     def test_large_radius_is_much_faster(self):
         exact = _best_time(lambda: filters.lensblur_filter(self.img, 600.4), n=1)
         fast = _best_time(lambda: filters.fast_disc_blur(self.img, 600.4))
@@ -161,6 +163,7 @@ class LuminanceCurveFusedTest(unittest.TestCase):
         self.assertGreater(float(out[0, 1, 0]), 0.0)
         self.assertEqual(float(out[0, 1, 0]), float(out[0, 1, 2]))
 
+    @perf
     def test_much_faster_than_reference(self):
         img = _random_hdr(BIG_W, BIG_H)
         lut = core.calc_point_list_to_lut(self.CURVES["s_curve"])
@@ -234,6 +237,7 @@ class GradingFusedTest(unittest.TestCase):
         # 輝度が打ち消し合う画素(y_src≈0 で比が巨大)で 3e-5 まで増幅されるため rtol を 1e-4 にする
         np.testing.assert_allclose(out, _two_step(img, [self.g1, self.g2]), rtol=1e-4, atol=1e-7)
 
+    @perf
     def test_much_faster_than_two_step(self):
         img = _textured_hdr()
         ref = _best_time(lambda: _two_step(img, [self.g1, self.g2]))
@@ -310,6 +314,7 @@ class HlcGainRefLazyTest(unittest.TestCase):
             hlsrgb.hlc_gain_to_rgb_ref(np.ascontiguousarray(boosted, dtype=np.float32), r2),
             _hlc_gain_to_rgb_ref_eager(np.ascontiguousarray(boosted, dtype=np.float32), r2))
 
+    @perf
     def test_roundtrip_timing_close_to_plain_version(self):
         rng = np.random.default_rng(10)
         img = (rng.random((BIG_H, BIG_W, 3)) * 0.8 + 0.05).astype(np.float32)
