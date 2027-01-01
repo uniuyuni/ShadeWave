@@ -35,7 +35,6 @@ from cores.distortion_correction import (
 )
 from effect_backends import cross_filter_adapter as cross_filter
 from effect_backends import color_separation_adapter as color_separation
-from effect_backends import coating_adapter
 from effect_backends import opf_adapter
 from effect_backends import dehaze_adapter
 from effect_backends import painterly_adapter
@@ -6042,9 +6041,6 @@ class OpticalPresetFilterEffect(Effect):
 class LensSimulatorEffect(Effect):
     param_bindings = (
         SwitchBinding('switch_lens_simulator', True, "switch_lens_simulator", widget_attr="enabled"),
-        SpinnerTextBinding('coating_preset', 'None', "spinner_coating_preset"),
-        SliderBinding('coating_strength', 100, "slider_coating_strength"),
-        SliderBinding('coating_light', 1.0, "slider_coating_light"),
         SliderBinding('lateral_ca', 0.0, "slider_lateral_ca"),
         SliderBinding('longitudinal_ca', 0.0, "slider_longitudinal_ca"),
         SliderBinding('spherical_ca', 0.0, "slider_spherical_ca"),
@@ -6067,19 +6063,8 @@ class LensSimulatorEffect(Effect):
         SpinnerTextBinding('aperture_blades', '9', "spinner_aperture_blades"),
     )
 
-    def _coating_label_to_key(self, label):
-        if label == 'None':
-            return None
-        for key, data in coating_adapter.presets().items():
-            if data['name'] == label:
-                return key
-        return None
-
     def make_diff(self, rgb, param, efconfig):
         switch = self._get_param(param, 'switch_lens_simulator')
-        coat_label = self._get_param(param, 'coating_preset')
-        coat_strength = self._get_param(param, 'coating_strength')
-        coat_light = float(self._get_param(param, 'coating_light'))
         lateral = float(self._get_param(param, 'lateral_ca'))
         longitudinal = float(self._get_param(param, 'longitudinal_ca'))
         spherical = float(self._get_param(param, 'spherical_ca'))
@@ -6095,8 +6080,6 @@ class LensSimulatorEffect(Effect):
         sunstar_threshold = float(self._get_param(param, 'sunstar_threshold'))
         aperture_blades = self._get_param(param, 'aperture_blades')
 
-        coat_key = self._coating_label_to_key(coat_label)
-        coat_on = coat_key is not None and coat_strength > 0
         lateral_on = lateral > 1e-5
         swirl_on = swirl > 1e-5
         fringe_requested = fringe > 1e-5
@@ -6122,7 +6105,7 @@ class LensSimulatorEffect(Effect):
         aber_on = lateral_on or (depth_available and depth_aber_requested)
         fringe_on = fringe_requested and depth_available
 
-        if not switch or (not coat_on and not aber_on and not swirl_on and not fringe_on and not shaped_on and not sunstar_on):
+        if not switch or (not aber_on and not swirl_on and not fringe_on and not shaped_on and not sunstar_on):
             self.diff = None
             self.hash = None
             return self.diff
@@ -6133,7 +6116,6 @@ class LensSimulatorEffect(Effect):
         except Exception:
             disp_snapshot = None
         param_hash = _param_key((
-            coat_label, coat_strength, coat_light,
             lateral, longitudinal, spherical,
             focus_d, aperture, swirl, fringe,
             shaped, str(bokeh_shape), bokeh_rim,
@@ -6197,7 +6179,7 @@ class LensSimulatorEffect(Effect):
             processed = work
 
         # ボケの色縁（前ボケ=マゼンタ / 後ボケ=グリーン）。depth がある時のみ。
-        # 後段の swirl で色ごと smear されると自然なので coat/swirl より前に適用する。
+        # 後段の swirl で色ごと smear されると自然なので swirl より前に適用する。
         if fringe_on:
             processed = lens_effect_adapter.apply_bokeh_color_fringe(
                 np.ascontiguousarray(processed, dtype=np.float32),
@@ -6221,16 +6203,6 @@ class LensSimulatorEffect(Effect):
                 np.ascontiguousarray(processed, dtype=np.float32),
                 dm, focus_d, shaped, radius, bokeh_shape, bokeh_rim,
             )
-
-        if coat_on:
-            coated = coating_adapter.apply_preset(
-                processed.copy(),
-                coat_key,
-                light_source_intensity=coat_light,
-                resolution_scale=res_scale,
-            )
-            t = coat_strength / 100.0
-            processed = processed * (1.0 - t) + coated * t
 
         # ぐるぐるボケ（depth があれば非合焦領域に限定、無ければ半径のみ）。
         # 渦中心は拡大/クロップに依らず元画像中心へ固定する。

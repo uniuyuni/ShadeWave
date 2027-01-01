@@ -141,7 +141,6 @@ if __name__ == '__main__':
     import threads
     import os
 
-    from effect_backends import coating_adapter
     from effect_backends import opf_adapter
     from effect_backends import colour_functions_adapter as colour_functions
     import re
@@ -1241,7 +1240,6 @@ if __name__ == '__main__':
             self.ids['mask_editor2'].opacity = 0
             self.ids['mask_editor2'].disabled = True
             self._unmount_mask_editor2_from_preview()
-            self._set_lens_presets()
             self._set_opf_presets()
 
             self.apply_preview_focus_layout()
@@ -4915,7 +4913,7 @@ if __name__ == '__main__':
 
         def update_lens_simulator_depth_enabled(self):
             # LensSimulator の depth 連動コントロール(軸上CA/球面収差/フォーカス)は、
-            # AI depth map が実際にキャッシュされている時だけ有効化する。coating / lateral CA /
+            # AI depth map が実際にキャッシュされている時だけ有効化する。lateral CA /
             # 絞り(サンスター・形状ボケで depth 非依存に使う) は常時有効。
             disabled = (
                 bool(self.mask2_wait_full_load)
@@ -5541,12 +5539,6 @@ if __name__ == '__main__':
                     lut_values.append(file_name)
                     effects.LUTEffect.file_pathes[file_name] = file_path
             self.ids['lut_spinner'].values = lut_values
-
-        def _set_lens_presets(self):
-            presets = ['None']
-            for _key, data in coating_adapter.presets().items():
-                presets.append(data['name'])
-            self.ids['spinner_coating_preset'].values = presets
 
         def _set_opf_presets(self):
             presets = ['None']

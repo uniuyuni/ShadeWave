@@ -164,7 +164,7 @@ def _capture(reflectances, filter_curve=None):
 def fit_matrix(lam0, theta_deg, gain, suppression, reflectances, exposure_gain):
     """フィルタ無し -> フィルタ有り を線形 ProPhoto RGB 上で当てはめた 3x3 を返す。
 
-    戻り値の慣習は coating_reference と同じ列ベクトル形式(out = image @ M.T)。
+    戻り値の慣習は列ベクトル形式(out = image @ M.T)。
     """
     to_rgb = _xyz_to_working_rgb()
     curve = transmission(lam0, theta_deg, gain, suppression)
@@ -216,7 +216,7 @@ HEADER = '''"""OPF プリセットの分光当てはめ結果。
 scripts/generate_opf_presets.py が生成する。手で編集しないこと。
 
 matrices: 主光線角 {thetas} 度における 線形 ProPhoto RGB の 3x3。
-          適用は out = image @ matrix.T (coating_reference と同じ慣習)。
+          適用は out = image @ matrix.T。
 diffusion: メーカー公称の拡散指数 (Diffusion Glass の括弧内の数値)。
 lambda0:   強調する波長 (nm)。None はコーティング無し(CDF)。
 """

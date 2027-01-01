@@ -1,7 +1,7 @@
 """Python-facing OPF (Optical Preset Filter) backend adapter.
 
 Metal 実装(effect_backends/_opf_metal)がビルドされていればそちらを、
-無ければ opf_reference の numpy/cv2 実装を使う。coating_adapter と同じ形。
+無ければ opf_reference の numpy/cv2 実装を使う。
 """
 
 from __future__ import annotations

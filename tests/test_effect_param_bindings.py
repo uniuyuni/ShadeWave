@@ -973,9 +973,6 @@ class EffectParamBindingTest(unittest.TestCase):
                 effects.LensSimulatorEffect,
                 {
                     "switch_lens_simulator": False,
-                    "coating_preset": "Vintage",
-                    "coating_strength": 80,
-                    "coating_light": 1.5,
                     "lateral_ca": 0.1,
                     "longitudinal_ca": 0.2,
                     "spherical_ca": 0.3,
@@ -984,9 +981,6 @@ class EffectParamBindingTest(unittest.TestCase):
                 },
                 {
                     "switch_lens_simulator": True,
-                    "coating_preset": "Modern",
-                    "coating_strength": 70,
-                    "coating_light": 1.2,
                     "lateral_ca": 0.4,
                     "longitudinal_ca": 0.5,
                     "spherical_ca": 0.6,

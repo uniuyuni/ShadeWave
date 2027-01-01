@@ -78,8 +78,6 @@ Shade Wave は、通常設定に出さない実験機能、デバッグ出力、
 | `PLATYPUS_IMAGE_TRANSFORM_MESH_DENSE_BUDGET_MB` | `256` | 密マップの上限サイズ (MB)。超える region では bake せず LUT 経路へフォールバックする。 |
 | `PLATYPUS_CROSS_FILTER_BACKEND` | `auto` | CrossFilter backend。`metal`, `cpu`, `reference` など。 |
 | `PLATYPUS_CROSS_FILTER_METAL_STRICT` | 無効 | CrossFilter Metal失敗時にfallbackせず例外を投げる。 |
-| `PLATYPUS_COATING_BACKEND` | `auto` | Lens Simulator の coating backend。`metal`, `reference`(`python`/`opencv`) などで戻せる。 |
-| `PLATYPUS_COATING_METAL_STRICT` | 無効 | Coating Metal失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_LENS_ABERRATION_BACKEND` | `auto` | Lens Simulator の収差backend。`metal`, `reference`(`python`/`opencv`) などで倍率色収差のMetal経路を切り替える。 |
 | `PLATYPUS_LENS_ABERRATION_METAL_STRICT` | 無効 | Lens aberration Metal失敗時にfallbackせず例外を投げる。 |
 | `PLATYPUS_LENS_CHARACTER_BACKEND` | `auto` | Lens Character の画素演算backend。`reference`(`python`/`off`)で numpy 参照実装(cores/lens_character.py)に固定する。 |

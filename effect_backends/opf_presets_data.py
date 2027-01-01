@@ -3,7 +3,7 @@
 scripts/generate_opf_presets.py が生成する。手で編集しないこと。
 
 matrices: 主光線角 0/15/30/45/60 度における 線形 ProPhoto RGB の 3x3。
-          適用は out = image @ matrix.T (coating_reference と同じ慣習)。
+          適用は out = image @ matrix.T。
 diffusion: メーカー公称の拡散指数 (Diffusion Glass の括弧内の数値)。
 lambda0:   強調する波長 (nm)。None はコーティング無し(CDF)。
 """
