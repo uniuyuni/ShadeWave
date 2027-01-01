@@ -2,7 +2,8 @@
  "slow": {
   "test_bokeh_refine.py": "合成画像 (1200x1600〜1500x2000) の Bokeh refine の解析と補正を何度も計算する",
   "test_watercolor_backend.py": "GPU と CPU の一致を、自然画像 4 枚と合成画像の複数の設定で比べる (CPU の参照実装が重い)",
-  "test_bokeh_refine_real.py": "実写 4 枚を原寸で解析する (1 枚 1〜7 分)"
+  "test_bokeh_refine_real.py": "実写 4 枚を原寸で解析する (1 枚 1〜7 分)",
+  "test_watercolor.py": "試作との色の一致と、線・縁・格子の見え方を、自然画像で何通りも描いて確かめる"
  },
  "reuse_by_file": {
   "test_bokeh_refine_real.py": [
