@@ -149,15 +149,21 @@ def render(img, ana, strength=100.0):
 
 
 def get_analysis(img, clip_levels=None, config=None):
-    """1 件キャッシュ付きの解析。戻り値 (解析, キャッシュに当たったか)。キーは画像の指紋・白飛びレベル・設定。"""
+    """キャッシュ付きの解析（メモリに 1 件、ディスクに数件）。戻り値 (解析, キャッシュに当たったか)。キーは画像の指紋・白飛びレベル・設定。"""
     cfg = DEFAULT_CONFIG if config is None else config
     key = cache.cache_key(img, clip_levels, cfg)
     ana = cache.cache_get(key)
     if ana is not None:
         return ana, True
-    ana = analyze(img, cfg, clip_levels=clip_levels)
+    img = np.ascontiguousarray(img, dtype=np.float32)
+    saved = cache.disk_get(key, img)
+    if saved is not None:
+        ana = Analysis(shape=img.shape, tiles=make_tiles(img, saved[0]), rep=saved[1])
+    else:
+        ana = analyze(img, cfg, clip_levels=clip_levels)
+        cache.disk_put(key, img, render(img, ana), ana.rep)
     cache.cache_put(key, ana)
-    return ana, False
+    return ana, saved is not None
 
 
 def refine_bokeh(img, texture_strength=100.0, clip_levels=None, return_analysis=False, config=None):

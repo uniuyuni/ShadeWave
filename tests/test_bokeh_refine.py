@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest import mock
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -988,6 +990,24 @@ class CacheAndDebugTest(unittest.TestCase):
         other[::53, ::47] *= 1.05
         _, hit3 = br.get_analysis(other)
         self.assertFalse(hit3)
+
+    def test_another_process_reuses_the_analysis_from_disk(self):
+        """書き出しや作り直したワーカーは、ディスクの結果から同じ出力を作る。"""
+        from cores.bokeh_refine import cache
+        sc = scene_t1()
+        br.clear_cache()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cache, "_DISK_DIR", Path(d)):
+            first, a1 = br.refine_bokeh(sc.X, 70.0, return_analysis=True)
+            cache.cache_put(None, None)            # 別のプロセスと同じ状態
+            with mock.patch.object(br.pipeline, "analyze", side_effect=AssertionError("解析し直した")):
+                again, a2 = br.refine_bokeh(sc.X, 70.0, return_analysis=True)
+            np.testing.assert_array_equal(first, again)
+            self.assertEqual(br.summary_text(a1), br.summary_text(a2))
+            self.assertFalse(np.array_equal(first, sc.X))
+            # 設定が違えば使わない
+            cache.cache_put(None, None)
+            cfg = replace(br.DEFAULT_CONFIG, veto=replace(br.DEFAULT_CONFIG.veto, coh_min=0.123))
+            self.assertFalse(br.get_analysis(sc.X, config=cfg)[1])
 
     @unittest.skip("v23b ではデバッグ出力（PLATYPUS_BOKEH_REFINE_DEBUG_DIR）を外した（旧方式の玉ごとの結果を描くものだったため）")
     def test_debug_dump_writes_overlay_template_and_json(self):

@@ -13,6 +13,7 @@
 import logging
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -122,8 +123,10 @@ def remove_rings(img, strength=100.0):
 
     bokeh_refine は離れて写った玉に、flatten_ball_rings は重なった玉に強いので、順に両方をかける。
     """
-    out, refined = refine_bokeh(img, strength, return_analysis=True)
-    analysis = get_analysis(img)
+    with ThreadPoolExecutor(1) as side:    # 玉とボケ量の解析は入力だけで決まるので、本体の補正と同時に進める
+        pending = side.submit(get_analysis, img)
+        out, refined = refine_bokeh(img, strength, return_analysis=True)
+        analysis = pending.result()
     out = backend.flatten_ball_rings(out, analysis.balls, min(float(strength) / 100.0, 1.0),
                                      radius=defocus_map.radius_px(analysis.r_norm, img.shape))
     # 輪を除いても玉の位置とボケの大きさは変わらない。続けて柔らかくするときに解析し直さないよう、結果の画像にも結びつける
