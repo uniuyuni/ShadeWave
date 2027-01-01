@@ -965,6 +965,8 @@ class EffectIntegrationTest(unittest.TestCase):
             "switch_details": SimpleNamespace(active=True, enabled=True),
             "switch_bokeh_refine": SimpleNamespace(active=True),
             "slider_bokeh_refine_texture": SimpleNamespace(value=100, set_slider_value=lambda v: None),
+            "slider_bokeh_character": SimpleNamespace(value=0, set_slider_value=lambda v: None),
+            "slider_bokeh_character_ball": SimpleNamespace(value=0, set_slider_value=lambda v: None),
             "label_bokeh_refine_info": label,
         })
         eff.set2widget(widget, self._params())

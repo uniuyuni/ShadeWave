@@ -4,6 +4,7 @@
 対象: lv0 エフェクト `lv0['bokeh_refine']`（`cores/bokeh_refine/`（パッケージ、§11）、`effects.BokehRefineEffect`）
 状態: Phase 1（Texture）のみ出荷。Smooth モード（5.6）と重なった玉ボケ（5.7）は実装済みだが保留中（10 章、`ENABLE_SMOOTH` / `ENABLE_CLUSTERS` = False）。Phase 2 以降は概要のみ。
 
+3.25.0 から、`effects.BokehRefineEffect` はボケを柔らかく / 硬くする処理 (Bokeh soft / Ball soft) も続けて行う。経緯は `status/ボケ質.md`。
 3.24.1 から、画面の Bokeh refine はこの処理のあとに `effect_backends/ball_rings.py` の `flatten_ball_rings` (重なった玉に強い) を続けてかける。入口は `cores/bokeh_character.py` の `remove_rings()`、経緯は `status/ボケ質.md`。
 
 ## 1. 目的

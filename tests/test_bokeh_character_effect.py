@@ -42,7 +42,7 @@ class BokehCharacterEffectTest(unittest.TestCase):
         cls.analysis = bc.get_analysis(cls.img)
 
     def make(self, efconfig=None, **param):
-        return effects.BokehCharacterEffect().make_diff(self.img, param, efconfig or make_efconfig())
+        return effects.BokehRefineEffect().make_diff(self.img, param, efconfig or make_efconfig())
 
     def test_defaults_do_nothing(self):
         with mock.patch.object(bc, "analyze", side_effect=AssertionError("解析が走った")):
@@ -100,7 +100,7 @@ class BokehCharacterEffectTest(unittest.TestCase):
     def test_dragging_waits_for_release(self):
         processor = mock.Mock()
         processor.get_result.return_value = None
-        eff = effects.BokehCharacterEffect()
+        eff = effects.BokehRefineEffect()
         for v in (10, 20, 30):
             c = make_efconfig(EffectMode.PREVIEW, processor, dragging=True)
             self.assertIsNone(eff.make_diff(self.img, {"bokeh_character": v}, c))
@@ -118,27 +118,39 @@ class BokehCharacterEffectTest(unittest.TestCase):
         eff.make_diff(self.img, param, make_efconfig(EffectMode.PREVIEW, processor))
         processor.submit_task.assert_called_once()
 
-    def test_refine_removes_rings_of_overlapping_balls_and_shares_the_analysis(self):
-        """bokeh_refine だけでは残る輪が減り、続けて柔らかくするときに解析し直さない。"""
+    def test_refine_removes_rings_of_overlapping_balls(self):
+        """bokeh_refine だけでは残る輪が減る。"""
         (img, balls), (truth, _) = scene(2.0), scene(0.0)
         analysis = bc.Analysis(np.full((30, 42), 16 / 420, np.float32), balls)
         error = lambda a: float(np.sqrt(np.mean((a - truth) ** 2)))
 
         bc.clear_cache()
-        with mock.patch.object(bc, "analyze", return_value=analysis) as analyze:
+        with mock.patch.object(bc, "analyze", return_value=analysis):
             out, _ = bc.remove_rings(img, 100)
-            self.assertLess(error(out), 0.6 * error(img))
-            self.assertLess(error(out), error(bc.refine_bokeh(img, 100)))
-            bc.clear_cache()           # 続きは別のワーカー
-            bc.get_analysis(out)
-        analyze.assert_called_once()
+        self.assertLess(error(out), 0.6 * error(img))
+        self.assertLess(error(out), error(bc.refine_bokeh(img, 100)))
+
+    def test_rings_and_softness_in_one_pass(self):
+        """輪を除いてから柔らかくする。柔らかさだけを変えたときは、輪の処理をやり直さない。"""
+        img, balls = scene(2.0)
+        analysis = bc.Analysis(np.full((30, 42), 16 / 420, np.float32), balls)
+        bc.clear_cache()
+        with mock.patch.object(bc, "analyze", return_value=analysis):
+            run = lambda **param: effects.BokehRefineEffect().make_diff(img, param, make_efconfig())
+            rings = run(bokeh_refine=True)
+            with mock.patch.object(bc.backend, "flatten_ball_rings", side_effect=AssertionError("輪の処理をやり直した")):
+                both = run(bokeh_refine=True, bokeh_character=60, bokeh_character_ball=-30)
+                np.testing.assert_array_equal(run(bokeh_refine=True), rings)      # 控えは書き換えられていない
+            np.testing.assert_array_equal(both, bc.render(rings, analysis, 60, -30))
+            self.assertFalse(np.array_equal(both, run(bokeh_character=60, bokeh_character_ball=-30)))
+            self.assertIsNone(run(bokeh_refine=True, bokeh_refine_texture=0))
 
     def test_order_and_reset(self):
         keys = list(effects.create_effects()[0])
-        self.assertLess(keys.index("bokeh_refine"), keys.index("bokeh_character"))
-        self.assertLess(keys.index("bokeh_character"), keys.index("capture_sharpening"))
-        self.assertIn("bokeh_character", switch_reset_map.build_switch_reset_targets()["switch_details"][1])
-
+        self.assertNotIn("bokeh_character", keys)
+        for later in ("psf_restoration", "remove_chromatic_aberration", "capture_sharpening"):
+            self.assertLess(keys.index("bokeh_refine"), keys.index(later))
+        self.assertIn("bokeh_refine", switch_reset_map.build_switch_reset_targets()["switch_details"][1])
 
 
 class _NoMasks:
@@ -223,36 +235,44 @@ class BokehRefinePmckTest(unittest.TestCase):
         self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, self.param)
 
     def test_ball_and_blur_analysis_travels_too(self):
-        """玉ボケ補正とボケ質の両方を使う写真。開き直しても、ボケの量と玉の位置の解析をやり直さない。"""
+        """輪を除くのと柔らかくするのを両方使う写真。開き直しても、ボケの量と玉の位置の解析をやり直さない。"""
         self.param["bokeh_character"] = 60
-        soft = effects.BokehCharacterEffect().make_diff(self.first, self.param, make_efconfig())
-        kept = self.param[params.BOKEH_CHARACTER_ANALYSIS_KEY]
-        self.assertEqual(kept["soft"]["same_as"], "refine")           # 中身は 1 つだけ持つ
+        both = effects.BokehRefineEffect().make_diff(self.img, self.param, make_efconfig())
         file = self.saved(self.param)
 
         self.fresh_process()
         bc.analyze.reset_mock()
         param = self.opened()
         params.deserialize(file, param, _NoMasks())
-        again = effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig())
-        np.testing.assert_array_equal(effects.BokehCharacterEffect().make_diff(again, param, make_efconfig()), soft)
+        np.testing.assert_array_equal(effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig()), both)
         bc.analyze.assert_not_called()
 
-        # 玉ボケ補正だけを切ると、ボケ質のぶんは中身ごと残る
+        # 輪を除くのだけをやめると、ボケの量と玉の位置の解析は残る
         param["bokeh_refine"] = False
-        effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig())
-        self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, param)
-        self.assertEqual(list(param[params.BOKEH_CHARACTER_ANALYSIS_KEY]), ["soft"])
+        soft = effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig())
+        primary = self.saved(param)["primary_param"]
+        self.assertNotIn(params.BOKEH_REFINE_ANALYSIS_KEY, primary)
+        self.assertIn(params.BOKEH_CHARACTER_ANALYSIS_KEY, primary)
         self.fresh_process()
-        bc.analyze.reset_mock()
         param2 = self.opened()
         params.deserialize(self.saved(param), param2, _NoMasks())
-        np.testing.assert_array_equal(effects.BokehCharacterEffect().make_diff(again, param2, make_efconfig()), soft)
+        np.testing.assert_array_equal(effects.BokehRefineEffect().make_diff(self.img, param2, make_efconfig()), soft)
         bc.analyze.assert_not_called()
-        # 両方を切ると、どちらも残らない
+        # 両方をやめると、どちらも残らない
         param2["bokeh_character"] = 0
-        effects.BokehCharacterEffect().make_diff(again, param2, make_efconfig())
+        effects.BokehRefineEffect().make_diff(self.img, param2, make_efconfig())
         self.assertNotIn(params.BOKEH_CHARACTER_ANALYSIS_KEY, param2)
+
+    def test_entry_in_the_older_layout_is_computed_again(self):
+        file = self.saved(self.param)
+        body = file["primary_param"][params.BOKEH_CHARACTER_ANALYSIS_KEY]
+        file["primary_param"][params.BOKEH_CHARACTER_ANALYSIS_KEY] = {"refine": body, "soft": {"name": "x.npz", "same_as": "refine"}}
+        self.fresh_process()
+        param = self.opened()
+        with self.assertLogs(level="WARNING"):
+            params.deserialize(file, param, _NoMasks())
+        self.assertNotIn(params.BOKEH_CHARACTER_ANALYSIS_KEY, param)
+        np.testing.assert_array_equal(effects.BokehRefineEffect().make_diff(self.img, param, make_efconfig()), self.first)
 
     def test_broken_entry_is_computed_again(self):
         file = self.saved(self.param)

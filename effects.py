@@ -927,10 +927,16 @@ class LensModifierEffect(Effect):
 
 # 玉ボケ補正（年輪・もやもやの除去と縁の計測）
 class BokehRefineEffect(Effect):
+    """玉ボケの輪を除く (Bokeh refine / Texture) のと、ボケを柔らかく / 硬くする (Bokeh soft / Ball soft) のを、続けて 1 回で行う。
+
+    回折補正より前に置く。実写で比べると、回折補正を先にかけると粒が強調されて玉の検出が変わり、ピントの合った所への影響も大きかった。
+    """
     param_bindings = (
         SwitchBinding('switch_details', True, "switch_details"),
         SwitchBinding('bokeh_refine', False, "switch_bokeh_refine"),
         SliderBinding('bokeh_refine_texture', 100, "slider_bokeh_refine_texture"),
+        SliderBinding('bokeh_character', 0, "slider_bokeh_character"),
+        SliderBinding('bokeh_character_ball', 0, "slider_bokeh_character_ball"),
     )
 
     def __init__(self, **kwargs):
@@ -958,18 +964,18 @@ class BokehRefineEffect(Effect):
 
     def make_diff(self, img, param, efconfig):
         switch_details = self._get_param(param, 'switch_details')
-        enabled = self._get_param(param, 'bokeh_refine')
-        strength = self._get_param(param, 'bokeh_refine_texture')
+        # 輪を除く強さ。スイッチが切れていれば 0
+        rings = float(self._get_param(param, 'bokeh_refine_texture')) if self._get_param(param, 'bokeh_refine') else 0.0
+        soft = tuple(float(self._get_param(param, key)) for key in ('bokeh_character', 'bokeh_character_ball'))
+        wanted = switch_details != False and (rings > 0 or any(soft))
         if (
-            switch_details == False
-            or enabled == False
-            or not strength > 0
+            not wanted
             or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
             or not _full_fidelity_ready_for_lens_modifier(efconfig)
         ):
             if efconfig.processor is not None:
                 efconfig.processor.cancel_effect(self.__class__.__name__)
-            if switch_details == False or enabled == False:
+            if not wanted:
                 params.drop_unused_bokeh_analyses(param)
             self.diff = None
             self.hash = None
@@ -978,37 +984,32 @@ class BokehRefineEffect(Effect):
         if self.hold_while_dragging(efconfig):
             return self.diff
 
-        param_hash = _param_key(float(strength))
+        param_hash = _param_key((rings, *soft))
 
-        params.restore_bokeh_refine_analysis(param)
-        params.restore_bokeh_character_analysis(param)
+        params.restore_bokeh_analyses(param)
         handled, result = self.try_async_execution(img, param, efconfig, param_hash)
         if handled:
             if self._last_cache_event == "async_hit":
-                self._keep_analysis(img, param)
+                self._keep_analyses(img, param, rings > 0)
             return result
 
         needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
         if needed:
             self.hash = combined_hash
             src = core.type_convert(img, np.ndarray)
-            out, ana = bokeh_character.remove_rings(src, strength)
+            out, ana = bokeh_character.apply(src, rings, *soft)
             self.last_summary = bokeh_refine.summary_text(ana)
-            # 補正する玉ボケが無ければ何もしない（diff なし）
+            # 変わる所が無ければ何もしない（diff なし）
             self.diff = None if np.array_equal(out, src) else out
-            self._keep_analysis(img, param)
+            self._keep_analyses(img, param, rings > 0)
         return self.diff
 
-    def _keep_analysis(self, img, param):
+    def _keep_analyses(self, img, param, refined):
         """計算に使った解析を param に入れ、.pmck に残るようにする。解析は、計算したプロセスが一時フォルダに書いたものを読む。"""
         img = core.type_convert(img, np.ndarray)
-        params.keep_bokeh_character_analysis(param, 'refine', bokeh_character.analysis_name(img))
-        name = bokeh_refine.analysis_name(img)
-        if (param.get(params.BOKEH_REFINE_ANALYSIS_KEY) or {}).get('name') == name:
-            return
-        entry = params.pack_bokeh_refine_analysis(name)
-        if entry is not None:
-            param[params.BOKEH_REFINE_ANALYSIS_KEY] = entry
+        params.keep_bokeh_analysis(param, params.BOKEH_CHARACTER_ANALYSIS_KEY, bokeh_character.analysis_name(img))
+        if refined:
+            params.keep_bokeh_analysis(param, params.BOKEH_REFINE_ANALYSIS_KEY, bokeh_refine.analysis_name(img))
 
 
 # 回折補正（点像復元）
@@ -1083,61 +1084,6 @@ class PSFRestorationEffect(Effect):
             self.hash = combined_hash
             self.diff = psf_restoration.restore_diffraction(img, N, pitch, strength, ai_demosaic=ai_demosaic)
         return self.diff
-
-
-# ボケ質（ボケを柔らかく / 硬く）
-class BokehCharacterEffect(Effect):
-    param_bindings = (
-        SwitchBinding('switch_details', True, "switch_details"),
-        SliderBinding('bokeh_character', 0, "slider_bokeh_character"),
-        SliderBinding('bokeh_character_ball', 0, "slider_bokeh_character_ball"),
-    )
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.execution_mode = ExecutionMode.ASYNC
-        self.keep_async_result = True
-
-    def make_diff(self, img, param, efconfig):
-        switch_details = self._get_param(param, 'switch_details')
-        amounts = tuple(float(self._get_param(param, key))
-                        for key in ('bokeh_character', 'bokeh_character_ball'))
-        if (
-            switch_details == False
-            or not any(amounts)
-            or not _loading_flag_ready_for_heavy_effects(efconfig.loading_flag)
-            or not _full_fidelity_ready_for_lens_modifier(efconfig)
-        ):
-            if efconfig.processor is not None:
-                efconfig.processor.cancel_effect(self.__class__.__name__)
-            if switch_details == False or not any(amounts):
-                params.drop_unused_bokeh_analyses(param)
-            self.diff = None
-            self.hash = None
-            return self.diff
-
-        if self.hold_while_dragging(efconfig):
-            return self.diff
-
-        param_hash = _param_key(amounts)
-
-        params.restore_bokeh_character_analysis(param)
-        handled, result = self.try_async_execution(img, param, efconfig, param_hash)
-        if handled:
-            if self._last_cache_event == "async_hit":
-                self._keep_analysis(img, param)
-            return result
-
-        needed, combined_hash = self.check_sync_necessity(param_hash, efconfig)
-        if needed:
-            self.hash = combined_hash
-            self.diff = bokeh_character.apply_bokeh_character(core.type_convert(img, np.ndarray), *amounts)
-            self._keep_analysis(img, param)
-        return self.diff
-
-    def _keep_analysis(self, img, param):
-        """計算に使った解析を param に入れ、.pmck に残るようにする。"""
-        params.keep_bokeh_character_analysis(param, 'soft', bokeh_character.analysis_name(core.type_convert(img, np.ndarray)))
 
 
 # RAW キャプチャーシャープ（デモザイク直後の中域ディテール補償）
@@ -7913,10 +7859,9 @@ def create_effects(lens_modifier_callback=None, geometry_callback=None, distorti
     lv0 = effects[0]
     lv0['loading_wait'] = LoadingWaitEffect()
     lv0['ai_noise_reduction'] = AINoiseReductonEffect(ai_job_manager=ai_job_manager)
+    # ボケの処理 (輪を除く + 柔らかく / 硬く) は、回折補正やシャープより前。それらを動かしてもボケの解析をやり直さない
     lv0['bokeh_refine'] = BokehRefineEffect()
     lv0['psf_restoration'] = PSFRestorationEffect()
-    # シャープより前に置き、シャープや色収差を動かしてもボケの解析をやり直さないようにする
-    lv0['bokeh_character'] = BokehCharacterEffect()
     lv0['remove_chromatic_aberration'] = RemoveChromaticAberrationEffect()
     lv0['capture_sharpening'] = CaptureSharpeningEffect()
     lv0['lens_modifier'] = LensModifierEffect(lens_modifier_callback=lens_modifier_callback)

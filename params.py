@@ -563,13 +563,12 @@ def _color_match_source_load(param):
     if src is not None and not isinstance(src, np.ndarray):
         param['color_match_source_image'] = utils.convert_image_from_list(src)
 
-# 玉ボケ補正 (Bokeh refine) の解析 (BOKEH_REFINE_ANALYSIS_KEY)。計算に数分かかるので .pmck に入れ、次に開いたときや書き出しでやり直さない。
+# 玉ボケ補正 (cores/bokeh_refine) の解析 (BOKEH_REFINE_ANALYSIS_KEY)。計算に数分かかるので .pmck に入れ、次に開いたときや書き出しでやり直さない。
 # param の中でも .pmck の中でも同じ形 (圧縮済み) で持つ。計算するプロセス (ワーカー・書き出し) とは一時フォルダのファイルで受け渡す。
 _BOKEH_REFINE_STRIP = 2048             # 変わった画素の値を、この幅の画像に並べて圧縮する (実写で元の約 2/3)
 
 
-def pack_bokeh_refine_analysis(name):
-    """一時フォルダにある解析 name を、.pmck に入れる形にする。無ければ None。"""
+def _pack_bokeh_refine_analysis(name):
     entry = bokeh_refine_cache.read_entry(name)
     if entry is None:
         return None
@@ -585,24 +584,13 @@ def pack_bokeh_refine_analysis(name):
     }
 
 
-def restore_bokeh_refine_analysis(param):
-    """param の解析を一時フォルダへ戻す (無いときだけ)。ワーカーや書き出しはそこから読む。"""
-    entry = param.get(BOKEH_REFINE_ANALYSIS_KEY)
-    if entry is None:
-        return
-    try:
-        if not bokeh_refine_cache.has_entry(entry['name']):
-            values = utils.convert_image_from_list(entry['values']).reshape(-1, 3)[:entry['count']]
-            bokeh_refine_cache.write_entry(entry['name'], zstd.ZstdDecompressor().decompress(entry['changed']), values, entry['rep'])
-    except Exception:
-        logging.exception("bokeh_refine_analysis を読めないため、解析し直します")
-        param.pop(BOKEH_REFINE_ANALYSIS_KEY, None)
+def _unpack_bokeh_refine_analysis(entry):
+    if not bokeh_refine_cache.has_entry(entry['name']):
+        values = utils.convert_image_from_list(entry['values']).reshape(-1, 3)[:entry['count']]
+        bokeh_refine_cache.write_entry(entry['name'], zstd.ZstdDecompressor().decompress(entry['changed']), values, entry['rep'])
 
 
-# ボケの量と玉の位置の解析 (BOKEH_CHARACTER_ANALYSIS_KEY)。同じく .pmck に入れる。役目ごとに 1 件:
-#   'refine'  玉ボケ補正が、その入力の画像について使うもの
-#   'soft'    ボケ質 (柔らかく / 硬く) が、その入力の画像について使うもの。玉ボケ補正の結果が入力のときは中身が 'refine' と同じなので、
-#             中身を持たず same_as で指す
+# ボケの量と玉の位置の解析 (BOKEH_CHARACTER_ANALYSIS_KEY)。同じく .pmck に入れる。輪を除くのにも、柔らかく / 硬くするのにも使う。
 def _pack_bokeh_character_analysis(name):
     analysis = bokeh_character.read_entry(name)
     if analysis is None or analysis.r_norm.dtype != np.float32:
@@ -614,64 +602,50 @@ def _pack_bokeh_character_analysis(name):
     }
 
 
-def keep_bokeh_character_analysis(param, role, name):
-    """一時フォルダにある解析 name を、役目 role のものとして param に入れる。"""
-    kept = dict(param.get(BOKEH_CHARACTER_ANALYSIS_KEY) or {})
-    if (kept.get(role) or {}).get('name') == name:
-        return
-    entry = _pack_bokeh_character_analysis(name)
-    if entry is None:
-        return
-    if role == 'refine':
-        kept.pop('soft', None)             # 入力が変わった。soft も名前が変わるので、次の計算で入れ直される
-    elif all((kept.get('refine') or {}).get(k) == entry[k] for k in ('r_norm', 'balls')):
-        entry = {'name': name, 'same_as': 'refine'}
-    kept[role] = entry
-    param[BOKEH_CHARACTER_ANALYSIS_KEY] = kept
+def _unpack_bokeh_character_analysis(entry):
+    if not bokeh_character.has_entry(entry['name']):
+        balls = np.frombuffer(entry['balls'], np.float32).reshape(-1, 3).copy()
+        bokeh_character.write_entry(entry['name'], bokeh_character.Analysis(utils.convert_image_from_list(entry['r_norm']), balls))
 
 
-def restore_bokeh_character_analysis(param):
-    """param の解析を一時フォルダへ戻す (無いときだけ)。"""
-    kept = param.get(BOKEH_CHARACTER_ANALYSIS_KEY)
-    if kept is None:
+_BOKEH_ANALYSES = {
+    BOKEH_REFINE_ANALYSIS_KEY: (_pack_bokeh_refine_analysis, _unpack_bokeh_refine_analysis),
+    BOKEH_CHARACTER_ANALYSIS_KEY: (_pack_bokeh_character_analysis, _unpack_bokeh_character_analysis),
+}
+
+
+def keep_bokeh_analysis(param, key, name):
+    """一時フォルダにある解析 name を、.pmck に入れる形にして param[key] に入れる (まだ入っていないときだけ)。"""
+    if (param.get(key) or {}).get('name') == name:
         return
-    try:
-        for entry in kept.values():
-            if bokeh_character.has_entry(entry['name']):
-                continue
-            body = kept[entry['same_as']] if 'same_as' in entry else entry
-            balls = np.frombuffer(body['balls'], np.float32).reshape(-1, 3).copy()
-            bokeh_character.write_entry(entry['name'], bokeh_character.Analysis(utils.convert_image_from_list(body['r_norm']), balls))
-    except Exception:
-        logging.exception("bokeh_character_analysis を読めないため、解析し直します")
-        param.pop(BOKEH_CHARACTER_ANALYSIS_KEY, None)
+    entry = _BOKEH_ANALYSES[key][0](name)
+    if entry is not None:
+        param[key] = entry
+
+
+def restore_bokeh_analyses(param):
+    """param の解析を一時フォルダへ戻す (無いときだけ)。ワーカーや書き出しはそこから読む。"""
+    for key, (_, unpack) in _BOKEH_ANALYSES.items():
+        entry = param.get(key)
+        if entry is None:
+            continue
+        try:
+            unpack(entry)
+        except Exception:                  # 壊れている、または古い形 (3.24.6 は役目ごとに分けていた)
+            logging.warning("%s を読めないため、解析し直します", key, exc_info=True)
+            param.pop(key, None)
 
 
 def drop_unused_bokeh_analyses(param):
-    """玉ボケ補正やボケ質を切ったら、その解析を外す。プレビュー段階で読み飛ばしたぶんも、pmck から戻さない。"""
+    """輪を除くのも柔らかくするのもやめたら、その解析を外す。プレビュー段階で読み飛ばしたぶんも、pmck から戻さない。"""
     details = param.get('switch_details', True) != False   # noqa: E712
-    refine = details and bool(param.get('bokeh_refine'))
+    refine = details and bool(param.get('bokeh_refine')) and param.get('bokeh_refine_texture', 100) > 0
     soft = details and bool(param.get('bokeh_character') or param.get('bokeh_character_ball'))
-    if refine and soft:
-        return
-    gone = []
-    if not refine:
-        gone.append(BOKEH_REFINE_ANALYSIS_KEY)
-    kept = dict(param.get(BOKEH_CHARACTER_ANALYSIS_KEY) or {})
-    if not refine and 'refine' in kept:
-        body = kept.pop('refine')
-        if 'same_as' in kept.get('soft', ()):              # soft が指していた中身は、soft に移す
-            kept['soft'] = {**body, 'name': kept['soft']['name']}
-    if not soft:
-        kept.pop('soft', None)
-    if kept:
-        if kept != param.get(BOKEH_CHARACTER_ANALYSIS_KEY):
-            param[BOKEH_CHARACTER_ANALYSIS_KEY] = kept
-    else:
-        gone.append(BOKEH_CHARACTER_ANALYSIS_KEY)
+    gone = [key for key, used in ((BOKEH_REFINE_ANALYSIS_KEY, refine), (BOKEH_CHARACTER_ANALYSIS_KEY, refine or soft)) if not used]
     for key in gone:
         param.pop(key, None)
-    discard_deferred_heavy(param, gone)
+    if gone:
+        discard_deferred_heavy(param, gone)
 
 
 def _serialize_param(param, include_heavy=True):
@@ -717,8 +691,7 @@ def _deserialize_param(param, load_heavy=True):
         _inpaint_load(param, 'patchmatch_inpaint_diff_list')
         _ai_noise_reduction_load(param)
         _color_match_source_load(param)
-        restore_bokeh_refine_analysis(param)
-        restore_bokeh_character_analysis(param)
+        restore_bokeh_analyses(param)
     else:
         param.pop(BOKEH_REFINE_ANALYSIS_KEY, None)
         param.pop(BOKEH_CHARACTER_ANALYSIS_KEY, None)
@@ -965,10 +938,8 @@ def merge_heavy_from_pmck(file_path, param, mask_editor2, cached_dict=None):
             _inpaint_load(param, k)
     if 'color_match_source_image' in names:
         _color_match_source_load(param)
-    if BOKEH_REFINE_ANALYSIS_KEY in names:
-        restore_bokeh_refine_analysis(param)
-    if BOKEH_CHARACTER_ANALYSIS_KEY in names:
-        restore_bokeh_character_analysis(param)
+    if names & set(_BOKEH_ANALYSES):
+        restore_bokeh_analyses(param)
 
 def _carry_deferred_heavy(file_path, param, primary):
     """プレビュー段階の保存で、読み飛ばしたままの重い結果を今の pmck から引き継ぐ。

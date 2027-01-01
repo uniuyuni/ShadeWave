@@ -6,6 +6,7 @@
   render()        解析結果を使った描き直し。強さを動かしたときはこれだけを再実行する
   get_analysis()  キャッシュ付きの解析
   remove_rings()  輪の除去。本体の bokeh_refine に、重なった玉に強い flatten_ball_rings を続ける
+  apply()         輪の除去と、柔らかく / 硬くを続けて行う。Effect が呼ぶ入口
 
 解析はディスクにも残す。計算中に強さを変えると ASYNC ワーカーのプロセスが作り直され、書き出しもワーカーとは別のプロセスで動くため、
 メモリだけのキャッシュでは同じ写真を何度も解析してしまう。
@@ -30,6 +31,7 @@ ANALYSIS_VERSION = 1
 _CACHE_DIR = Path(tempfile.gettempdir()) / "shadewave_bokeh_character"
 _CACHE_FILES = 8                       # 1 枚あたり約 11 MB
 _last = {"key": None, "analysis": None}
+_rings = {"key": None, "out": None, "refined": None}      # 輪を除いた画像の控え (1 件)
 
 
 @dataclass(frozen=True)
@@ -139,23 +141,34 @@ def get_analysis(img):
 def clear_cache():
     """メモリのキャッシュだけを消す。"""
     _last.update(key=None, analysis=None)
+    _rings.update(key=None, out=None, refined=None)
 
 
 def remove_rings(img, strength=100.0):
-    """玉ボケの輪を除く。戻り値は (画像, bokeh_refine の解析)。strength は 0〜100。
+    """玉ボケの輪を除く。戻り値は (画像, bokeh_refine の解析)。strength は 0〜100。戻り値の画像は書き換えないこと (控えを返す)。
 
     bokeh_refine は離れて写った玉に、flatten_ball_rings は重なった玉に強いので、順に両方をかける。
     """
+    key = (image_fingerprint(img), float(strength))
+    if _rings["key"] == key:
+        return _rings["out"], _rings["refined"]
     with ThreadPoolExecutor(1) as side:    # 玉とボケ量の解析は入力だけで決まるので、本体の補正と同時に進める
         pending = side.submit(get_analysis, img)
         out, refined = refine_bokeh(img, strength, return_analysis=True)
         analysis = pending.result()
     out = backend.flatten_ball_rings(out, analysis.balls, min(float(strength) / 100.0, 1.0),
                                      radius=defocus_map.radius_px(analysis.r_norm, img.shape))
-    # 輪を除いても玉の位置とボケの大きさは変わらない。続けて柔らかくするときに解析し直さないよう、結果の画像にも結びつける
-    _save(_cache_file(image_fingerprint(out)), analysis)
+    _rings.update(key=key, out=out, refined=refined)
     return out, refined
 
 
-def apply_bokeh_character(img, other=0.0, ball=0.0):
-    return render(img, get_analysis(img), other, ball)
+def apply(img, rings=0.0, other=0.0, ball=0.0):
+    """玉ボケの輪を除き (rings 0〜100)、続けて柔らかく / 硬くする (other, ball -100〜100)。
+
+    戻り値は (新しい画像, bokeh_refine の解析。輪を除かないときは None)。
+    柔らかさだけを変えたときは、輪を除いた画像の控えを使う (輪の処理は写真 1 枚で数十秒かかる)。
+    """
+    out, refined = remove_rings(img, rings) if rings > 0 else (img, None)
+    if other or ball:
+        return render(out, get_analysis(img), other, ball), refined
+    return out.copy(), refined
