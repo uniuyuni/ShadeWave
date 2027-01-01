@@ -26,6 +26,8 @@ from scipy.special import erfc
 
 import effects
 from cores import bokeh_refine as br
+from cores.bokeh_refine import protect
+from cores.bokeh_refine.config import DEFAULT_CONFIG
 from enums import EffectMode, ImageFidelity
 from widgets import switch_reset_map
 
@@ -1124,6 +1126,25 @@ class RobustnessTest(unittest.TestCase):
         m = ~_active_roi_mask(ana, X.shape)
         self.assertTrue(np.array_equal(out[m], X[m]))
         Report.p("ROB", case="t1_x1e4", accepted=len(ana.active))
+
+
+class ConcentricLineTest(unittest.TestCase):
+    """筋の保護が、玉の中の輪だけを年輪とみなす。玉の中のどこに輪があっても、遠くに玉がいくつあっても変わらない。"""
+    def test_ring_inside_a_ball_but_not_a_strand_across_it(self):
+        balls = [(60.0, 60.0, 30.0), (150.0, 60.0, 30.0), (60.0, 150.0, 30.0)] + [(1000.0 + 90 * i, 60.0, 30.0) for i in range(50)]
+        V, yy, xx = np.zeros((220, 220), np.float32), *np.mgrid[:220, :220]
+        TH = np.zeros_like(V)
+        def circle(cx, cy, r):
+            on = np.abs(np.hypot(xx - cx, yy - cy) - r) < 1
+            V[on] = 1; TH[on] = np.arctan2(yy - cy, xx - cx)[on] + np.pi / 2
+            return on
+        # 1 つ目の玉は縁のすぐ内側 (r_out R = 34.5)、2 つ目は少しはみ出す輪、3 つ目は玉を横切るまっすぐな線
+        inside, outside = circle(60, 60, 33), circle(150, 60, 36)
+        V[150, 10:115] = 1
+        ring = protect._concentric(V, TH, balls, DEFAULT_CONFIG.protect.strands, DEFAULT_CONFIG.protect.lines)
+        self.assertGreater(ring[inside].mean(), 0.9)
+        self.assertFalse(ring[outside].any())
+        self.assertFalse(ring[130:].any())
 
 
 class NoColorBreakdownTest(unittest.TestCase):

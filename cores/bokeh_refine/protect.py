@@ -200,9 +200,14 @@ def _concentric(V, TH, cs, p, pc):
     if not cand.any(): return cand
     # 輪は玉の中に収まる。線の成分が玉の縁の外（r > r_out R、protect_lines と同じ）まで続くなら、玉を横切る筋（曲がった髪など）として残す
     n, lab, stt, _ = cv2.connectedComponentsWithStats(lw.astype(np.uint8), connectivity=8); ring = np.zeros((H, W), bool)
+    bxs, bys, rs = np.array(cs, np.float64).T; rs = pc.r_out * rs
     for k in np.unique(lab[cand]):
-        bx_, by_, bw_, bh_ = stt[k, :4]; b_ = (slice(by_, by_ + bh_), slice(bx_, bx_ + bw_)); cm = lab[b_] == k; py, px = np.nonzero(cm); px = px + bx_; py = py + by_
-        if any(np.hypot(px - bx, py - by).max() <= pc.r_out * bR for bx, by, bR in cs): ring[b_] |= cm
+        bx_, by_, bw_, bh_ = stt[k, :4]
+        # 成分が円に収まるなら、外接矩形の 4 辺も中心から半径以内にある。画素ごとに調べる玉をこれで絞る（全部の玉を調べると、成分の数 × 玉の数で遅くなる）
+        near = np.flatnonzero((bxs - bx_ <= rs) & (bx_ + bw_ - 1 - bxs <= rs) & (bys - by_ <= rs) & (by_ + bh_ - 1 - bys <= rs))
+        if not len(near): continue
+        b_ = (slice(by_, by_ + bh_), slice(bx_, bx_ + bw_)); cm = lab[b_] == k; py, px = np.nonzero(cm); px = px + bx_; py = py + by_
+        if any(np.hypot(px - bxs[i], py - bys[i]).max() <= rs[i] for i in near): ring[b_] |= cm
     return cand & ring
 
 
