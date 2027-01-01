@@ -8,7 +8,7 @@
   4. 取り消し      gates.veto_balls（樹皮・髪）＋ gates.stage1_reject（群れ・細かい模様）→ gates.revert
   5. 輪型          ring.ring_detect → ring.ring_correct → gates.ring_accept
                   → 段階 1 の玉に残った縁の輪にも、同じ補正を続けてかける（5b）
-  6. arcband       重なりを横切る弧の高域をならす（輪型玉ボケは対象外）
+  6. arcband       重なりを横切る弧の高域をならす（輪型玉ボケは対象外）→ 補正した玉の外を入力に戻す（_restore_outside）
   7. 筋の保護      protect.protect（細い直線・弧の筋の補正を戻す。変えていない画素は入力のまま）
 
 analyze は Texture 100 の結果のうち、入力と違う画素を含む TILE×TILE のタイルだけを持つ（Analysis）。
@@ -19,14 +19,14 @@ import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from . import arcband, cache, detect, flatten, gates, geometry, native, overlap, protect, ring
 from .config import DEFAULT_CONFIG
-from .util import Yf, noise_model
+from .util import Yf, noise_model, ss
 
 TILE = 128   # 差分タイルの一辺（画素）
 
@@ -93,7 +93,11 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
     out8v = gates.revert(out8, img, [ball_all[i] for i in vset], c.veto.revert_scale); keep = [b for i, b in enumerate(ball_all) if i not in vset]; lap('veto_gate1', t0)
     rep.update(flat3=len(done3), flat8=len(done8), stage1=len(ball_all), veto=nveto, gate1=len(rj), keep=len(keep))
     # 5. 輪型
-    t0 = tm(); cands = ring.ring_detect(img, keep, c.ring_detect); lap('ring_detect', t0)
+    t0 = tm(); cands = ring.ring_detect(img, keep, c.ring_detect)
+    def in_bigger_ball(q):
+        return any(d.radius >= c.ring_detect.inner_ratio * q[2] and math.hypot(d.cx - q[0], d.cy - q[1]) < c.ring_detect.inner_dist * d.radius
+                   for d in discs if not d.reasons)
+    cands = [q for q in cands if not in_bigger_ball(q)]; lap('ring_detect', t0)
     nm = noise_model(Yf(out8v).astype(np.float32)); allk = keep + [dict(cx=q[0], cy=q[1], R=q[2]) for q in cands]
     t0 = tm(); ZC = gates.ring_z_all(img, cands); CX = {q: gates.ring_ctx(keep, *q) for q in cands}; lap('gateA_z', t0)
     tr = cKDTree(np.array([[b['cx'], b['cy']] for b in allk]).reshape(-1, 2) if allk else np.zeros((1, 2)) - 1e9)
@@ -117,7 +121,7 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
         return (any(math.hypot(q[0] - b['cx'], q[1] - b['cy']) < 0.5 * min(q[2], b['R']) for b in keep)
                 and not any(math.hypot(q[0] - d[0], q[1] - d[1]) < 0.7 * min(q[2], d[2]) for d, _ in done))
     rims = [q for q in ring.ring_detect(base, [], c.ring_detect) if on_flat_ball(q)]
-    nm2 = noise_model(Yf(base).astype(np.float32)); ZR = gates.ring_z_all(base, rims); nrim = 0
+    nm2 = noise_model(Yf(base).astype(np.float32)); ZR = gates.ring_z_all(base, rims); nrim = 0; edges = []
     def rr(q):
         cx, cy, R = q
         nb = [(allk[j]['cx'], allk[j]['cy'], allk[j]['R']) for j in tr.query_ball_point([cx, cy], 3 * R + 60) if math.hypot(allk[j]['cx'] - cx, allk[j]['cy'] - cy) > 0.5 * R]
@@ -126,10 +130,14 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
         RR = list(ex.map(rr, rims))
     for q, r in zip(rims, RR):
         if r[0] is None or not gates.ring_accept(ZR[q], r[2]['c_med'], gates.ring_ctx(keep, *q), c.ring_gate): continue
-        ring.apply_dY(out, r[0], r[1], base); nrim += 1
+        ball = min(keep, key=lambda b: math.hypot(q[0] - b['cx'], q[1] - b['cy']))
+        rim = (ball, dict(cx=q[0], cy=q[1], c5=(q[2], 0.0, 0.0, 0.0, 0.0))); edges.append(rim)
+        core = _inside(r[0], ball, replace(c.edge, edge0=-5.0, edge1=-2.0))      # 縁の帯を除いた内側
+        w = np.maximum(_inside(r[0], ball, c.edge), _inside_rim(r[0], rim, c.edge))
+        ring.apply_dY(out, r[0], _keep_light_inside(r[1], w, core), base); nrim += 1
     rep.update(rim_cands=len(rims), rim_done=nrim); lap('rim', t0)
     # 6. arcband
-    t0 = tm(); v22 = arcband.arcband(out, keep, c.arcband); lap('arcband', t0)
+    t0 = tm(); v22 = _restore_outside(arcband.arcband(out, keep, c.arcband), img, keep, edges, [q for q, _ in done], c.edge); lap('arcband', t0)
     rep.update(ring_cands=len(cands), ring_done=len(done), ring_rej=rej)
     balls = [dict(cx=b['cx'], cy=b['cy'], R=b['R']) for b in keep] + [dict(cx=q[0], cy=q[1], R=q[2]) for q, i in done]
     if keep_stages: rep.update(f3=f3, v22=v22, balls=balls, ring_done_list=[(tuple(float(x) for x in q), i['pip'] is not None) for q, i in done])
@@ -139,6 +147,50 @@ def analyze(img, config=None, trust='auto', keep_stages=False, log=None, clip_le
     rep.update(tiles=len(tiles), tile=TILE, tiles_mb=round(sum(T.nbytes for _, _, T in tiles) / 2**20, 1))
     return Analysis(shape=img.shape, tiles=tiles, rep=rep)
 
+
+
+def _inside(box, b, c):
+    """玉 b（段階 1 が当てはめた外形 c5 を持つ）の中を 1、外形から外へ c.edge1 px 離れた所から先を 0 とする重み。box の大きさの float32。"""
+    y0, y1, x0, x1 = box; yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32); dx, dy = xx - b['cx'], yy - b['cy']
+    d = np.hypot(dx, dy) - arcband.r50f(b['c5'], np.arctan2(dy, dx))
+    return (1 - ss((d - c.edge0) / (c.edge1 - c.edge0))).astype(np.float32)
+
+
+def _inside_rim(box, rim, c):
+    """縁の補正をかけた輪 rim = (玉, 見つけた輪の円) の中の重み。重なった玉では、外形が縁の輪より内側に当てはまることがあるので、輪の円も玉の中とする。
+    輪の検出は数 px ずれることがあるので、外形から rim_slack px までに限る（限らないと、玉の外に暗い線と明るい線が残った）。"""
+    ball, circle = rim; wide = replace(c, edge0=c.edge0 + c.rim_slack, edge1=c.edge1 + c.rim_slack)
+    return np.minimum(_inside(box, circle, c), _inside(box, ball, wide))
+
+
+def _keep_light_inside(d, w, core):
+    """引き量 d を玉の中 (重み w) に収める。外へ配れなくなった光は、玉の内側 (重み core) へ均等に返し、光の量を変えない。
+
+    縁から引く量は弱めない。弱めると、消したい縁の三日月が残る。
+    """
+    e = d * w; n = float(core.sum())
+    return e if n < 1 else e - (float(e.sum()) - float(d.sum())) / n * core
+
+
+def _restore_outside(out, img, keep, rims, rings, c):
+    """補正した玉の外を入力に戻す。段階 1 のぼかしの裾や縁の補正が、玉の外へ数 px はみ出すため。out を書き換える。
+
+    keep   段階 1 の玉（外形まで。_inside）
+    rims   縁の補正をかけた輪（_inside_rim）
+    rings  輪型の玉 (cx, cy, R)。補正の支えが 1.2R まであるので、その範囲は残す
+    """
+    H, W = img.shape[:2]; w = np.zeros((H, W), np.float32)
+    for b, weight, item in [(b, _inside, b) for b in keep] + [(r[1], _inside_rim, r) for r in rims]:
+        h = int(math.ceil(abs(b['c5'][0]) + np.abs(b['c5'][1:]).sum() + c.edge1)) + 1; cx, cy = int(round(b['cx'])), int(round(b['cy']))
+        box = (max(cy - h, 0), min(cy + h + 1, H), max(cx - h, 0), min(cx + h + 1, W))
+        if box[0] < box[1] and box[2] < box[3]:
+            sub = w[box[0]:box[1], box[2]:box[3]]; np.maximum(sub, weight(box, item, c), out=sub)
+    for cx, cy, R in rings:
+        h = int(1.2 * R) + 4; y0, y1, x0, x1 = max(int(cy) - h, 0), min(int(cy) + h + 2, H), max(int(cx) - h, 0), min(int(cx) + h + 2, W)
+        yy, xx = np.mgrid[y0:y1, x0:x1]; w[y0:y1, x0:x1][np.hypot(xx - cx, yy - cy) < 1.2 * R + 2] = 1     # 中心の微調整 (±2 px) のぶん広げる
+    part = w < 1
+    out[part] = img[part] + w[part][:, None] * (out[part] - img[part])
+    return out
 
 
 def make_tiles(img, out, tile=TILE):

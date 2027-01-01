@@ -145,6 +145,7 @@ class Stage1Gate:
     hp_max: float = 0.035
     iso_z: float = 5.0
     iso_hp: float = 0.015
+    iso_min_R: float = 12.0           # 救済する半径の下限 [px]。丸い文字 (e・o など、半径 8〜11) が孤立した玉として通っていた。これより小さい玉は年輪も見分けられない (FlatParams.ring_min_R)
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,8 @@ class RingDetect:
     abs_min: float = 0.011
     rlo: float = 15.0
     rhi: float = 24.0
+    inner_ratio: float = 1.5          # 半径がこの倍以上の玉と中心が同じ (その玉の半径 * inner_dist 以内) 輪は、その玉の中の年輪とみなして候補から外す
+    inner_dist: float = 0.15
 
 
 @dataclass(frozen=True)
@@ -226,6 +229,14 @@ class ArcbandConfig:
 
 
 @dataclass(frozen=True)
+class EdgeConfig:
+    """玉の外に補正を残さない（pipeline._restore_outside）。外形（明るさが半分になる所）から外への距離 [px]。"""
+    edge0: float = -0.25              # ここまでは補正をそのまま残す
+    edge1: float = 0.75               # ここから先は入力のまま。1.0 では合成の玉 (T6) の外に 1e-4 の変化が残る
+    rim_slack: float = 2.0            # 縁の補正だけは、見つけた輪の円に沿って、外形からさらにここまで外を許す
+
+
+@dataclass(frozen=True)
 class ProtectLines:
     """筋の保護 opus 案（細い直線）。"""
     nth: int = 24
@@ -289,6 +300,7 @@ class BokehConfig:
     ring_gate: RingGate = RingGate()
     ring: RingCorrect = RingCorrect()
     arcband: ArcbandConfig = ArcbandConfig()
+    edge: EdgeConfig = EdgeConfig()
     protect: ProtectConfig = ProtectConfig()
 
 

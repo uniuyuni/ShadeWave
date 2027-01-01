@@ -4,7 +4,7 @@ veto（旧 flat10）: ピントの合った直線的な構造（勾配方向の�
   z  : 検出器自身の弧の支え（48 方位で内側が明るい段差が r±2.5px にある割合）を、周り 0.7R〜4R のランダムな 200 中心（ほかの玉ボケの上の中心を除く）の分布に対する頑健な z にしたもの。
   cz5: 15R 以内・半径 0.6〜2.5R の、ほかの段階 1 の玉ボケで z >= 5 のものの数。前ボケの背景なら同じ大きさの確かな玉ボケが群れている。
   hp : 1.2〜3R の輪（既知の玉ボケの縁の帯を除く）での |G0.7 - G2.5| / G(0.5R) の中央値。ピントの合った細かい模様の量。
-  採否: hp <= hp_max かつ（cz5 >= cz_min、または孤立した玉ボケの救済: z >= iso_z かつ hp <= iso_hp）。hp を測れないときは cz5 だけ。
+  採否: hp <= hp_max かつ（cz5 >= cz_min、または孤立した玉ボケの救済: z >= iso_z かつ hp <= iso_hp かつ半径 >= iso_min_R）。hp を測れないときは cz5 だけ。
 案 A の門（評議会 Fable 案、旧 ringgate）: 輪型候補の z（円周上で尾根かつ法線が動径方向の割合を、局所のランダムな 300 中心の空試行に対する z にしたもの）と
   ctx（段階 1 で残した玉ボケのうち半径 0.8〜1.25R のものが 15R 以内に何個あるか）、輪型補正の 1.08R での残差の中央値 c_med で採否。"""
 import os
@@ -165,7 +165,7 @@ def stage1_reject(balls, z, hp, c):
     B = np.array([[b['cx'], b['cy'], b['R']] for b in balls]).reshape(-1, 3); zs = np.nan_to_num(z, nan=-99.0) >= c.z_sup; cz = np.zeros(len(B), int)
     for i, (cx, cy, R) in enumerate(B):
         dd = np.hypot(B[:, 0] - cx, B[:, 1] - cy); cz[i] = int(((dd < 15 * R) & (dd > 0.5 * R) & (B[:, 2] > 0.6 * R) & (B[:, 2] < 2.5 * R) & zs).sum())
-    iso = (np.nan_to_num(z, nan=-99.0) >= c.iso_z) & (np.nan_to_num(hp, nan=1.0) <= c.iso_hp)
+    iso = (np.nan_to_num(z, nan=-99.0) >= c.iso_z) & (np.nan_to_num(hp, nan=1.0) <= c.iso_hp) & (B[:, 2] >= c.iso_min_R)
     bad = ((cz < c.cz_min) & ~iso) | (np.nan_to_num(hp, nan=0.0) > c.hp_max)
     return {i for i in range(len(B)) if bad[i]}
 
