@@ -26,6 +26,7 @@
 
 ## 個別作業
 
+- [レンズの味の色補正](status/レンズの味の色補正.md)：vsカーブの再設計。設計済み、実装は未着手。具体的な次の1タスクは個別statusへ記載。
 - [RAWハイライト復元](status/RAWハイライト復元.md)：試作・検証中、本番未統合。具体的な次の1タスクは個別statusへ記載。
 - [玉ボケの年輪とレモン型補正](~/Prototype/bokeh-rings-20261112/STATUS.md)（2026-12-03 に試作・元データとともに Prototype へ移動）：年輪除去は試作（flat15）をユーザーが採用、本番未統合。レモン型は未着手。具体的な次の1タスクは個別statusへ記載。
 - [ボケ質](status/ボケ質.md)：試作を 3.24.0 で本体へ組み込み (ボケ・玉ボケの柔らかく / 硬く)。輪の処理は 3.24.1 で Bokeh refine に統合。環境を作り直したら `pixi run build-opencv-static` のあと `pixi run install-effect-backends` で、Metal と C++ の部品をビルドする。
