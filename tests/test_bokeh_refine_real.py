@@ -20,11 +20,13 @@ REAL_DIR = os.path.expanduser("~/ResearchData/bokeh-rings-20261112/out")
 # この変更だけを戻すと、2 枚とも前の sha256 に一致する
 # 2027-01-02 更新：3.27.1（玉の外を変えない、丸い文字を玉と間違えない）と 3.27.2（筋の保護が玉の核や縁を筋と間違えない）で 4 枚とも変わった。
 # 見た目はユーザーが確認済み。件数は _IMG2338 だけ変わり、葉の上の白い点（半径 8.5 px）を玉としなくなった（keep 1 → 0、gate1 7 → 8）
+# 2027-01-02 更新：3.27.3（隣の玉に隠れた玉の補正で、三日月の形の縁ができるときは補正しない）で _IGP0136-2 と _IGP0267 が変わった。
+# 見た目はユーザーが確認済み。補正をやめた玉は 5 個と 2 個で、そのうち 4 個と 2 個は輪型の補正に移った（keep と ring_done）
 REAL_EXPECTED = {
     "_IGP0164": ("69eeaafcdfff8b437c2119695a80b7cf3ae24e805a9a57b84858469197db9f0c", dict(keep=0, veto=62, gate1=352, ring_done=1)),
     "_IMG2338": ("201bc920b22340ab96aa14e176d1b59bd678751c2265fac29ee3d233e01660a7", dict(keep=0, veto=2, gate1=8, ring_done=26)),
-    "_IGP0136-2": ("64fbdb5b9e1da884dfa93df2a3f341a0af56411254529bbaa4a4f9e81d1aeec9", dict(keep=1564, veto=29, gate1=108, ring_done=457)),
-    "_IGP0267": ("94a72d3d8032138b174fc93c2707bc131ae35a5f6ba9e36868605f525dcd0c43", dict(keep=1464, veto=17, gate1=119, ring_done=325)),
+    "_IGP0136-2": ("e2115c70c3368f6d28d4505b18504ff58ff8f102fa7630db2396ac645251b538", dict(keep=1559, veto=29, gate1=108, ring_done=461)),
+    "_IGP0267": ("3936ce584f20380bb1c4706391cf4199d4a6cf567e198b3a0fd70a55b9668a0c", dict(keep=1462, veto=17, gate1=119, ring_done=327)),
 }
 
 
